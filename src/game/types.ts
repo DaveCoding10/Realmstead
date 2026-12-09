@@ -5,7 +5,7 @@ export type Cost = Partial<Resources>;
 /** Waren, die man am Markt gegen Gold handeln kann */
 export type TradeKey = Exclude<ResKey, 'gold'>;
 
-export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'markt' | 'baeckerei' | 'schmiede' | 'kaserne';
+export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'markt' | 'baeckerei' | 'schmiede' | 'kaserne' | 'uebungsplatz';
 
 /** Punkt auf dem Boden (Welt-Koordinaten, 1 Einheit = 1 Feld) */
 export interface Vec2 {
@@ -39,6 +39,17 @@ export interface BuildingData {
   baking?: number;
   /** Nur Wohnhäuser: so viele Bewohner sind wegen Hunger fortgezogen */
   away?: number;
+  /** Nur Kaserne: laufende Ausbildung eines Bewohners aus diesem Wohnhaus */
+  training?: { start: number; house: number };
+}
+
+/** Ein Soldat. Gespeichert, weil er mit jeder Übung besser wird. */
+export interface SoldierData {
+  id: number;
+  /** Wohnhaus, aus dem er kommt; wird er entlassen, kehrt er dorthin zurück */
+  house: number;
+  /** Übungen auf dem Übungsplatz; daraus ergibt sich der Rang */
+  drills: number;
 }
 
 /** Zustand eines Felsens, nur gespeichert, wenn schon an ihm gearbeitet wurde */
@@ -72,6 +83,10 @@ export interface Stats {
   bread: number;
   /** Bewohner, die wegen Hunger fortgezogen sind */
   left: number;
+  /** Ausgebildete Soldaten */
+  recruited: number;
+  /** Übungen auf dem Übungsplatz */
+  drill: number;
   built: Partial<Record<BuildingType, number>>;
 }
 
@@ -83,6 +98,8 @@ export interface GameState {
   level: number;
   nextId: number;
   buildings: BuildingData[];
+  /** Soldaten der Kaserne */
+  army: SoldierData[];
   paths: [number, number][];
   trees: Record<number, TreeState>;
   rocks: Record<number, RockState>;
@@ -100,10 +117,12 @@ export type Task =
   | { type: 'harvest'; building: number }
   | { type: 'mine'; rock: number }
   /** Nur Baumeister: an einer Baustelle oder Aufwertung arbeiten */
-  | { type: 'build'; building: number };
+  | { type: 'build'; building: number }
+  /** Nur Soldaten: auf einem Übungsplatz an einem Platz üben */
+  | { type: 'drill'; building: number; spot: number };
 
-/** Bewohner arbeiten für Rohstoffe, Baumeister bauen */
-export type Role = 'worker' | 'builder';
+/** Bewohner arbeiten für Rohstoffe, Baumeister bauen, Soldaten üben */
+export type Role = 'worker' | 'builder' | 'soldier';
 
 /** Bewohner und Baumeister leben nur im Speicher; beim Laden entstehen sie neu */
 export interface Villager {
@@ -115,7 +134,15 @@ export interface Villager {
   inside?: boolean;
   /** Ist auf dem Weg zur eigenen Haustür, um hineinzugehen */
   entering?: boolean;
-  /** Id des Wohnhauses (Baumeister wohnen am Lager, hier 0) */
+  /** Geht zur Kaserne, um dort Soldat zu werden */
+  recruit?: boolean;
+  /** Nur Soldaten: Id in state.army */
+  soldier?: number;
+  /** Nur Soldaten: Rang (Index in RANKS), damit die Grafik Schild und Helmbusch zeigt */
+  rank?: number;
+  /** Nur Soldaten: Pause nach einer Übung bis zu diesem Zeitpunkt */
+  restUntil?: number;
+  /** Id des Wohnhauses (Baumeister wohnen am Lager, hier 0; Soldaten in der Kaserne) */
   house: number;
   /** Kleine Verschiebung, damit nicht alle Bewohner auf demselben Punkt stehen */
   jitter: Vec2;
@@ -152,4 +179,6 @@ export type GameEvent =
   | { type: 'villagerAdded'; villager: Villager }
   /** Ein Bewohner hat das Dorf verlassen (die Figur ist schon vom Spielfeld gegangen) */
   | { type: 'villagerRemoved'; id: number }
+  /** Ein Soldat hat einen höheren Rang erreicht */
+  | { type: 'soldierPromoted'; villager: Villager }
   | { type: 'reset' };

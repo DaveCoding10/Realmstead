@@ -97,6 +97,54 @@ export const BAKERY = {
   bakeMs: [50000, 40000],
 };
 
+/** Kaserne und Übungsplätze: Bewohner werden zu Soldaten ausgebildet und lernen zu kämpfen */
+export const ARMY = {
+  /** Plätze für Soldaten je Stufe der Kaserne */
+  capacity: [4, 8, 12],
+  /** Ausbildung eines Soldaten je Stufe der Kaserne */
+  trainMs: [90000, 70000, 50000],
+  /** Ausrüstung für einen neuen Soldaten */
+  cost: { wood: 20, stone: 10, gold: 5 } as Cost,
+  /** So viele Bewohner bleiben mindestens Arbeiter */
+  minWorkers: 2,
+  /** Erfahrung für den Spieler, wenn ein Soldat fertig ausgebildet ist */
+  xpTrain: 5,
+  /** Übungsplatz: so viele Soldaten üben gleichzeitig, je Stufe */
+  drillSpots: [2, 4],
+  /** Dauer einer Übung je Stufe des Übungsplatzes */
+  drillMs: [30000, 20000],
+  /** Pause nach einer Übung, bevor ein Soldat wieder üben geht */
+  restMs: 10000,
+  /** Erfahrung für den Spieler pro Übung */
+  xpDrill: 1,
+};
+
+/** Ränge der Soldaten: ab so vielen Übungen, und wie stark sie kämpfen */
+export const RANKS: { name: string; plural: string; /** für „zum …“ */ dative: string; drills: number; power: number }[] = [
+  { name: 'Rekrut', plural: 'Rekruten', dative: 'Rekruten', drills: 0, power: 1 },
+  { name: 'Kämpfer', plural: 'Kämpfer', dative: 'Kämpfer', drills: 5, power: 2 },
+  { name: 'Veteran', plural: 'Veteranen', dative: 'Veteranen', drills: 15, power: 3 },
+];
+
+/**
+ * Plätze auf dem Übungsplatz, vom Mittelpunkt aus bei Drehung 0 (Eingang im Süden, +z).
+ * Auf den Plätzen 0 und 1 schlagen Soldaten auf Strohpuppen ein, auf 2 und 3 (ab Stufe 2)
+ * kämpfen zwei gegeneinander. Die Grafik stellt die Puppen an die Stellen `face`.
+ */
+export const DRILL_LAYOUT: { at: [number, number]; face: [number, number] }[] = [
+  { at: [-0.5, -0.08], face: [-0.5, -0.62] },
+  { at: [0.5, -0.08], face: [0.5, -0.62] },
+  { at: [-0.4, 0.55], face: [0.4, 0.55] },
+  { at: [0.4, 0.55], face: [-0.4, 0.55] },
+];
+
+/** Rang (Index in RANKS) nach so vielen Übungen */
+export function rankOf(drills: number): number {
+  let r = 0;
+  for (let i = 1; i < RANKS.length; i++) if (drills >= RANKS[i].drills) r = i;
+  return r;
+}
+
 /** Platz je Rohstoff, solange es kein Lager gibt */
 export const STORAGE_BASE = 100;
 
@@ -287,14 +335,21 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     upgrades: [{ cost: { wood: 220, stone: 160, gold: 40 }, time: 12 * MIN, level: 8, xp: 55 }],
   },
   kaserne: {
-    name: 'Kaserne', w: 2, h: 2, cost: { wood: 300, stone: 200, gold: 100 }, time: 45 * MIN, level: 10, xp: 60, labelHeight: 1.2, maxCount: 1,
-    upgrades: [],
-    comingSoon: true,
+    name: 'Kaserne', w: 2, h: 2, cost: { wood: 300, stone: 200, gold: 100 }, time: 15 * MIN, level: 8, xp: 60, labelHeight: 1.35, maxCount: 1,
+    upgrades: [
+      { cost: { wood: 400, stone: 300, gold: 150 }, time: 20 * MIN, level: 9, xp: 70 },
+      { cost: { wood: 600, stone: 450, gold: 250 }, time: 30 * MIN, level: 10, xp: 90 },
+    ],
+  },
+  uebungsplatz: {
+    name: 'Übungsplatz', w: 2, h: 2, cost: { wood: 120, stone: 60 }, time: 3 * MIN, level: 8, xp: 30, labelHeight: 0.95, maxCount: 2, requires: 'kaserne',
+    plural: 'Übungsplätze',
+    upgrades: [{ cost: { wood: 200, stone: 120, gold: 30 }, time: 6 * MIN, level: 9, xp: 40 }],
   },
 };
 
 /** Reihenfolge im Baumenü */
-export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'markt', 'baeckerei', 'schmiede', 'kaserne'];
+export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz'];
 
 export const maxLevelOf = (type: BuildingType): number => BUILDINGS[type].upgrades.length + 1;
 
@@ -325,7 +380,9 @@ export function effectText(type: BuildingType, level: number): string {
     case 'schmiede':
       return `Werkzeuge: Bewohner arbeiten und Baumeister bauen ${pct(atLevel(EFFECTS.smithTools, level))} % schneller`;
     case 'kaserne':
-      return 'Soldaten für Angriffe ausbilden';
+      return `Platz für ${atLevel(ARMY.capacity, level)} Soldaten · Ausbildung dauert ${formatDuration(atLevel(ARMY.trainMs, level) / 1000)}`;
+    case 'uebungsplatz':
+      return `${atLevel(ARMY.drillSpots, level)} Soldaten üben gleichzeitig · eine Übung dauert ${formatDuration(atLevel(ARMY.drillMs, level) / 1000)}`;
   }
 }
 
@@ -348,7 +405,20 @@ export function bestLevel(s: GameState, type: BuildingType): number {
   return s.buildings.reduce((m, b) => (b.type === type && b.done ? Math.max(m, b.level) : m), 0);
 }
 
-/** Wie viele Bewohner in den fertigen Wohnhäusern leben (ohne die Fortgezogenen) */
+/** Kampfkraft aller Soldaten zusammen (jeder Rang zählt anders) */
+export function armyPower(s: GameState): number {
+  return s.army.reduce((n, sol) => n + RANKS[rankOf(sol.drills)].power, 0);
+}
+
+/** Soldaten ab einem Rang */
+export function soldiersAtRank(s: GameState, rank: number): number {
+  return s.army.filter((sol) => rankOf(sol.drills) >= rank).length;
+}
+
+/**
+ * Wie viele Bewohner in den fertigen Wohnhäusern leben (ohne die Fortgezogenen).
+ * Soldaten zählen mit: Sie gehören weiter zum Dorf.
+ */
 export function villagerTotal(s: GameState): number {
   return s.buildings.reduce((n, b) => (b.type === 'haus' && b.done ? n + atLevel(EFFECTS.houseVillagers, b.level) - (b.away ?? 0) : n), 0);
 }
@@ -408,9 +478,14 @@ export const QUESTS: QuestDef[] = [
   { title: 'Werte ein Wohnhaus auf Stufe 3 auf', tip: 'Ab jetzt hast du drei Baumeister.', goal: 1, xp: 80, progress: (s) => builtCount(s, 'haus', 3) },
   { title: 'Habe 24 Bewohner', tip: 'Ein großes Dorf braucht viele Felder.', goal: 24, xp: 80, progress: villagerTotal },
   reachLevel(8, 60),
+  { title: 'Baue eine Kaserne', tip: 'In der Kaserne werden deine Bewohner zu Soldaten ausgebildet.', goal: 1, xp: 60, progress: (s) => builtCount(s, 'kaserne') },
+  { title: 'Bilde 3 Soldaten aus', tip: 'Tippe auf die Kaserne und dann auf „Soldat ausbilden“. Ein Bewohner geht hin und lernt dort.', goal: 3, xp: 50, progress: (s) => s.stats.recruited },
+  { title: 'Baue einen Übungsplatz', tip: 'Auf dem Übungsplatz lernen deine Soldaten zu kämpfen.', goal: 1, xp: 40, progress: (s) => builtCount(s, 'uebungsplatz') },
   { title: 'Werte die Mühle auf Stufe 2 auf', tip: 'Noch mehr Nahrung pro Ernte.', goal: 2, xp: 80, progress: (s) => bestLevel(s, 'muehle') },
   { title: 'Werte den Steinbruch auf Stufe 2 auf', tip: 'Mehr Stein pro Gang zu den Felsen.', goal: 2, xp: 80, progress: (s) => bestLevel(s, 'steinbruch') },
   reachLevel(9, 70),
+  { title: 'Befördere einen Rekruten zum Kämpfer', tip: `Soldaten üben von selbst auf dem Übungsplatz. Nach ${RANKS[1].drills} Übungen wird ein Rekrut zum Kämpfer.`, goal: 1, xp: 60, progress: (s) => soldiersAtRank(s, 1) },
+  { title: 'Werte die Kaserne auf Stufe 2 auf', tip: 'Eine größere Kaserne hat Platz für mehr Soldaten und bildet schneller aus.', goal: 2, xp: 80, progress: (s) => bestLevel(s, 'kaserne') },
   { title: 'Baue das Lager auf Stufe 5 aus', tip: 'Das größte Lager des Reiches.', goal: 5, xp: 100, progress: (s) => bestLevel(s, 'lager') },
   reachLevel(10, 0, 'Mit Level 10 öffnet sich bald die Weltkarte.'),
 ];
@@ -427,6 +502,10 @@ export const QUEST_INSERTS: { version: number; at: number; count: number }[] = [
   // Jede Stelle zählt in der Liste, in der die Einträge davor schon eingefügt sind.
   { version: 3, at: 23, count: 2 },
   { version: 3, at: 29, count: 1 },
+  // Version 0.0.8: Kaserne, Soldaten und Übungsplatz (nach „Erreiche Level 8“),
+  // Beförderung und Kaserne Stufe 2 (nach „Erreiche Level 9“)
+  { version: 4, at: 36, count: 3 },
+  { version: 4, at: 42, count: 2 },
 ];
 /** Aktueller Stand der Aufgabenliste */
 export const QUEST_VERSION = QUEST_INSERTS.reduce((v, ins) => Math.max(v, ins.version), 1);

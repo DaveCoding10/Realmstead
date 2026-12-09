@@ -15,6 +15,7 @@ const PATHS = {
   build: '<path d="M3 21l9-9"/><path d="M12 4l6 6-3 3-6-6z"/>',
   move: '<path d="M12 3v18M3 12h18"/><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
   rotate: '<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/>',
+  sword: '<path d="M20 4L10 14"/><path d="M20 4h-4M20 4v4"/><path d="M7 11l6 6"/><path d="M10 14l-5 5"/>',
 };
 export type IconName = keyof typeof PATHS;
 
@@ -24,7 +25,7 @@ export function icon(name: IconName, color = '#F3D58A', label?: string, size = 1
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" ${a11y}>${PATHS[name]}</svg>`;
 }
 
-const ROOF: Partial<Record<BuildingType, string>> = { haus: '#B4643A', brunnen: '#5E9BC0', saege: '#8B5A35', muehle: '#C9A36A', steinbruch: '#9A948A', kaserne: '#5E5A7A' };
+const ROOF: Partial<Record<BuildingType, string>> = { haus: '#B4643A', brunnen: '#5E9BC0', saege: '#8B5A35', muehle: '#C9A36A', steinbruch: '#9A948A' };
 
 /** Kleines Bild eines Gebäudes für das Baumenü */
 export function buildingIcon(type: BuildingType): string {
@@ -50,6 +51,14 @@ export function buildingIcon(type: BuildingType): string {
   if (type === 'steinbruch') {
     // Steinbrocken
     return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M3 23l3-8 6-3 4 4-1 7z" fill="#A9A49A" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/><path d="M14 23l2-9 5-4 4 5v8z" fill="#8E897F" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/><path d="M9 6l4-2 3 3-2 3h-4z" fill="#C2BDB2" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+  }
+  if (type === 'kaserne') {
+    // Wehrturm mit Zinnen und rotem Banner
+    return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M7 25V10h3V7h3v3h2V7h3v3h3v15z" fill="#A9A49A" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 25v-6a2 2 0 0 1 4 0v6" fill="#5B3A22" stroke="#3B2A1C" stroke-width="1.2"/><path d="M14 7V2" stroke="#6B4A2F" stroke-width="1.5"/><path d="M14 2.5h6l-1.5 2 1.5 2h-6z" fill="#B0413E"/></svg>';
+  }
+  if (type === 'uebungsplatz') {
+    // Strohpuppe und gekreuzte Schwerter
+    return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M3 25h22" stroke="#B89B62" stroke-width="2.5" stroke-linecap="round"/><path d="M10 24V8M5 13h10" stroke="#6B4A2F" stroke-width="1.8" stroke-linecap="round"/><rect x="7.5" y="10" width="5" height="8" rx="2" fill="#D9C27A" stroke="#8A7233" stroke-width="1.2"/><circle cx="10" cy="6.5" r="2.5" fill="#E2CD8A" stroke="#8A7233" stroke-width="1.2"/><path d="M17 22l8-12M25 22l-8-12" stroke="#8C9096" stroke-width="2" stroke-linecap="round"/><path d="M18 18l3 2M24 18l-3 2" stroke="#6B4A2F" stroke-width="1.6" stroke-linecap="round"/></svg>';
   }
   return `<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="13" width="18" height="11" fill="#F3E2C0" stroke="#6B4A2F" stroke-width="1.5"/><path d="M3 14 L14 5 L25 14 Z" fill="${ROOF[type] ?? '#A4532E'}" stroke="#6B4A2F" stroke-width="1.5" stroke-linejoin="round"/><rect x="12" y="17" width="4" height="7" fill="#6B4A2F"/></svg>`;
 }

@@ -5,10 +5,12 @@
  * später auch auf einem Server ausführen.
  */
 import {
+  ARMY,
   BAKERY,
   BUILDINGS,
   BUILD_ORDER,
   DEMOLISH,
+  DRILL_LAYOUT,
   EFFECTS,
   EXTRA_UNLOCKS,
   FOOD,
@@ -19,6 +21,7 @@ import {
   QUESTS,
   QUEST_INSERTS,
   QUEST_VERSION,
+  RANKS,
   RES_NAMES,
   SAVE_KEY,
   START_LAYOUT,
@@ -27,18 +30,20 @@ import {
   TIMING,
   XP_LEVELS,
   YIELD,
+  armyPower,
   atLevel,
   bestLevel,
   builtCount,
   limitFor,
   nextLimitLevel,
+  rankOf,
   slotsFor,
   type QuestDef,
   type UpgradeDef,
 } from './config';
 import { formatDuration } from './format';
 import { findPath, type Cell, type PathGrid } from './pathfinding';
-import type { BuildingData, BuildingType, Cost, GameEvent, GameState, ResKey, RockState, Task, TradeKey, TreeState, Vec2, Vec3, Villager } from './types';
+import type { BuildingData, BuildingType, Cost, GameEvent, GameState, ResKey, RockState, SoldierData, Task, TradeKey, TreeState, Vec2, Vec3, Villager } from './types';
 import { footprintCenter, tileCenter, worldToTile, type World } from './world';
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>;
@@ -81,10 +86,11 @@ function emptyState(): GameState {
     level: 1,
     nextId: 1,
     buildings: [],
+    army: [],
     paths: [],
     trees: {},
     rocks: {},
-    stats: { chop: 0, harvest: 0, mine: 0, path: 0, gold: 0, bread: 0, left: 0, built: {} },
+    stats: { chop: 0, harvest: 0, mine: 0, path: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, built: {} },
     quest: 0,
     qv: QUEST_VERSION,
     surplus: {},
@@ -119,7 +125,12 @@ export function normalizeState(o: any): GameState | null {
     buildings: o.buildings
       .filter((b: BuildingData) => b && b.type in BUILDINGS)
       .map((b: BuildingData) => ({ ...b, level: b.level ?? 1, rot: (((b.rot ?? 0) % 4) + 4) % 4 })),
+    army: Array.isArray(o.army)
+      ? o.army.filter((a: SoldierData) => a && typeof a.id === 'number').map((a: SoldierData) => ({ id: a.id, house: a.house ?? 0, drills: a.drills ?? 0 }))
+      : [],
   };
+  // Ohne Kaserne gibt es keine Soldaten: Sie sind wieder Bewohner ihrer Häuser
+  if (!s.buildings.some((b) => b.type === 'kaserne')) s.army = [];
   if (o.v === 1) migrateFromV1(s);
   else shiftQuests(s, o.qv ?? 1);
   s.qv = QUEST_VERSION;
@@ -161,6 +172,10 @@ export class Game {
   readonly builders: Villager[] = [];
   /** Bewohner, die wegen Hunger gerade zum Kartenrand gehen */
   readonly leavers: Villager[] = [];
+  /** Soldaten: wohnen in der Kaserne und üben auf den Übungsplätzen */
+  readonly soldiers: Villager[] = [];
+  /** Bewohner auf dem Weg zur Kaserne, wo sie ausgebildet werden */
+  readonly recruits: Villager[] = [];
   readonly now: () => number;
   private readonly random: () => number;
   private readonly storage: KeyValueStore | null;
@@ -169,6 +184,8 @@ export class Game {
   private readonly busyFields = new Set<number>();
   private readonly busyRocks = new Set<number>();
   private readonly grid: PathGrid;
+  /** Wie grid, nur dürfen Soldaten zusätzlich über Übungsplätze gehen */
+  private readonly soldierGrid: PathGrid;
   private bid: number[][] = [];
   private path: boolean[][] = [];
   private villagerSeq = 1;
@@ -195,6 +212,7 @@ export class Game {
       walkable: (x, z) => this.walkable(x, z),
       cost: (x, z) => (this.path[x][z] ? 1 / TIMING.pathBonus : 1),
     };
+    this.soldierGrid = { ...this.grid, walkable: (x, z) => this.walkable(x, z) || this.isYard(x, z) };
     const loaded = this.load();
     this.state = loaded ?? freshState(this.now());
     this.rebuild();
@@ -343,13 +361,17 @@ export class Game {
     return this.marketLevel() > 0 && lots > 0 && this.state.res.gold >= lots && this.state.res[k] + lots * this.rate(k, 'buy') <= this.capacity(k);
   }
 
-  /** Nahrungsverbrauch aller Bewohner pro Minute */
-  foodPerMinute(): number {
-    return this.villagers.length * FOOD.perVillagerPerMin;
+  /** Wer mitisst: Bewohner und Soldaten (Baumeister essen nicht mit) */
+  eaters(): number {
+    return this.villagers.length + this.soldiers.length;
   }
-  /** Ohne Nahrung arbeiten und laufen die Bewohner langsamer */
+  /** Nahrungsverbrauch aller Bewohner und Soldaten pro Minute */
+  foodPerMinute(): number {
+    return this.eaters() * FOOD.perVillagerPerMin;
+  }
+  /** Ohne Nahrung arbeiten und laufen die Bewohner langsamer, Soldaten üben nicht */
   isHungry(): boolean {
-    return this.villagers.length > 0 && this.state.res.food <= 0;
+    return this.eaters() > 0 && this.state.res.food <= 0;
   }
 
   /* ---------------- Abfragen: Gebäude ---------------- */
@@ -371,7 +393,7 @@ export class Game {
   }
   /** Wie viele Bewohner gerade drinnen in diesem Haus sind */
   insideCount(id: number): number {
-    return this.villagers.filter((v) => v.house === id && v.inside).length;
+    return this.walkers().filter((v) => v.house === id && v.inside).length;
   }
   /** Was man beim Abreißen zurückbekommt: von einer Baustelle alles, sonst die Hälfte */
   refundOf(b: BuildingData): Cost {
@@ -402,6 +424,12 @@ export class Game {
     if (b.done && (b.type === 'haus' || b.type === 'feld') && !this.state.buildings.some((o) => o !== b && o.type === b.type && o.done)) {
       const what = b.type === 'haus' ? 'Wohnhaus' : 'Feld';
       return { short: `Letztes ${what}`, long: `Das ist dein letztes ${what}. Dein Dorf braucht mindestens eins.` };
+    }
+    if (b.type === 'kaserne' && b.training) {
+      return { short: 'Ausbildung läuft', long: 'In der Kaserne wird gerade ein Soldat ausgebildet. Warte, bis er fertig ist, und entlasse dann alle Soldaten.' };
+    }
+    if (b.type === 'kaserne' && this.state.army.length) {
+      return { short: 'Soldaten wohnen hier', long: 'In der Kaserne wohnen Soldaten. Entlasse sie zuerst, dann kannst du sie abreißen.' };
     }
     return null;
   }
@@ -462,6 +490,77 @@ export class Game {
   residentsOf(b: BuildingData): number {
     return b.type === 'haus' && b.done ? Math.max(0, atLevel(EFFECTS.houseVillagers, b.level) - (b.away ?? 0)) : 0;
   }
+  /** Bewohner eines Wohnhauses, die gerade Soldat sind oder ausgebildet werden */
+  draftedFrom(houseId: number): number {
+    const k = this.barracks();
+    return this.state.army.filter((sol) => sol.house === houseId).length + (k?.training?.house === houseId ? 1 : 0);
+  }
+  /** Bewohner eines Wohnhauses, die für dich arbeiten (ohne Soldaten) */
+  workersOf(b: BuildingData): number {
+    return Math.max(0, this.residentsOf(b) - this.draftedFrom(b.id));
+  }
+
+  /* ---------------- Abfragen: Kaserne und Soldaten ---------------- */
+
+  /** Die Kaserne (es gibt höchstens eine) */
+  barracks(): BuildingData | undefined {
+    return this.state.buildings.find((b) => b.type === 'kaserne');
+  }
+  /** Platz für Soldaten; 0 ohne fertige Kaserne */
+  armyCapacity(): number {
+    const k = this.barracks();
+    return k?.done ? atLevel(ARMY.capacity, k.level) : 0;
+  }
+  /** Kampfkraft aller Soldaten */
+  armyPower(): number {
+    return armyPower(this.state);
+  }
+  /** Soldaten je Rang (Index wie RANKS) */
+  rankCounts(): number[] {
+    const counts = RANKS.map(() => 0);
+    for (const sol of this.state.army) counts[rankOf(sol.drills)]++;
+    return counts;
+  }
+  trainMs(b: BuildingData): number {
+    return atLevel(ARMY.trainMs, b.level);
+  }
+  trainProgress(b: BuildingData, now = this.now()): number {
+    return b.training ? Math.max(0, Math.min(1, (now - b.training.start) / this.trainMs(b))) : 0;
+  }
+  trainRemainingMs(b: BuildingData, now = this.now()): number {
+    return b.training ? Math.max(0, b.training.start + this.trainMs(b) - now) : 0;
+  }
+  /** Warum gerade kein Soldat ausgebildet werden kann, oder null */
+  trainBlocker(b: BuildingData): Blocker | null {
+    if (!b.done) return { short: 'Wird gebaut', long: 'Die Kaserne wird noch gebaut.' };
+    if (b.training) return { short: 'Ausbildung läuft', long: 'In der Kaserne wird gerade ein Soldat ausgebildet. Warte, bis er fertig ist.' };
+    const cap = this.armyCapacity();
+    if (this.state.army.length >= cap) {
+      const more = this.nextUpgrade(b) ? ' Werte sie auf, dann passen mehr hinein.' : '';
+      return { short: 'Kaserne voll', long: `In deiner Kaserne ist Platz für ${cap} Soldaten.${more}` };
+    }
+    if (this.villagers.length <= ARMY.minWorkers) {
+      return { short: 'Zu wenig Bewohner', long: `Mindestens ${ARMY.minWorkers} Bewohner müssen weiter für dich arbeiten. Baue mehr Wohnhäuser.` };
+    }
+    if (!this.villagers.some((v) => !v.task)) return { short: 'Alle beschäftigt', long: 'Alle Bewohner sind gerade beschäftigt. Warte, bis einer frei ist.' };
+    if (!this.canAfford(ARMY.cost)) {
+      const m = this.missing(ARMY.cost);
+      return { short: `Fehlt: ${m}`, long: `Für die Ausrüstung fehlt dir: ${m}` };
+    }
+    return null;
+  }
+  /** Soldaten, die gerade auf diesem Übungsplatz üben (oder auf dem Weg dorthin sind) */
+  drillersAt(id: number): number {
+    return this.soldiers.filter((v) => v.task?.type === 'drill' && v.task.building === id).length;
+  }
+  /** Plätze auf einem Übungsplatz */
+  drillSpots(b: BuildingData): number {
+    return Math.min(DRILL_LAYOUT.length, atLevel(ARMY.drillSpots, b.level));
+  }
+  /** Gespeicherte Daten zu einer Soldaten-Figur */
+  soldierOf(v: Villager): SoldierData | undefined {
+    return this.state.army.find((sol) => sol.id === v.soldier);
+  }
   stonePerTrip(): number {
     const lvl = bestLevel(this.state, 'steinbruch');
     return lvl ? atLevel(EFFECTS.quarryStone, lvl) : 0;
@@ -491,7 +590,9 @@ export class Game {
       return { short: `Braucht ${req}`, long: `${d.name}: Baue zuerst das Gebäude „${req}“.` };
     }
     if (d.maxCount !== undefined && this.countOf(type) >= d.maxCount) {
-      return { short: 'Schon vorhanden', long: `${d.name}: Davon kannst du nur ${d.maxCount === 1 ? 'eins' : d.maxCount} bauen. Werte es stattdessen auf.` };
+      return d.maxCount === 1
+        ? { short: 'Schon vorhanden', long: `${d.name}: Davon kannst du nur eins bauen. Werte es stattdessen auf.` }
+        : { short: 'Höchstzahl erreicht', long: `${d.plural ?? d.name}: Davon kannst du nur ${d.maxCount} bauen. Werte sie stattdessen auf.` };
     }
     const limit = limitFor(type, this.state.level);
     if (limit !== undefined && this.countOf(type) >= limit) {
@@ -531,6 +632,10 @@ export class Game {
   /* ---------------- Abfragen: Bewohner, Erfahrung ---------------- */
 
   workDurationMs(task: Task): number {
+    if (task.type === 'drill') {
+      const b = this.getBuilding(task.building);
+      return atLevel(ARMY.drillMs, b?.level ?? 1);
+    }
     const base = task.type === 'chop' ? TIMING.chopMs : task.type === 'mine' ? TIMING.mineMs : TIMING.harvestMs;
     return base * this.bonus('brunnen', EFFECTS.wellWork) * this.toolFactor() * (this.isHungry() ? FOOD.hungerWork : 1);
   }
@@ -675,6 +780,87 @@ export class Game {
     return true;
   }
 
+  /**
+   * Kaserne: Ein freier Bewohner geht zur Kaserne und wird dort zum Soldaten ausgebildet.
+   * Die Ausbildung läuft über Zeitpunkte, also auch bei geschlossener App weiter.
+   */
+  trainSoldier(id: number): boolean {
+    const b = this.getBuilding(id);
+    if (!b || b.type !== 'kaserne') return false;
+    const blocker = this.trainBlocker(b);
+    if (blocker) return this.toast(blocker.long);
+    const now = this.now();
+    // Der nächste freie Bewohner geht hin
+    const door = this.doorCell(b);
+    const free = this.villagers.filter((v) => !v.task);
+    let best: { v: Villager; cost: number } | null = null;
+    for (const v of free) {
+      const r = door ? findPath(this.grid, this.cellOf(v.pos), [door]) : null;
+      if (r && (!best || r.cost < best.cost)) best = { v, cost: r.cost };
+    }
+    const v = best?.v ?? free[0];
+    this.pay(ARMY.cost);
+    this.villagers.splice(this.villagers.indexOf(v), 1);
+    v.inside = false;
+    v.entering = false;
+    v.recruit = true;
+    b.training = { start: now, house: v.house };
+    if (this.recruitRoute(v)) this.recruits.push(v);
+    else this.emit({ type: 'villagerRemoved', id: v.id });
+    this.emit({ type: 'float', text: 'Ausbildung beginnt', at: this.labelAnchor(b) });
+    this.toast(`Ein Bewohner wird zum Soldaten ausgebildet · ${formatDuration(this.trainMs(b) / 1000)}`);
+    this.save();
+    return true;
+  }
+
+  /**
+   * Kaserne: Der Soldat mit den wenigsten Übungen wird entlassen und arbeitet wieder als Bewohner.
+   * Gibt es sein Wohnhaus nicht mehr, zieht er fort.
+   */
+  dismissSoldier(id: number): boolean {
+    const b = this.getBuilding(id);
+    if (!b || b.type !== 'kaserne') return false;
+    if (!this.state.army.length) return this.toast('In der Kaserne wohnen keine Soldaten.');
+    const now = this.now();
+    // Am liebsten einer, der gerade nicht übt
+    const sol = [...this.state.army].sort((a, c) => a.drills - c.drills || Number(this.isDrilling(a.id)) - Number(this.isDrilling(c.id)))[0];
+    const rank = RANKS[rankOf(sol.drills)];
+    this.state.army.splice(this.state.army.indexOf(sol), 1);
+    const w = this.soldiers.find((v) => v.soldier === sol.id);
+    const house = this.getBuilding(sol.house);
+    const at = this.labelAnchor(b);
+    if (w) this.soldiers.splice(this.soldiers.indexOf(w), 1);
+    if (house?.type === 'haus' && house.done) {
+      // Wird wieder Bewohner: dort, wo der Soldat gerade steht
+      if (w) this.emit({ type: 'villagerRemoved', id: w.id });
+      const v = this.newWalker('worker', house.id);
+      v.pos = w && this.walkableAt(w.pos) ? { ...w.pos } : this.homeSpot(v, this.homeCell(v) ?? this.cellOf(this.centerOf(b)));
+      this.villagers.push(v);
+      this.emit({ type: 'villagerAdded', villager: v });
+      this.goHome(v, now);
+      this.toast(`${rank.name} entlassen. Er arbeitet wieder als Bewohner für dich.`);
+    } else {
+      if (w) {
+        w.task = null;
+        w.face = null;
+        w.inside = false;
+        w.entering = false;
+        w.leaving = true;
+        if (this.exitRoute(w)) this.leavers.push(w);
+        else this.emit({ type: 'villagerRemoved', id: w.id });
+      }
+      this.toast(`${rank.name} entlassen. Sein Wohnhaus gibt es nicht mehr, deshalb zieht er fort.`);
+    }
+    this.emit({ type: 'float', text: '−1 Soldat', at });
+    this.save();
+    return true;
+  }
+
+  /** Übt dieser Soldat gerade (oder ist auf dem Weg zum Übungsplatz)? */
+  private isDrilling(soldierId: number): boolean {
+    return this.soldiers.some((v) => v.soldier === soldierId && v.task?.type === 'drill');
+  }
+
   /** Gebäude an eine neue Stelle setzen und/oder drehen; kostet nichts, Bauzeit und Felder laufen weiter */
   moveBuilding(id: number, x: number, z: number, rot?: number): boolean {
     const b = this.getBuilding(id);
@@ -707,7 +893,7 @@ export class Game {
         // Das Zuhause ist umgezogen
         v.entering = false;
         this.goHome(v, now);
-      } else if (this.blockedOnRoute(v) || !this.walkableAt(v.pos)) {
+      } else if (this.blockedOnRoute(v) || !this.passableAt(v, v.pos)) {
         // Weg verbaut oder steht jetzt mitten im Gebäude: neu losgehen
         this.reroute(v, now);
       }
@@ -746,6 +932,10 @@ export class Game {
     }
     const residents = this.villagers.filter((v) => v.house === id);
     for (const v of residents) this.sendAway(v);
+    // Soldaten aus diesem Haus bleiben Soldaten, haben aber kein Zuhause mehr
+    for (const sol of this.state.army) if (sol.house === id) sol.house = 0;
+    const k = this.barracks();
+    if (k?.training?.house === id) k.training.house = 0;
     if (residents.length) this.emit({ type: 'float', text: `−${residents.length} Bewohner`, at });
     // Kosten zurück ins Lager; was nicht hineinpasst, verkauft ein Markt
     let delay = residents.length ? 250 : 0;
@@ -831,6 +1021,7 @@ export class Game {
     for (const b of this.state.buildings) {
       if (!b.done && now >= b.start + b.dur * 1000) this.finish(b, now);
       else if (b.up && now >= b.up.start + b.up.dur * 1000) this.finishUpgrade(b);
+      if (b.training && b.done && now >= b.training.start + this.trainMs(b)) this.finishTraining(b);
     }
     this.eat(dt);
     this.migrate(dt);
@@ -842,6 +1033,7 @@ export class Game {
       for (const b of this.state.buildings) this.startBaking(b, now);
       this.checkQuest();
       this.dispatchBuilders();
+      this.dispatchSoldiers(now);
     }
     this.saveAcc += dt;
     if (this.saveAcc >= 4) {
@@ -878,9 +1070,28 @@ export class Game {
     this.save();
   }
 
+  /** Ein Soldat ist fertig ausgebildet und kommt aus der Kaserne */
+  private finishTraining(b: BuildingData): void {
+    const house = b.training?.house ?? 0;
+    delete b.training;
+    const sol: SoldierData = { id: this.state.nextId++, house: this.getBuilding(house) ? house : 0, drills: 0 };
+    this.state.army.push(sol);
+    this.state.stats.recruited++;
+    // Ist der Bewohner noch auf dem Weg zur Kaserne, geht er jetzt hinein
+    for (const v of this.recruits) this.emit({ type: 'villagerRemoved', id: v.id });
+    this.recruits.length = 0;
+    this.spawnSoldier(sol, b, false);
+    const at = this.labelAnchor(b);
+    this.emit({ type: 'float', text: '+1 Soldat', at });
+    const ground = this.state.buildings.some((g) => g.type === 'uebungsplatz' && g.done);
+    this.toast(`Ein neuer Soldat ist fertig ausgebildet!${ground ? '' : ' Baue einen Übungsplatz, dort lernt er zu kämpfen.'}`);
+    this.gainXP(ARMY.xpTrain, at, 400);
+    this.save();
+  }
+
   /** Nahrung wird laufend gegessen; ohne Nahrung hungern die Bewohner */
   private eat(dt: number): void {
-    if (!this.villagers.length) return;
+    if (!this.eaters()) return;
     this.eatAcc += (dt * this.foodPerMinute()) / 60;
     while (this.eatAcc >= 1 && this.state.res.food > 0) {
       this.state.res.food--;
@@ -1003,7 +1214,7 @@ export class Game {
 
   /** Weg zum nächsten Kartenrand für einen Fortziehenden */
   private exitRoute(v: Villager): boolean {
-    const r = findPath(this.grid, this.cellOf(v.pos), this.edgeCells());
+    const r = findPath(this.gridOf(v), this.cellOf(v.pos), this.edgeCells());
     if (!r) return false;
     const exit = this.beyondEdge(r.cells[r.cells.length - 1]);
     v.route = r.cells.length > 1 ? [...this.routeFrom(r.cells, tileCenter(r.cells[r.cells.length - 1].x, r.cells[r.cells.length - 1].z, this.size)), exit] : [exit];
@@ -1027,6 +1238,17 @@ export class Game {
     if (!silent) this.emit({ type: 'villagerAdded', villager: v });
   }
 
+  /** Soldaten-Figur vor der Kaserne aufstellen */
+  private spawnSoldier(sol: SoldierData, barracks: BuildingData, silent: boolean): void {
+    const v = this.newWalker('soldier', barracks.id);
+    v.soldier = sol.id;
+    v.rank = rankOf(sol.drills);
+    this.soldiers.push(v);
+    const home = this.homeCell(v);
+    v.pos = home ? this.homeSpot(v, home) : this.centerOf(barracks);
+    if (!silent) this.emit({ type: 'villagerAdded', villager: v });
+  }
+
   private newWalker(role: Villager['role'], house: number): Villager {
     return {
       id: this.villagerSeq++,
@@ -1044,9 +1266,9 @@ export class Game {
     };
   }
 
-  /** Alle Figuren, die herumlaufen */
+  /** Alle Figuren, die herumlaufen (ohne die Fortziehenden) */
   private walkers(): Villager[] {
-    return [...this.villagers, ...this.builders];
+    return [...this.villagers, ...this.builders, ...this.soldiers, ...this.recruits];
   }
 
   /* ---------------- Baumeister ---------------- */
@@ -1132,8 +1354,40 @@ export class Game {
     }
     const b = this.getBuilding(task.building);
     if (!b) return null;
+    if (task.type === 'drill') {
+      // Soldaten stellen sich auf den Übungsplatz (nur sie dürfen ihn betreten)
+      const spot = this.drillSpot(b, task.spot);
+      return { goals: [this.cellOf(spot.pos)], face: spot.face };
+    }
     const d = this.dims(b);
     return { goals: this.ring(b.x, b.z, d.w, d.h), face: this.centerOf(b) };
+  }
+
+  /** Wo ein Soldat auf dem Übungsplatz steht und wohin er schlägt (mit Drehung des Platzes) */
+  drillSpot(b: BuildingData, spot: number): { pos: Vec2; face: Vec2 } {
+    const c = this.centerOf(b);
+    const l = DRILL_LAYOUT[spot] ?? DRILL_LAYOUT[0];
+    // Drehung im Uhrzeigersinn um die Mitte, wie bei der Grafik
+    const turn = (x: number, z: number): Vec2 => {
+      const r = b.rot % 4;
+      const [dx, dz] = r === 0 ? [x, z] : r === 1 ? [-z, x] : r === 2 ? [-x, -z] : [z, -x];
+      return { x: c.x + dx, z: c.z + dz };
+    };
+    return { pos: turn(l.at[0], l.at[1]), face: turn(l.face[0], l.face[1]) };
+  }
+
+  /** Weg zu einer Aufgabe: Wegpunkte, Laufzeit und Blickrichtung bei der Arbeit, oder null */
+  private taskRoute(v: Villager, task: Task): { route: Vec2[]; cost: number; face: Vec2 } | null {
+    const target = this.taskTarget(task);
+    if (!target) return null;
+    const r = findPath(this.gridOf(v), this.cellOf(v.pos), target.goals);
+    if (!r) return null;
+    const last = r.cells[r.cells.length - 1];
+    if (task.type === 'drill') {
+      const b = this.getBuilding(task.building);
+      return b ? { route: this.routeFrom(r.cells, this.drillSpot(b, task.spot).pos), cost: r.cost, face: target.face } : null;
+    }
+    return { route: this.routeFrom(r.cells, this.workSpot(last, target.face)), cost: r.cost, face: target.face };
   }
 
   /** Gebäude, vor dem eine Figur zu Hause ist (Baumeister: das Lager) */
@@ -1145,20 +1399,29 @@ export class Game {
   private homeCell(v: Villager): Cell | null {
     const b = this.homeOf(v);
     if (!b) return null;
+    // Baumeister und Soldaten verteilen sich auf die Felder vor Lager und Kaserne
+    const i = v.role === 'builder' ? this.builders.indexOf(v) : v.role === 'soldier' ? this.soldiers.indexOf(v) : 0;
+    return this.doorCell(b, Math.max(0, i));
+  }
+
+  /** Ein Feld vor der Tür eines Gebäudes; bei breiten Gebäuden gibt es mehrere (i) */
+  private doorCell(b: BuildingData, i = 0): Cell | null {
     const { w, h } = this.dims(b);
-    // Baumeister verteilen sich auf die Felder vor dem Lager
-    const n = b.rot % 2 ? h : w;
-    const i = v.role === 'builder' ? Math.max(0, this.builders.indexOf(v)) % n : 0;
+    const k = i % (b.rot % 2 ? h : w);
     const front =
-      b.rot === 0 ? { x: b.x + i, z: b.z + h } : b.rot === 1 ? { x: b.x - 1, z: b.z + i } : b.rot === 2 ? { x: b.x + i, z: b.z - 1 } : { x: b.x + w, z: b.z + i };
+      b.rot === 0 ? { x: b.x + k, z: b.z + h } : b.rot === 1 ? { x: b.x - 1, z: b.z + k } : b.rot === 2 ? { x: b.x + k, z: b.z - 1 } : { x: b.x + w, z: b.z + k };
     if (this.walkable(front.x, front.z)) return front;
     return this.ring(b.x, b.z, w, h)[0] ?? null;
   }
 
   /** Standpunkt im Feld vor dem Haus, etwas zum Haus hin */
   private homeSpot(v: Villager, cell: Cell): Vec2 {
+    return this.doorSpot(this.homeOf(v), cell, v.jitter);
+  }
+
+  /** Standpunkt in einem Feld vor einem Gebäude, etwas zum Gebäude hin */
+  private doorSpot(b: BuildingData | undefined, cell: Cell, jitter: Vec2): Vec2 {
     const c = tileCenter(cell.x, cell.z, this.size);
-    const b = this.homeOf(v);
     let ox = 0;
     let oz = -0.15;
     if (b) {
@@ -1167,7 +1430,18 @@ export class Game {
       ox = ((m.x - c.x) / len) * 0.15;
       oz = ((m.z - c.z) / len) * 0.15;
     }
-    return { x: c.x + ox + v.jitter.x, z: c.z + oz + v.jitter.z };
+    return { x: c.x + ox + jitter.x, z: c.z + oz + jitter.z };
+  }
+
+  /** Weg eines neuen Rekruten zur Tür der Kaserne; false, wenn es keinen gibt */
+  private recruitRoute(v: Villager): boolean {
+    const b = this.barracks();
+    const door = b ? this.doorCell(b) : null;
+    const r = door ? findPath(this.grid, this.cellOf(v.pos), [door]) : null;
+    if (!b || !door || !r) return false;
+    v.route = this.routeFrom(r.cells, this.doorSpot(b, door, { x: 0, z: 0 }));
+    v.idleUntil = Infinity;
+    return v.route.length > 0;
   }
 
   /** Wegpunkte aus einer Feldfolge; das letzte Feld endet am gewünschten Punkt */
@@ -1192,27 +1466,74 @@ export class Game {
     if (!free.length) {
       return this.toast(this.villagers.length ? 'Alle Bewohner sind beschäftigt. Ein neues Wohnhaus bringt mehr Bewohner.' : 'Du hast noch keine Bewohner.');
     }
-    const target = this.taskTarget(task);
-    if (!target) return false;
-    let best: { v: Villager; cells: Cell[]; cost: number } | null = null;
+    if (!this.taskTarget(task)) return false;
+    let best: { v: Villager; plan: { route: Vec2[]; cost: number; face: Vec2 } } | null = null;
     for (const v of free) {
-      const r = findPath(this.grid, this.cellOf(v.pos), target.goals);
-      if (r && (!best || r.cost < best.cost)) best = { v, cells: r.cells, cost: r.cost };
+      const plan = this.taskRoute(v, task);
+      if (plan && (!best || plan.cost < best.plan.cost)) best = { v, plan };
     }
     if (!best) return this.toast('Dorthin führt kein Weg. Vielleicht stehen Bäume oder Wasser im Weg.');
-    const { v, cells } = best;
+    this.startTask(best.v, task, best.plan);
+    return true;
+  }
+
+  private startTask(v: Villager, task: Task, plan: { route: Vec2[]; face: Vec2 }): void {
     v.inside = false;
     v.entering = false;
     v.task = task;
-    v.face = target.face;
-    v.route = this.routeFrom(cells, this.workSpot(cells[cells.length - 1], target.face));
-    return true;
+    v.face = plan.face;
+    v.route = plan.route;
+  }
+
+  /** Freie Soldaten gehen auf einen Übungsplatz, wenn dort ein Platz frei ist (Veteranen haben ausgelernt) */
+  private dispatchSoldiers(now: number): void {
+    if (!this.soldiers.length || this.isHungry()) return;
+    const grounds = this.state.buildings.filter((b) => b.type === 'uebungsplatz' && b.done && !b.up);
+    if (!grounds.length) return;
+    for (const v of this.soldiers) {
+      if (v.task || now < (v.restUntil ?? 0) || (v.rank ?? 0) >= RANKS.length - 1) continue;
+      let best: { task: Task; plan: { route: Vec2[]; cost: number; face: Vec2 } } | null = null;
+      for (const g of grounds) {
+        const spot = this.freeDrillSpot(g);
+        if (spot < 0) continue;
+        const task: Task = { type: 'drill', building: g.id, spot };
+        const plan = this.taskRoute(v, task);
+        if (plan && (!best || plan.cost < best.plan.cost)) best = { task, plan };
+      }
+      if (best) this.startTask(v, best.task, best.plan);
+    }
+  }
+
+  /** Erster freier Platz auf einem Übungsplatz, oder -1 */
+  private freeDrillSpot(b: BuildingData): number {
+    const used = new Set(this.soldiers.map((v) => (v.task?.type === 'drill' && v.task.building === b.id ? v.task.spot : -1)));
+    for (let i = 0; i < this.drillSpots(b); i++) if (!used.has(i)) return i;
+    return -1;
+  }
+
+  /** Eine Übung ist geschafft: Der Soldat wird besser und ruht sich dann eine Weile aus */
+  private finishDrill(v: Villager, now: number): void {
+    const sol = this.soldierOf(v);
+    if (!sol) return;
+    sol.drills++;
+    this.state.stats.drill++;
+    v.restUntil = now + ARMY.restMs;
+    const at = { x: v.pos.x, y: 0.85, z: v.pos.z };
+    this.gainXP(ARMY.xpDrill, at);
+    const rank = rankOf(sol.drills);
+    if (rank !== v.rank) {
+      v.rank = rank;
+      this.emit({ type: 'soldierPromoted', villager: v });
+      this.emit({ type: 'float', text: `Befördert: ${RANKS[rank].name}`, at: { ...at, y: 1.15 }, delay: 350 });
+      this.toast(`Ein Soldat wurde zum ${RANKS[rank].dative} befördert!${rank === RANKS.length - 1 ? ' Er hat ausgelernt und bewacht jetzt das Dorf.' : ''}`);
+    }
+    this.save();
   }
 
   /** Bewohner geht nach Hause */
   private goHome(v: Villager, now: number): void {
     const home = this.homeCell(v);
-    const r = home ? findPath(this.grid, this.cellOf(v.pos), [home]) : null;
+    const r = home ? findPath(this.gridOf(v), this.cellOf(v.pos), [home]) : null;
     if (home && r) {
       v.route = this.routeFrom(r.cells, this.homeSpot(v, home));
       v.idleUntil = Infinity;
@@ -1228,11 +1549,16 @@ export class Game {
       if (!this.exitRoute(v)) v.route = [];
       return;
     }
+    if (v.recruit) {
+      // Findet er keinen Weg mehr, geht er gleich hinein
+      if (!this.recruitRoute(v)) v.route = [];
+      return;
+    }
     if (v.task) {
-      const target = this.taskTarget(v.task);
-      const r = target ? findPath(this.grid, this.cellOf(v.pos), target.goals) : null;
-      if (target && r) {
-        v.route = this.routeFrom(r.cells, this.workSpot(r.cells[r.cells.length - 1], target.face));
+      const plan = this.taskRoute(v, v.task);
+      if (plan) {
+        v.route = plan.route;
+        v.face = plan.face;
         return;
       }
       this.release(v.task);
@@ -1258,12 +1584,32 @@ export class Game {
     return this.walkable(c.x, c.z);
   }
 
+  /** Feld eines fertigen Übungsplatzes: Er ist offen, Soldaten gehen über ihn hinweg */
+  private isYard(x: number, z: number): boolean {
+    const id = this.inBounds(x, z) ? this.bid[x][z] : 0;
+    if (!id) return false;
+    const b = this.getBuilding(id);
+    return b?.type === 'uebungsplatz' && b.done;
+  }
+
+  /** Raster für die Wegsuche einer Figur */
+  private gridOf(v: Villager): PathGrid {
+    return v.role === 'soldier' ? this.soldierGrid : this.grid;
+  }
+
+  /** Darf diese Figur das Feld betreten? */
+  private passable(v: Villager, x: number, z: number): boolean {
+    return this.gridOf(v).walkable(x, z);
+  }
+
+  private passableAt(v: Villager, p: Vec2): boolean {
+    const c = this.cellOf(p);
+    return this.passable(v, c.x, c.z);
+  }
+
   /** Liegt auf dem restlichen Weg ein Feld, das nicht mehr begehbar ist? */
   private blockedOnRoute(v: Villager): boolean {
-    return v.route.some((p) => {
-      const c = this.cellOf(p);
-      return !this.walkable(c.x, c.z);
-    });
+    return v.route.some((p) => !this.passableAt(v, p));
   }
 
   private updateVillagers(dt: number, now: number): void {
@@ -1271,6 +1617,16 @@ export class Game {
     for (const v of this.villagers) this.updateWalker(v, dt, now, slow);
     // Baumeister essen nicht mit und werden deshalb auch nicht langsamer
     for (const v of this.builders) this.updateWalker(v, dt, now, 1);
+    for (const v of this.soldiers) this.updateWalker(v, dt, now, slow);
+    // Rekruten verschwinden in der Kaserne
+    for (let i = this.recruits.length - 1; i >= 0; i--) {
+      const v = this.recruits[i];
+      this.updateWalker(v, dt, now, slow);
+      if (!v.route.length) {
+        this.recruits.splice(i, 1);
+        this.emit({ type: 'villagerRemoved', id: v.id });
+      }
+    }
     // Fortziehende verschwinden am Kartenrand
     for (let i = this.leavers.length - 1; i >= 0; i--) {
       const v = this.leavers[i];
@@ -1304,7 +1660,7 @@ export class Game {
         v.route.shift();
         if (v.route.length) {
           const next = this.cellOf(v.route[0]);
-          if (!this.walkable(next.x, next.z)) this.reroute(v, now);
+          if (!this.passable(v, next.x, next.z)) this.reroute(v, now);
         } else if (v.task) {
           v.workStart = now;
           if (v.face) v.heading = Math.atan2(v.face.x - v.pos.x, v.face.z - v.pos.z);
@@ -1326,7 +1682,8 @@ export class Game {
         const task = v.task;
         v.task = null;
         v.face = null;
-        this.complete(task, now);
+        if (task.type === 'drill') this.finishDrill(v, now);
+        else this.complete(task, now);
         this.goHome(v, now);
       }
     } else if (now > v.idleUntil) {
@@ -1342,8 +1699,9 @@ export class Game {
   /** Freie Bewohner gehen eine Weile ins Haus, spazieren über die Wege oder schlendern vor dem Haus */
   private wander(v: Villager, now: number): void {
     v.entering = false;
-    if (v.role === 'worker' && this.random() < IDLE.homeChance && this.goInside(v, now)) return;
-    if (v.role === 'worker' && this.state.paths.length && this.random() < IDLE.strollChance && this.stroll(v)) return;
+    // Bewohner und Soldaten gehen ins Haus oder spazieren; Baumeister warten am Lager
+    if (v.role !== 'builder' && this.random() < IDLE.homeChance && this.goInside(v, now)) return;
+    if (v.role !== 'builder' && this.state.paths.length && this.random() < IDLE.strollChance && this.stroll(v)) return;
     const home = this.homeCell(v);
     if (!home) {
       v.idleUntil = now + 5000;
@@ -1384,7 +1742,7 @@ export class Game {
     for (let tries = 0; tries < 4; tries++) {
       const [x, z] = paths[Math.floor(this.random() * paths.length)];
       if ((x === here.x && z === here.z) || !this.walkable(x, z)) continue;
-      const r = findPath(this.grid, here, [{ x, z }]);
+      const r = findPath(this.gridOf(v), here, [{ x, z }]);
       if (!r) continue;
       const c = tileCenter(x, z, this.size);
       v.route = this.routeFrom(r.cells, { x: c.x + (this.random() - 0.5) * 0.5, z: c.z + (this.random() - 0.5) * 0.5 });
@@ -1625,6 +1983,8 @@ export class Game {
     this.villagers.length = 0;
     this.builders.length = 0;
     this.leavers.length = 0;
+    this.soldiers.length = 0;
+    this.recruits.length = 0;
     this.hungerMs = 0;
     this.returnMs = 0;
     this.busyTrees.clear();
@@ -1633,9 +1993,11 @@ export class Game {
     this.eatAcc = 0;
     this.wasHungry = false;
     for (const b of this.state.buildings) {
-      const count = this.residentsOf(b);
+      const count = this.workersOf(b);
       for (let i = 0; i < count; i++) this.spawnVillager(b, true);
     }
+    const barracks = this.barracks();
+    if (barracks) for (const sol of this.state.army) this.spawnSoldier(sol, barracks, true);
     this.syncBuilders(true);
     this.dispatchBuilders(true);
   }

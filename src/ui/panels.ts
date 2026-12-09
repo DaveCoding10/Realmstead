@@ -2,7 +2,7 @@
  * Fenster und Leisten: Baumenü, Gebäude-Fenster mit Aufwertung, Menü,
  * Level-Aufstieg und die Leiste für den Bau- oder Wegemodus.
  */
-import { BAKERY, BUILDINGS, BUILD_ORDER, FOOD, RES_NAMES, TRADE_GOODS, effectText, limitFor, maxLevelOf } from '../game/config';
+import { ARMY, BAKERY, BUILDINGS, BUILD_ORDER, FOOD, RANKS, RES_NAMES, TRADE_GOODS, effectText, limitFor, maxLevelOf } from '../game/config';
 import { formatClock, formatDuration } from '../game/format';
 import type { Game } from '../game/game';
 import type { BuildingType, Cost, ResKey, TradeKey } from '../game/types';
@@ -73,7 +73,8 @@ export class BuildSheet {
       const blocker = g.buildBlocker(type);
       const status = !blocker ? 'Bauen' : blocker.short.startsWith('ab Level') ? `${icon('lock', '#5C4632')}${blocker.short}` : blocker.short;
       const limit = limitFor(type, s.level);
-      const once = d.maxCount === 1 ? ' · nur einmal' : limit !== undefined ? ` · ${g.countOf(type)} von ${limit}` : '';
+      const max = d.maxCount ?? limit;
+      const once = d.maxCount === 1 ? ' · nur einmal' : max !== undefined ? ` · ${g.countOf(type)} von ${max}` : '';
       const meta = d.comingSoon ? '' : `<small>${costText(d.cost)} · ${formatDuration(g.buildSeconds(d.time))}${once}</small>`;
       return `<button type="button" class="item" data-type="${type}" ${blocker ? 'disabled' : ''}><span class="ic">${buildingIcon(type)}</span><span class="tx"><b>${d.name}</b><small>${effectText(type, 1)}</small>${meta}</span><span class="st">${status}</span></button>`;
     }).join('');
@@ -83,6 +84,8 @@ export class BuildSheet {
 const progressBar = (p: number) => `<div class="pbar"><i style="width:${Math.round(p * 100)}%"></i></div>`;
 
 type TradeSide = 'sell' | 'buy';
+/** So lange nach dem Öffnen reagieren die Knöpfe im Gebäude-Fenster noch nicht (gegen versehentliches Tippen) */
+const OPEN_GUARD_MS = 350;
 /** So lange gedrückt halten, bis der Markt immer weiter handelt */
 const HOLD_DELAY_MS = 400;
 /** Abstand der ersten Wiederholung; danach wird es schneller */
@@ -97,7 +100,11 @@ export class InfoPanel {
   private key = '';
   /** Erstes Tippen auf „Abreißen“: Ein zweites Tippen bestätigt */
   private armed = false;
+  /** Erstes Tippen auf „Soldat entlassen“ */
+  private armedDismiss = false;
   private armTimer = 0;
+  /** Zeitpunkt des Öffnens */
+  private openedAt = 0;
   /** Gerade gedrückter Handelsknopf */
   private hold: { side: TradeSide; k: TradeKey; pointerId: number; timer: number; repeated: boolean } | null = null;
 
@@ -113,13 +120,14 @@ export class InfoPanel {
     // Handeln: Der Knopf wird beim Neuzeichnen ersetzt, deshalb zählt das Loslassen überall
     this.body.addEventListener('pointerdown', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-trade]');
-      if (!btn || btn.disabled || e.button > 0) return;
+      if (!btn || btn.disabled || e.button > 0 || this.justOpened()) return;
       this.startHold(btn.dataset.trade as TradeSide, btn.dataset.k as TradeKey, e.pointerId);
     });
     window.addEventListener('pointerup', (e) => this.endHold(e.pointerId, true));
     window.addEventListener('pointercancel', (e) => this.endHold(e.pointerId, false));
     window.addEventListener('blur', () => this.endHold(undefined, false));
     this.body.addEventListener('click', (e) => {
+      if (this.justOpened()) return;
       const target = e.target as HTMLElement;
       const tradeBtn = target.closest<HTMLButtonElement>('[data-trade]');
       if (tradeBtn) {
@@ -136,8 +144,18 @@ export class InfoPanel {
         this.game.rotateBuilding(this.id);
       } else if (target.closest('#demoBtn')) {
         this.demolish();
+      } else if (target.closest('#trainBtn')) {
+        this.game.trainSoldier(this.id);
+        this.render();
+      } else if (target.closest('#dismissBtn')) {
+        this.dismiss();
       }
     });
+  }
+
+  /** Gerade erst geöffnet: Ein Klick stammt dann noch vom Tippen auf das Gebäude */
+  private justOpened(): boolean {
+    return performance.now() - this.openedAt < OPEN_GUARD_MS;
   }
 
   /** Welches Gebäude gerade angezeigt wird (0 = keines) */
@@ -151,6 +169,7 @@ export class InfoPanel {
 
   open(id: number): void {
     this.id = id;
+    this.openedAt = performance.now();
     this.disarm();
     this.key = '';
     this.render();
@@ -169,6 +188,7 @@ export class InfoPanel {
   /** Abreißen: Das erste Tippen fragt nach, das zweite reißt ab */
   private demolish(): void {
     if (!this.armed) {
+      this.disarm();
       this.armed = true;
       // Nach ein paar Sekunden ohne zweites Tippen wieder entschärfen
       this.armTimer = window.setTimeout(() => {
@@ -184,9 +204,27 @@ export class InfoPanel {
     else this.render();
   }
 
+  /** Soldat entlassen: Das erste Tippen fragt nach, das zweite entlässt */
+  private dismiss(): void {
+    if (!this.armedDismiss) {
+      this.disarm();
+      this.armedDismiss = true;
+      this.armTimer = window.setTimeout(() => {
+        this.disarm();
+        this.render();
+      }, 4000);
+      this.render();
+      return;
+    }
+    this.disarm();
+    this.game.dismissSoldier(this.id);
+    this.render();
+  }
+
   private disarm(): void {
     window.clearTimeout(this.armTimer);
     this.armed = false;
+    this.armedDismiss = false;
     this.key = '';
   }
 
@@ -252,6 +290,60 @@ export class InfoPanel {
     );
   }
 
+  /** Kaserne: Soldaten, Kampfkraft, Ausbildung und Entlassen */
+  private barracksHtml(): string {
+    const g = this.game;
+    const b = g.getBuilding(this.id);
+    if (!b) return '';
+    const s = g.state;
+    const now = g.now();
+    const out: string[] = [];
+    const n = s.army.length;
+    const ranks = g
+      .rankCounts()
+      .map((c, i) => (c ? `${c} ${c === 1 ? RANKS[i].name : RANKS[i].plural}` : ''))
+      .filter(Boolean)
+      .join(' · ');
+    out.push(
+      `<div class="stat">${icon('sword', '#5C4632')} Soldaten: ${n} von ${g.armyCapacity()} · Kampfkraft ${g.armyPower()}</div>` +
+        (ranks ? `<p class="muted">${ranks}</p>` : ''),
+    );
+    if (b.training) out.push(`<div class="stat">Ein Bewohner wird ausgebildet · noch ${formatClock(g.trainRemainingMs(b, now))}</div>${progressBar(g.trainProgress(b, now))}`);
+    const blocker = g.trainBlocker(b);
+    out.push(
+      `<div class="next"><small>Neuer Soldat</small><b>Ein freier Bewohner wird zum Rekruten</b><span class="meta">${costText(ARMY.cost)} · ${formatDuration(g.trainMs(b) / 1000)}</span></div>` +
+        `<button type="button" class="btn gold" id="trainBtn" ${blocker ? `disabled title="${blocker.long}"` : ''}>${blocker ? blocker.short : `${icon('sword', '#2B1D12')}Soldat ausbilden`}</button>`,
+    );
+    if (blocker && !b.training && blocker.short !== 'Wird gebaut') out.push(`<p class="muted">${blocker.long}</p>`);
+    if (n) {
+      out.push(
+        this.armedDismiss
+          ? `<button type="button" class="btn danger" id="dismissBtn">Wirklich entlassen? Nochmal tippen</button><p class="muted">Der Soldat mit den wenigsten Übungen wird wieder Bewohner und arbeitet für dich.</p>`
+          : `<button type="button" class="btn quiet" id="dismissBtn">Soldat entlassen</button>`,
+      );
+    }
+    const ground = s.buildings.some((o) => o.type === 'uebungsplatz' && o.done);
+    out.push(
+      `<p class="muted">${ground ? `Soldaten üben von selbst auf dem Übungsplatz. Nach ${RANKS[1].drills} Übungen wird ein Rekrut zum Kämpfer, nach ${RANKS[2].drills} zum Veteranen.` : 'Baue einen Übungsplatz, dort lernen deine Soldaten zu kämpfen.'} Soldaten essen mit, arbeiten aber nicht. In den Kampf ziehen sie, sobald es die Weltkarte gibt.</p>`,
+    );
+    return out.join('');
+  }
+
+  /** Übungsplatz: wer gerade übt */
+  private yardHtml(): string {
+    const g = this.game;
+    const b = g.getBuilding(this.id);
+    if (!b) return '';
+    const drilling = g.drillersAt(b.id);
+    const spots = g.drillSpots(b);
+    const army = g.state.army.length;
+    let text = drilling ? `Hier ${drilling === 1 ? 'übt gerade 1 Soldat' : `üben gerade ${drilling} Soldaten`} (Platz für ${spots}).` : `Gerade übt hier niemand (Platz für ${spots}).`;
+    if (!army) text += ' Bilde in der Kaserne Soldaten aus, dann kommen sie von selbst hierher.';
+    else if (g.isHungry()) text += ' Deine Soldaten hungern und üben nicht.';
+    else if (g.rankCounts()[RANKS.length - 1] === army) text += ' Deine Soldaten sind alle Veteranen und haben ausgelernt.';
+    return `<div class="stat">${text}</div>`;
+  }
+
   /** Knopf zum Abreißen; beim ersten Tippen mit Rückfrage und dem, was man zurückbekommt */
   private demolishHtml(): string {
     const g = this.game;
@@ -279,7 +371,7 @@ export class InfoPanel {
     const d = BUILDINGS[b.type];
     const s = g.state;
     const sec = (ms: number) => Math.ceil(ms / 1000);
-    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel()].join();
+    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), s.army.length, g.armyPower(), g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel()].join();
     if (key === this.key) return;
     this.key = key;
 
@@ -314,11 +406,15 @@ export class InfoPanel {
       const people = g.residentsOf(b);
       const home = g.insideCount(b.id);
       let text = `Hier ${people === 1 ? 'wohnt 1 Bewohner' : `wohnen ${people} Bewohner`}.`;
+      const drafted = g.draftedFrom(b.id);
+      if (drafted) text += drafted === 1 ? ' Einer davon ist Soldat.' : ` ${drafted} davon sind Soldaten.`;
       if (home) text += home === people ? (people === 1 ? ' Er ist gerade zu Hause.' : ' Alle sind gerade zu Hause.') : ` ${home} ${home === 1 ? 'ist' : 'sind'} gerade zu Hause.`;
       if (away) text += ` ${away === 1 ? 'Einer ist' : `${away} sind`} vor Hunger fortgezogen und ${away === 1 ? 'kommt' : 'kommen'} zurück, sobald ${FOOD.returnFood} Nahrung im Lager sind.`;
       parts.push(`<div class="stat">${text}</div>`);
     }
     if (b.type === 'markt' && b.done) parts.push(this.tradeHtml());
+    if (b.type === 'kaserne' && b.done) parts.push(this.barracksHtml());
+    if (b.type === 'uebungsplatz' && b.done) parts.push(this.yardHtml());
     if (b.type === 'lager') {
       const stock = (['wood', 'food', 'stone'] as ResKey[]).map((k) => `${RES_NAMES[k]} ${s.res[k]}/${g.capacity(k)}`).join(' · ');
       parts.push(`<div class="stock">Im Lager: ${stock}</div>`);

@@ -56,6 +56,9 @@ export class Controls {
       if (e.pointerType === 'mouse') this.handlers.leave?.();
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Nach dem Tippen schickt der Browser noch einen Klick hinterher. Öffnet das Tippen ein Fenster,
+    // träfe dieser Klick sonst den Knopf, der jetzt unter dem Finger liegt (zum Beispiel „Aufwerten“).
+    canvas.addEventListener('touchend', (e) => e.preventDefault(), { passive: false });
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
   }
 
