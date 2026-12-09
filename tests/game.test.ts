@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BUILDINGS, EFFECTS, FOOD, IDLE, LEGACY_SAVE_KEY, MARKET, QUESTS, QUEST_INSERTS, QUEST_VERSION, SAVE_KEY, START_RESOURCES, TIMING, TRADE_GOODS, XP_LEVELS, YIELD } from '../src/game/config';
+import { BAKERY, BUILDINGS, EFFECTS, FOOD, IDLE, LEGACY_SAVE_KEY, MARKET, QUESTS, QUEST_INSERTS, QUEST_VERSION, SAVE_KEY, START_RESOURCES, TIMING, TRADE_GOODS, XP_LEVELS, YIELD, villagerTotal } from '../src/game/config';
 import { formatClock, formatDuration } from '../src/game/format';
 import { Game } from '../src/game/game';
 import { mulberry32 } from '../src/game/rng';
@@ -530,6 +530,15 @@ describe('Markt', () => {
     expect(g.upgradeBlocker(lager)).toBeNull();
   });
 
+  it('Bäckerei und Schmiede kommen nach Level 5 und 6', () => {
+    const [bak, smith] = QUEST_INSERTS.filter((q) => q.version === 3);
+    expect(QUESTS[bak.at - 1].title).toBe('Erreiche Level 5');
+    expect(QUESTS[bak.at].title).toBe('Baue eine Bäckerei');
+    expect(QUESTS[bak.at + 1].title).toBe('Hole 3 Mal frisches Brot');
+    expect(QUESTS[smith.at - 1].title).toBe('Erreiche Level 6');
+    expect(QUESTS[smith.at].title).toBe('Baue eine Schmiede');
+  });
+
   it('die Aufgaben zum Markt kommen direkt nach Level 4', () => {
     const at = QUEST_INSERTS[0].at;
     expect(QUESTS[at - 1].title).toBe('Erreiche Level 4');
@@ -538,6 +547,224 @@ describe('Markt', () => {
     const g = newGame();
     g.state.stats.gold = 15;
     expect(QUESTS[at + 1].progress(g.state)).toBe(15);
+  });
+});
+
+/** Fertiges Gebäude aufstellen, ohne die Bauzeit abzuwarten (reichlich Rohstoffe, großes Lager) */
+function addDone(g: Game, type: BuildingType): BuildingData {
+  g.state.level = 10;
+  byType(g, 'lager').level = 5;
+  Object.assign(g.state.res, { wood: 1000, stone: 1000, food: 500, gold: 500 });
+  expect(g.placeBuilding(type, ...freeSpot(g, type))).toBe(true);
+  const b = g.state.buildings[g.state.buildings.length - 1];
+  b.start -= 1e9;
+  run(g, 0.1);
+  expect(b.done).toBe(true);
+  return b;
+}
+
+describe('Felsen', () => {
+  it('ein Felsen ist nach ein paar Gängen abgebaut, der Platz wird frei', () => {
+    const g = newGame();
+    addDone(g, 'steinbruch');
+    g.state.res.stone = 0;
+    const i = nearRock();
+    const r = world.rocks[i];
+    expect(g.rockTrips(i)).toBe(YIELD.tripsPerRock);
+    expect(g.tileFree(r.x, r.z)).toBe(false);
+    // Nur noch ein Gang übrig
+    g.state.rocks[i] = { s: 1, re: 0, gone: false };
+    expect(g.tapRock(i)).toBe(true);
+    run(g, 25);
+    expect(g.state.res.stone).toBe(EFFECTS.quarryStone[0]);
+    expect(g.rockAlive(i)).toBe(false);
+    expect(g.isRubble(i)).toBe(true);
+    expect(g.tileFree(r.x, r.z)).toBe(true);
+    expect(g.walkable(r.x, r.z)).toBe(true);
+    expect(events.some((e) => e.type === 'rockChanged' && e.index === i)).toBe(true);
+    expect(events.some((e) => e.type === 'float' && e.text === 'Felsen abgebaut')).toBe(true);
+    expect(g.tapRock(i)).toBe(false);
+    expect(toasts().at(-1)).toContain('Geröll');
+  });
+
+  it('jeder Gang verbraucht etwas vom Felsen', () => {
+    const g = newGame();
+    addDone(g, 'steinbruch');
+    g.state.res.stone = 0;
+    g.tapRock(nearRock());
+    run(g, 25);
+    expect(g.rockTrips(nearRock())).toBe(YIELD.tripsPerRock - 1);
+  });
+
+  it('aus Geröll wird wieder ein Felsen, außer man baut darauf', () => {
+    const g = newGame();
+    const [a, b] = [0, 1];
+    g.state.rocks[a] = { s: 0, re: clock + TIMING.rockRegrowMs, gone: false };
+    g.state.rocks[b] = { s: 0, re: clock + TIMING.rockRegrowMs, gone: false };
+    g.state.res.wood = 10;
+    const rb = world.rocks[b];
+    expect(g.addPath(rb.x, rb.z)).toBe('added');
+    expect(g.state.rocks[b].gone).toBe(true);
+    // Der Spielstand merkt sich das Geröll
+    g.save();
+    const loaded = newGame();
+    expect(loaded.isRubble(a)).toBe(true);
+    clock += TIMING.rockRegrowMs + 1000;
+    run(loaded, 1);
+    expect(loaded.rockAlive(a)).toBe(true);
+    expect(loaded.rockTrips(a)).toBe(YIELD.tripsPerRock);
+    expect(loaded.rockAlive(b)).toBe(false);
+    expect(loaded.isRubble(b)).toBe(false);
+  });
+
+  it('auf Geröll lässt sich bauen', () => {
+    const g = newGame();
+    g.state.level = 2;
+    const i = nearRock();
+    const r = world.rocks[i];
+    expect(g.canPlace('haus', r.x, r.z)).toBe(false);
+    g.state.rocks[i] = { s: 0, re: clock + TIMING.rockRegrowMs, gone: false };
+    expect(g.canPlace('haus', r.x, r.z)).toBe(true);
+    Object.assign(g.state.res, { wood: 100, food: 100 });
+    expect(g.placeBuilding('haus', r.x, r.z)).toBe(true);
+    expect(g.state.rocks[i].gone).toBe(true);
+  });
+});
+
+describe('Bäckerei', () => {
+  it('gibt es ab Level 5 und nur mit Mühle', () => {
+    const g = newGame();
+    g.state.level = 4;
+    expect(g.buildBlocker('baeckerei')?.short).toBe('ab Level 5');
+    g.state.level = 5;
+    byType(g, 'lager').level = 3;
+    Object.assign(g.state.res, { wood: 300, stone: 300, food: 300 });
+    expect(g.buildBlocker('baeckerei')?.short).toBe('Braucht Mühle');
+    expect(g.buildBlocker('baeckerei')?.long).toContain('Mühle');
+    addDone(g, 'muehle');
+    expect(g.buildBlocker('baeckerei')).toBeNull();
+  });
+
+  it('backt aus Getreide Brot, das ein Bewohner abholt', () => {
+    const g = newGame();
+    addDone(g, 'muehle');
+    const bak = addDone(g, 'baeckerei');
+    // Gleich nach dem Bau beginnt sie zu backen; hier noch einmal von vorn
+    expect(bak.baking).toBeDefined();
+    delete bak.baking;
+    g.state.res.food = 100;
+    run(g, 0.6);
+    // Die Bäckerei hat sich Getreide genommen und backt
+    expect(bak.baking).toBeDefined();
+    expect(g.state.res.food).toBeLessThanOrEqual(100 - BAKERY.grain);
+    expect(g.breadReady(bak)).toBe(false);
+    // Noch nicht fertig: Antippen öffnet das Fenster
+    expect(g.tapBuilding(bak.id)).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: 'inspect' });
+    run(g, BAKERY.bakeMs[0] / 1000 + 0.5);
+    expect(g.breadReady(bak)).toBe(true);
+    expect(g.tapBuilding(bak.id)).toBe(true);
+    expect(g.tapBuilding(bak.id)).toBe(false);
+    expect(toasts().at(-1)).toContain('schon abgeholt');
+    run(g, 20);
+    expect(g.state.stats.bread).toBe(1);
+    expect(events.some((e) => e.type === 'float' && e.text === `+${BAKERY.bread[0]} Nahrung`)).toBe(true);
+    // Gleich danach beginnt das nächste Blech
+    expect(bak.baking).toBeDefined();
+    expect(g.breadReady(bak)).toBe(false);
+  });
+
+  it('nimmt sich nur Getreide, wenn genug für die Bewohner bleibt', () => {
+    const g = newGame();
+    addDone(g, 'muehle');
+    const bak = addDone(g, 'baeckerei');
+    delete bak.baking;
+    g.state.res.food = BAKERY.grain + BAKERY.reserve - 2;
+    run(g, 1);
+    expect(bak.baking).toBeUndefined();
+    g.state.res.food = 100;
+    run(g, 1);
+    expect(bak.baking).toBeDefined();
+  });
+
+  it('eine höhere Stufe backt schneller und mehr', () => {
+    expect(BAKERY.bakeMs[1]).toBeLessThan(BAKERY.bakeMs[0]);
+    expect(BAKERY.bread[1]).toBeGreaterThan(BAKERY.bread[0]);
+    // Brot lohnt sich: Es bringt mehr Nahrung, als es Getreide kostet
+    for (const n of BAKERY.bread) expect(n).toBeGreaterThan(BAKERY.grain);
+  });
+});
+
+describe('Schmiede', () => {
+  it('mit Werkzeugen arbeiten die Bewohner und bauen die Baumeister schneller', () => {
+    const g = newGame();
+    const chop = g.workDurationMs({ type: 'chop', tree: 0 });
+    expect(g.buildSeconds(100)).toBe(100);
+    addDone(g, 'schmiede');
+    const f = EFFECTS.smithTools[0];
+    expect(g.workDurationMs({ type: 'chop', tree: 0 })).toBeCloseTo(chop * f);
+    expect(g.buildSeconds(100)).toBe(Math.round(100 * f));
+    expect(g.placeBuilding('feld', ...freeSpot(g, 'feld'))).toBe(true);
+    expect(g.state.buildings.at(-1)!.dur).toBe(Math.round(BUILDINGS.feld.time * f));
+  });
+});
+
+describe('Hunger', () => {
+  it('ohne Nahrung verlassen Bewohner nach und nach das Dorf, zwei bleiben', () => {
+    const g = newGame();
+    g.state.res.food = 0;
+    run(g, FOOD.leaveAfterMs / 1000 - 1);
+    expect(g.villagers).toHaveLength(4);
+    run(g, 2);
+    expect(g.villagers).toHaveLength(3);
+    expect(g.leavers).toHaveLength(1);
+    expect(toasts().some((t) => t.includes('verlassen'))).toBe(true);
+    expect(g.state.stats.left).toBe(1);
+    expect(villagerTotal(g.state)).toBe(3);
+    run(g, FOOD.leaveEveryMs / 1000 + 1);
+    expect(g.villagers).toHaveLength(FOOD.minVillagers);
+    run(g, 120);
+    expect(g.villagers).toHaveLength(FOOD.minVillagers);
+    // Die Fortgezogenen sind am Kartenrand verschwunden
+    expect(g.leavers).toHaveLength(0);
+    expect(events.filter((e) => e.type === 'villagerRemoved')).toHaveLength(2);
+    expect(g.state.buildings.filter((b) => b.type === 'haus').reduce((n, b) => n + (b.away ?? 0), 0)).toBe(2);
+  });
+
+  it('Fortgezogene bleiben fort, auch nach dem Laden', () => {
+    const g = newGame();
+    g.state.res.food = 0;
+    run(g, FOOD.leaveAfterMs / 1000 + 1);
+    g.save();
+    const loaded = newGame();
+    expect(loaded.villagers).toHaveLength(3);
+  });
+
+  it('ist wieder Nahrung da, kehren sie einer nach dem anderen zurück', () => {
+    const g = newGame();
+    g.state.res.food = 0;
+    run(g, FOOD.leaveAfterMs / 1000 + FOOD.leaveEveryMs / 1000 + 2);
+    expect(g.villagers).toHaveLength(2);
+    g.state.res.food = 200;
+    run(g, FOOD.returnEveryMs / 1000 + 0.5);
+    expect(g.villagers).toHaveLength(3);
+    expect(toasts().some((t) => t.includes('zurückgekehrt'))).toBe(true);
+    run(g, FOOD.returnEveryMs / 1000 + 0.5);
+    expect(g.villagers).toHaveLength(4);
+    expect(g.state.buildings.every((b) => !b.away)).toBe(true);
+    run(g, FOOD.returnEveryMs / 1000 + 0.5);
+    expect(g.villagers).toHaveLength(4);
+  });
+
+  it('nur kurz ohne Nahrung: niemand geht', () => {
+    const g = newGame();
+    g.state.res.food = 0;
+    run(g, FOOD.leaveAfterMs / 1000 - 5);
+    g.state.res.food = 50;
+    run(g, 2);
+    g.state.res.food = 0;
+    run(g, FOOD.leaveAfterMs / 1000 - 5);
+    expect(g.villagers).toHaveLength(4);
   });
 });
 
@@ -941,6 +1168,21 @@ describe('Speichern und Laden', () => {
     expect(later.state.surplus).toEqual({});
     // Ein neuer Spielstand wird nicht noch einmal verschoben
     expect(load(at + 3, QUEST_VERSION).state.quest).toBe(at + 3);
+  });
+
+  it('Spielstände aus Version 0.0.5 zeigen auf die richtige Aufgabe', () => {
+    const load = (quest: number) => {
+      const old: any = { ...newGame().state, quest, qv: 2 };
+      storage.setItem(SAVE_KEY, JSON.stringify(old));
+      return newGame().currentQuest()?.title;
+    };
+    // In 0.0.5: 22 = Erreiche Level 5, 23 = Sägewerk Stufe 2, 26 = Erreiche Level 6, 27 = Feld Stufe 3, 28 = Lager Stufe 4
+    expect(load(22)).toBe('Erreiche Level 5');
+    expect(load(23)).toBe('Baue eine Bäckerei');
+    expect(load(24)).toBe('Werte den Brunnen auf Stufe 2 auf');
+    expect(load(26)).toBe('Erreiche Level 6');
+    expect(load(27)).toBe('Baue eine Schmiede');
+    expect(load(28)).toBe('Baue das Lager auf Stufe 4 aus');
   });
 
   it('übernimmt den Spielstand aus dem ersten Prototyp', () => {

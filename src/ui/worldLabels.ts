@@ -1,6 +1,6 @@
 /*
  * Welche Beschriftungen über der Welt schweben: Baustellen und Aufwertungen
- * mit Restzeit, reife Felder und der Arbeitsfortschritt der Bewohner.
+ * mit Restzeit, reife Felder, fertiges Brot und der Arbeitsfortschritt der Bewohner.
  */
 import { BUILDINGS } from '../game/config';
 import { formatClock } from '../game/format';
@@ -19,6 +19,8 @@ export function updateWorldLabels(game: Game, labels: LabelLayer, now: number): 
       labels.set(`u${b.id}`, game.labelAnchor(b), `<b>Stufe ${b.level + 1}</b>${formatClock(game.upgradeRemainingMs(b, now))}${bar(game.upgradeProgress(b, now))}`);
     } else if (b.type === 'feld' && game.fieldProgress(b, now) >= 1 && !game.isFieldBusy(b.id)) {
       labels.set(`r${b.id}`, game.labelAnchor(b), `${icon('food', '#2B1D12')} Reif · antippen`, 'ripe');
+    } else if (game.breadReady(b, now) && !game.isFieldBusy(b.id)) {
+      labels.set(`r${b.id}`, game.labelAnchor(b), `${icon('food', '#2B1D12')} Brot fertig · antippen`, 'ripe');
     }
   }
   for (const v of game.villagers) {

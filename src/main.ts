@@ -25,18 +25,38 @@ import { updateWorldLabels } from './ui/worldLabels';
 /** Wo die Kamera beim Start hinschaut (Rasterfeld) */
 const CAMERA_START = { x: 13, z: 14 };
 
-/** Was beim Verschieben gerade in der Hand liegt */
-type Lift =
-  | { kind: 'building'; id: number; w: number; h: number; ox: number; oz: number; x: number; z: number; rot: number; rot0: number; valid: boolean }
-  | { kind: 'path'; fx: number; fz: number; x: number; z: number; valid: boolean };
-type Movable = { kind: 'building'; id: number } | { kind: 'path'; x: number; z: number };
+/** Gebäude, das beim Verschieben angehoben ist, bis es abgestellt wird */
+interface Held {
+  id: number;
+  /** Maße mit Drehung */
+  w: number;
+  h: number;
+  /** Gewählter Platz (linke obere Ecke) und Drehung */
+  x: number;
+  z: number;
+  rot: number;
+  valid: boolean;
+  /** Angefasstes Feld innerhalb der Grundfläche, solange es gezogen wird */
+  grab: { ox: number; oz: number } | null;
+  /** Gerade erst angehoben: Das Loslassen dieser Geste stellt es noch nicht ab */
+  fresh: boolean;
+}
+/** Wegfeld, das gerade gezogen wird */
+interface PathLift {
+  fx: number;
+  fz: number;
+  x: number;
+  z: number;
+  valid: boolean;
+}
 
 type Mode =
   | { kind: 'place'; type: BuildingType; x: number; z: number; rot: number; valid: boolean }
   | { kind: 'path'; add: boolean; last: string }
-  /** quick = durch Gedrückthalten gestartet: endet nach dem Loslassen */
-  | { kind: 'move'; sel: Movable | null; lift: Lift | null; quick: boolean }
+  | { kind: 'move'; held: Held | null; path: PathLift | null; sel: { x: number; z: number } | null }
   | null;
+
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
 
 /** So lange bleibt ein angetippter Baum, Felsen oder ein Feld markiert */
 const SELECT_MS = 1200;
@@ -102,7 +122,8 @@ function start(): void {
   const endMode = (): void => {
     if (mode?.kind === 'place') view.hideGhost();
     if (mode?.kind === 'move') {
-      dropLift(false);
+      releaseHeld();
+      dropPath(false);
       select(null);
     }
     mode = null;
@@ -159,9 +180,10 @@ function start(): void {
     movePlace(mode.x, mode.z);
   };
 
-  /** Liegt ein Bildschirmpunkt auf der Bauvorschau? */
+  /** Liegt ein Bildschirmpunkt auf der Bauvorschau (Grundfläche oder das Modell selbst)? */
   const insideGhost = (clientX: number, clientY: number, margin = 0): boolean => {
     if (mode?.kind !== 'place') return false;
+    if (view.ghostHit(rig.rayAt(clientX, clientY))) return true;
     const t = tileAt(clientX, clientY);
     const d = footprint(mode.type, mode.rot);
     return !!t && t.x >= mode.x - margin && t.x < mode.x + d.w + margin && t.z >= mode.z - margin && t.z < mode.z + d.h + margin;
@@ -207,26 +229,194 @@ function start(): void {
     else if (result === 'nowood') toast.show('Zu wenig Holz für Wege.');
   };
 
-  /* Verschieben: Gebäude oder Weg anfassen, ziehen und loslassen */
+  /* ---------- Verschieben ---------- */
+  /*
+   * Ein Gebäude wird angehoben und hängt als Vorschau über der Karte. Tippen oder Ziehen
+   * wählt den neuen Platz, Tippen auf das Gebäude selbst stellt es dort ab.
+   * Wegfelder werden einfach gezogen und beim Loslassen verlegt.
+   */
   const startMove = (id = 0): void => {
     endMode();
     info.close();
-    mode = { kind: 'move', sel: null, lift: null, quick: false };
+    mode = { kind: 'move', held: null, path: null, sel: null };
     moveBtn.classList.add('on');
     grid.visible = true;
-    modeBar.show('Verschieben: Ziehe ein Gebäude oder einen Weg an eine neue Stelle. Oder tippe es an und dann auf den neuen Platz.', 'Fertig', false);
-    if (id) setMoveSel({ kind: 'building', id });
+    modeBar.show('Verschieben: Tippe auf ein Gebäude, um es anzuheben, oder ziehe einen Weg an eine neue Stelle.', 'Fertig', false);
+    if (id) pickUp(id);
   };
 
-  /** Gedrückt halten auf einem Gebäude: sofort anheben und ziehen, ohne Verschiebemodus */
-  const quickMove = (clientX: number, clientY: number): boolean => {
+  /**
+   * Gebäude anheben. press = mit dem Finger angefasst (Ziehen oder langes Drücken):
+   * Das Loslassen dieser Geste stellt es noch nicht ab. at = angefasstes Feld.
+   */
+  const pickUp = (id: number, press = false, at: { x: number; z: number } | null = null): boolean => {
+    if (mode?.kind !== 'move') return false;
+    const b = game.getBuilding(id);
+    if (!b) return false;
+    const d = game.dims(b);
+    const grab = press ? { ox: at ? clamp(at.x - b.x, 0, d.w - 1) : 0, oz: at ? clamp(at.z - b.z, 0, d.h - 1) : 0 } : null;
+    const h: Held = { id, w: d.w, h: d.h, x: b.x, z: b.z, rot: b.rot, valid: true, grab, fresh: press };
+    mode.held = h;
+    selPath(null);
+    view.setHover(null);
+    view.showGhost(b.type, b.level, b.rot);
+    view.setBuildingHidden(id, true);
+    modeBar.show(
+      `${BUILDINGS[b.type].name} verschieben: Tippe auf einen freien Platz oder ziehe es dorthin. Tippe dann auf das Gebäude, um es abzustellen.`,
+      'Hier abstellen',
+      true,
+      true,
+    );
+    moveHeld(b.x, b.z);
+    return true;
+  };
+
+  /** Angehobenes Gebäude an eine Stelle setzen (linke obere Ecke) */
+  const moveHeld = (x: number, z: number): void => {
+    if (mode?.kind !== 'move' || !mode.held) return;
+    const h = mode.held;
+    h.x = clamp(x, 0, world.size - h.w);
+    h.z = clamp(z, 0, world.size - h.h);
+    h.valid = game.canMove(h.id, h.x, h.z, h.rot);
+    view.moveGhost(h.w, h.h, h.x, h.z, h.valid);
+    modeBar.setOkEnabled(h.valid);
+  };
+
+  /** Liegt ein Bildschirmpunkt auf dem angehobenen Gebäude? margin = Felder Spielraum rundherum */
+  const onHeld = (cx: number, cy: number, margin = 0): boolean => {
+    if (mode?.kind !== 'move' || !mode.held) return false;
+    if (view.ghostHit(rig.rayAt(cx, cy))) return true;
+    const h = mode.held;
+    const t = tileAt(cx, cy);
+    return !!t && t.x >= h.x - margin && t.x < h.x + h.w + margin && t.z >= h.z - margin && t.z < h.z + h.h + margin;
+  };
+
+  /** Angehobenes Gebäude mittig unter den Finger oder die Maus setzen */
+  const heldTo = (cx: number, cy: number): void => {
+    if (mode?.kind !== 'move' || !mode.held) return;
+    const c = cornerAt(cx, cy, mode.held.w, mode.held.h);
+    if (c) moveHeld(c.x, c.z);
+  };
+
+  /** Ziehen: Das angefasste Feld bleibt unter dem Finger */
+  const dragHeld = (cx: number, cy: number): void => {
+    const g = mode?.kind === 'move' ? mode.held?.grab : null;
+    const t = tileAt(cx, cy);
+    if (g && t) moveHeld(t.x - g.ox, t.z - g.oz);
+  };
+
+  /** Tippen auf das angehobene Gebäude stellt es ab, Tippen daneben setzt es dorthin */
+  const tapHeld = (cx: number, cy: number): void => {
+    if (onHeld(cx, cy)) setDown();
+    else heldTo(cx, cy);
+  };
+
+  /** Angehobenes Gebäude am gewählten Platz abstellen */
+  const setDown = (): void => {
+    if (mode?.kind !== 'move' || !mode.held) return;
+    const h = mode.held;
+    if (!h.valid) {
+      toast.show('Hier ist kein Platz. Ziehe das Gebäude auf einen freien Platz.');
+      return;
+    }
+    if (!game.moveBuilding(h.id, h.x, h.z, h.rot)) return;
+    endMode();
+    navigator.vibrate?.(10);
+    select({ kind: 'building', id: h.id }, SELECT_MS);
+  };
+
+  /** Ohne Abstellen loslassen: Das Gebäude bleibt, wo es war */
+  const releaseHeld = (): void => {
+    if (mode?.kind !== 'move' || !mode.held) return;
+    view.hideGhost();
+    view.setBuildingHidden(mode.held.id, false);
+    mode.held = null;
+  };
+
+  /** Angehobenes Gebäude drehen (Knopf „Drehen“ oder Taste R) */
+  const rotateHeld = (): void => {
+    if (mode?.kind !== 'move' || !mode.held) return;
+    const h = mode.held;
+    const b = game.getBuilding(h.id);
+    if (!b) return;
+    h.rot = (h.rot + 1) % 4;
+    const d = footprint(b.type, h.rot);
+    [h.w, h.h] = [d.w, d.h];
+    if (h.grab) {
+      h.grab.ox = Math.min(h.grab.ox, d.w - 1);
+      h.grab.oz = Math.min(h.grab.oz, d.h - 1);
+    }
+    view.turnGhost(h.rot);
+    moveHeld(h.x, h.z);
+  };
+
+  /** Ausgewähltes Wegfeld; das nächste Tippen auf einen freien Platz verlegt es */
+  const selPath = (p: { x: number; z: number } | null): void => {
+    if (mode?.kind !== 'move') return;
+    mode.sel = p;
+    select(p ? { kind: 'path', x: p.x, z: p.z } : null);
+  };
+
+  const liftPath = (cx: number, cy: number): boolean => {
+    if (mode?.kind !== 'move') return false;
+    const t = tileAt(cx, cy);
+    if (!t || !game.hasPath(t.x, t.z)) return false;
+    mode.path = { fx: t.x, fz: t.z, x: t.x, z: t.z, valid: true };
+    view.showPathGhost();
+    view.moveGhost(1, 1, t.x, t.z, true);
+    view.setPathHidden(t.x, t.z, true);
+    view.setHover(null);
+    return true;
+  };
+
+  const dragPath = (cx: number, cy: number): void => {
+    const l = mode?.kind === 'move' ? mode.path : null;
+    const t = tileAt(cx, cy);
+    if (!l || !t) return;
+    l.x = t.x;
+    l.z = t.z;
+    l.valid = (t.x === l.fx && t.z === l.fz) || game.tileFree(t.x, t.z);
+    view.moveGhost(1, 1, l.x, l.z, l.valid);
+  };
+
+  /** Wegfeld loslassen: nach dem Ziehen verlegen, nur angetippt = auswählen */
+  const dropPath = (moved: boolean): void => {
+    if (mode?.kind !== 'move' || !mode.path) return;
+    const l = mode.path;
+    mode.path = null;
+    view.hideGhost();
+    view.setPathHidden(l.fx, l.fz, false);
+    if (moved && !l.valid) toast.show('Hier kann kein Weg hin.');
+    const done = moved && l.valid && game.movePath(l.fx, l.fz, l.x, l.z);
+    selPath(done ? { x: l.x, z: l.z } : { x: l.fx, z: l.fz });
+  };
+
+  /** Tippen im Verschiebemodus */
+  const tapMove = (cx: number, cy: number): void => {
+    if (mode?.kind !== 'move') return;
+    if (mode.held) return tapHeld(cx, cy);
+    const hit = view.pick(rig.rayAt(cx, cy));
+    if (hit?.kind === 'building') {
+      pickUp(hit.id);
+      return;
+    }
+    const t = tileAt(cx, cy);
+    if (t && game.hasPath(t.x, t.z)) return selPath(t);
+    if (mode.sel && t) {
+      if (game.movePath(mode.sel.x, mode.sel.z, t.x, t.z)) selPath(t);
+      else toast.show('Hier kann kein Weg hin.');
+      return;
+    }
+    toast.show('Tippe auf ein Gebäude oder einen Weg.');
+  };
+
+  /** Gedrückt halten auf einem Gebäude: anheben und gleich ziehen */
+  const quickMove = (cx: number, cy: number): boolean => {
     if (mode) return false;
-    const hit = view.pick(rig.rayAt(clientX, clientY));
+    const hit = view.pick(rig.rayAt(cx, cy));
     if (hit?.kind !== 'building') return false;
-    info.close();
-    mode = { kind: 'move', sel: null, lift: null, quick: true };
-    grid.visible = true;
-    if (!lift(clientX, clientY)) {
+    startMove();
+    if (!pickUp(hit.id, true, tileAt(cx, cy))) {
       endMode();
       return false;
     }
@@ -234,129 +424,16 @@ function start(): void {
     return true;
   };
 
-  const setMoveSel = (sel: Movable | null): void => {
-    if (mode?.kind !== 'move') return;
-    mode.sel = sel;
-    select(sel);
-    modeBar.showRotate(sel?.kind === 'building');
-  };
-
-  /** Drehen im Verschiebemodus: angehobenes Gebäude oder das ausgewählte */
-  const rotateMove = (): void => {
-    if (mode?.kind !== 'move') return;
-    const l = mode.lift;
-    if (l?.kind === 'building') {
-      const b = game.getBuilding(l.id);
-      if (!b) return;
-      l.rot = (l.rot + 1) % 4;
-      const d = footprint(b.type, l.rot);
-      [l.w, l.h] = [d.w, d.h];
-      l.ox = Math.min(l.ox, d.w - 1);
-      l.oz = Math.min(l.oz, d.h - 1);
-      l.x = Math.max(0, Math.min(world.size - d.w, l.x));
-      l.z = Math.max(0, Math.min(world.size - d.h, l.z));
-      l.valid = game.canMove(l.id, l.x, l.z, l.rot);
-      view.turnGhost(l.rot);
-      view.moveGhost(l.w, l.h, l.x, l.z, l.valid);
-    } else if (mode.sel?.kind === 'building') {
-      game.rotateBuilding(mode.sel.id);
-      select(mode.sel);
-    }
-  };
-
-  const lift = (clientX: number, clientY: number): boolean => {
-    if (mode?.kind !== 'move') return false;
-    const hit = view.pick(rig.rayAt(clientX, clientY));
-    const t = tileAt(clientX, clientY);
-    if (hit?.kind === 'building') {
-      const b = game.getBuilding(hit.id);
-      if (!b) return false;
-      const d = game.dims(b);
-      const ox = t ? Math.max(0, Math.min(d.w - 1, t.x - b.x)) : 0;
-      const oz = t ? Math.max(0, Math.min(d.h - 1, t.z - b.z)) : 0;
-      mode.lift = { kind: 'building', id: b.id, w: d.w, h: d.h, ox, oz, x: b.x, z: b.z, rot: b.rot, rot0: b.rot, valid: true };
-      view.showGhost(b.type, b.level, b.rot);
-      view.moveGhost(d.w, d.h, b.x, b.z, true);
-      view.setBuildingHidden(b.id, true);
-    } else if (t && game.hasPath(t.x, t.z)) {
-      mode.lift = { kind: 'path', fx: t.x, fz: t.z, x: t.x, z: t.z, valid: true };
-      view.showPathGhost();
-      view.moveGhost(1, 1, t.x, t.z, true);
-      view.setPathHidden(t.x, t.z, true);
-    } else {
-      return false;
-    }
-    view.setHover(null);
-    return true;
-  };
-
-  const dragLift = (clientX: number, clientY: number): void => {
-    if (mode?.kind !== 'move' || !mode.lift) return;
-    const l = mode.lift;
-    const t = tileAt(clientX, clientY);
-    if (!t) return;
-    if (l.kind === 'building') {
-      l.x = Math.max(0, Math.min(world.size - l.w, t.x - l.ox));
-      l.z = Math.max(0, Math.min(world.size - l.h, t.z - l.oz));
-      l.valid = game.canMove(l.id, l.x, l.z, l.rot);
-      view.moveGhost(l.w, l.h, l.x, l.z, l.valid);
-    } else {
-      l.x = t.x;
-      l.z = t.z;
-      l.valid = (t.x === l.fx && t.z === l.fz) || game.tileFree(t.x, t.z);
-      view.moveGhost(1, 1, l.x, l.z, l.valid);
-    }
-  };
-
-  /** Loslassen: nach dem Ziehen absetzen; nur angetippt = auswählen */
-  const dropLift = (moved: boolean): void => {
-    if (mode?.kind !== 'move' || !mode.lift) return;
-    const l = mode.lift;
-    mode.lift = null;
-    view.hideGhost();
-    if (l.kind === 'building') {
-      view.setBuildingHidden(l.id, false);
-      const changed = moved || l.rot !== l.rot0;
-      if (changed && !l.valid) toast.show('Hier ist kein Platz.');
-      else if (changed) game.moveBuilding(l.id, l.x, l.z, l.rot);
-      setMoveSel({ kind: 'building', id: l.id });
-    } else {
-      view.setPathHidden(l.fx, l.fz, false);
-      if (moved && !l.valid) toast.show('Hier kann kein Weg hin.');
-      const done = moved && l.valid && game.movePath(l.fx, l.fz, l.x, l.z);
-      setMoveSel(done ? { kind: 'path', x: l.x, z: l.z } : { kind: 'path', x: l.fx, z: l.fz });
-    }
-  };
-
-  /** Ausgewähltes an die angetippte Stelle setzen */
-  const moveSelTo = (clientX: number, clientY: number): void => {
-    if (mode?.kind !== 'move') return;
-    const sel = mode.sel;
-    if (!sel) {
-      toast.show('Tippe zuerst auf ein Gebäude oder einen Weg.');
-      return;
-    }
-    if (sel.kind === 'building') {
-      const b = game.getBuilding(sel.id);
-      if (!b) return;
-      const d = game.dims(b);
-      const c = cornerAt(clientX, clientY, d.w, d.h);
-      if (c) game.moveBuilding(b.id, c.x, c.z);
-      select(sel);
-    } else {
-      const t = tileAt(clientX, clientY);
-      if (!t) return;
-      if (game.movePath(sel.x, sel.z, t.x, t.z)) setMoveSel({ kind: 'path', x: t.x, z: t.z });
-      else toast.show('Hier kann kein Weg hin.');
-    }
-  };
-
   const rotateAny = (): void => {
     if (mode?.kind === 'place') rotatePlace();
-    else if (mode?.kind === 'move') rotateMove();
+    else if (mode?.kind === 'move') rotateHeld();
     else if (info.buildingId) game.rotateBuilding(info.buildingId);
   };
-  const modeBar = new ModeBar(() => (mode?.kind === 'place' ? confirmPlace() : endMode()), endMode, rotateAny);
+  const modeBar = new ModeBar(
+    () => (mode?.kind === 'place' ? confirmPlace() : mode?.kind === 'move' && mode.held ? setDown() : endMode()),
+    endMode,
+    rotateAny,
+  );
   const buildSheet = new BuildSheet(game, startPlace);
   const menu = new Menu(() => {
     endMode();
@@ -372,13 +449,19 @@ function start(): void {
     const t = tileAt(clientX, clientY);
     return t ? world.tiles[t.x][t.z].tree : -1;
   };
+  /** Geröll eines abgebauten Felsens unter einem Bildschirmpunkt, sonst -1 */
+  const rubbleAt = (clientX: number, clientY: number): number => {
+    const t = tileAt(clientX, clientY);
+    const rock = t ? world.tiles[t.x][t.z].rock : -1;
+    return rock >= 0 && game.isRubble(rock) ? rock : -1;
+  };
 
   let mouse: { x: number; y: number } | null = null;
 
   new Controls(canvas, rig, {
     tap(cx, cy) {
       if (mode?.kind === 'place') return placeAt(cx, cy, true);
-      if (mode?.kind === 'move') return moveSelTo(cx, cy);
+      if (mode?.kind === 'move') return tapMove(cx, cy);
       if (mode) return;
       const hit = view.pick(rig.rayAt(cx, cy));
       if (hit?.kind === 'tree') {
@@ -392,11 +475,15 @@ function start(): void {
         // Gebäude-Fenster offen: markiert, bis es geschlossen wird
         select(hit, info.buildingId === hit.id ? 0 : SELECT_MS);
       } else {
-        // Ein Baumstumpf ist klein: Ein Tippen auf sein Feld zählt auch
+        // Baumstumpf und Geröll sind klein: Ein Tippen auf ihr Feld zählt auch
         const tree = treeAt(cx, cy);
+        const rubble = rubbleAt(cx, cy);
         if (tree >= 0) {
           game.tapTree(tree);
           select({ kind: 'tree', index: tree }, SELECT_MS);
+        } else if (rubble >= 0) {
+          game.tapRock(rubble);
+          select({ kind: 'rock', index: rubble }, SELECT_MS);
         } else select(null);
       }
     },
@@ -405,33 +492,49 @@ function start(): void {
         paintAt(cx, cy, true);
         return true;
       }
-      if (mode?.kind === 'move') return lift(cx, cy);
+      if (mode?.kind === 'move') {
+        const h = mode.held;
+        if (h) {
+          // Angehobenes Gebäude anfassen; ein kurzes Tippen darauf stellt es ab (siehe paintEnd)
+          if (!onHeld(cx, cy, 1)) return false;
+          const t = tileAt(cx, cy);
+          h.grab = { ox: t ? clamp(t.x - h.x, 0, h.w - 1) : 0, oz: t ? clamp(t.z - h.z, 0, h.h - 1) : 0 };
+          return true;
+        }
+        const hit = view.pick(rig.rayAt(cx, cy));
+        if (hit?.kind === 'building') return pickUp(hit.id, true, tileAt(cx, cy));
+        return liftPath(cx, cy);
+      }
       // Die Bauvorschau lässt sich ziehen; ein kurzes Tippen darauf baut (siehe paintEnd)
       return insideGhost(cx, cy, 1);
     },
     paintMove(cx, cy) {
-      if (mode?.kind === 'move') dragLift(cx, cy);
-      else if (mode?.kind === 'place') placeAt(cx, cy, false);
+      if (mode?.kind === 'move') {
+        if (mode.held) dragHeld(cx, cy);
+        else dragPath(cx, cy);
+      } else if (mode?.kind === 'place') placeAt(cx, cy, false);
       else paintAt(cx, cy, false);
     },
-    paintEnd(cx, cy, moved) {
-      if (mode?.kind === 'place' && !moved) placeAt(cx, cy, true);
+    paintEnd(cx, cy, moved, tap) {
+      if (mode?.kind === 'place' && tap) placeAt(cx, cy, true);
       if (mode?.kind !== 'move') return;
-      const quick = mode.quick;
-      const l = mode.lift;
-      dropLift(moved);
-      if (quick) {
-        // Nach dem Loslassen kurz markiert lassen, dann wie gewohnt weiterspielen
-        endMode();
-        if (l?.kind === 'building') select({ kind: 'building', id: l.id }, SELECT_MS);
-      }
+      if (mode.path) return dropPath(moved);
+      const h = mode.held;
+      if (!h) return;
+      const fresh = h.fresh;
+      h.grab = null;
+      h.fresh = false;
+      // Kurzes Tippen auf das schon angehobene Gebäude stellt es ab
+      if (tap && !fresh) tapHeld(cx, cy);
     },
     longPress(cx, cy) {
       return quickMove(cx, cy);
     },
     hover(cx, cy) {
       mouse = { x: cx, y: cy };
+      // Vorschau und angehobenes Gebäude folgen der Maus
       placeAt(cx, cy, false);
+      heldTo(cx, cy);
     },
     leave() {
       mouse = null;
@@ -441,19 +544,20 @@ function start(): void {
   /** Was unter der Maus liegt, wird hell markiert */
   const updateHover = (): void => {
     let target: MarkTarget | null = null;
-    const free = !mode || (mode.kind === 'move' && !mode.lift);
+    const free = !mode || (mode.kind === 'move' && !mode.held && !mode.path);
     if (mouse && free) {
       target = view.pick(rig.rayAt(mouse.x, mouse.y));
       if (!target) {
         const t = tileAt(mouse.x, mouse.y);
         if (t && mode?.kind === 'move' && game.hasPath(t.x, t.z)) target = { kind: 'path', x: t.x, z: t.z };
         else if (t && !mode && game.isStump(world.tiles[t.x][t.z].tree)) target = { kind: 'tree', index: world.tiles[t.x][t.z].tree };
+        else if (t && !mode && game.isRubble(world.tiles[t.x][t.z].rock)) target = { kind: 'rock', index: world.tiles[t.x][t.z].rock };
       }
       // Im Verschiebemodus lassen sich nur Gebäude und Wege anfassen
       if (mode?.kind === 'move' && target && target.kind !== 'building' && target.kind !== 'path') target = null;
     }
     view.setHover(target);
-    canvas.style.cursor = mode?.kind === 'move' ? (mode.lift ? 'grabbing' : target ? 'grab' : '') : target ? 'pointer' : '';
+    canvas.style.cursor = mode?.kind === 'move' ? (mode.held || mode.path ? 'grabbing' : target ? 'grab' : '') : target ? 'pointer' : '';
   };
 
   /* ---------- Knöpfe ---------- */

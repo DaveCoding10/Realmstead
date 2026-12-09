@@ -11,8 +11,11 @@ export interface PointerHandlers {
   /** Beginn einer Ziehbewegung; true = die Geste malt (z. B. Wege) statt die Karte zu verschieben */
   paintStart?(clientX: number, clientY: number): boolean;
   paintMove?(clientX: number, clientY: number): void;
-  /** Ende einer malenden Geste; moved = es wurde gezogen, nicht nur getippt */
-  paintEnd?(clientX: number, clientY: number, moved: boolean): void;
+  /**
+   * Ende einer malenden Geste; moved = es wurde gezogen. tap = nur kurz getippt und normal
+   * losgelassen (nicht abgebrochen, kein zweiter Finger)
+   */
+  paintEnd?(clientX: number, clientY: number, moved: boolean, tap: boolean): void;
   /** Maus bewegt sich ohne gedrückte Taste */
   hover?(clientX: number, clientY: number): void;
   /** Maus hat das Spielfeld verlassen */
@@ -74,7 +77,7 @@ export class Controls {
     } else if (this.pointers.size === 2) {
       this.cancelPress();
       // Zweiter Finger: Zoomen hat Vorrang, eine malende Geste endet ohne Ergebnis
-      if (this.drag?.painting) this.handlers.paintEnd?.(e.clientX, e.clientY, false);
+      if (this.drag?.painting) this.handlers.paintEnd?.(e.clientX, e.clientY, false, false);
       this.drag = null;
       const [a, b] = [...this.pointers.values()];
       this.pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: this.rig.zoom };
@@ -119,7 +122,10 @@ export class Controls {
     this.pointers.delete(e.pointerId);
     const d = this.drag;
     if (e.type === 'pointerup' && d && !d.moved && !d.painting && this.pointers.size === 0) this.handlers.tap(e.clientX, e.clientY);
-    if (d?.painting && this.pointers.size === 0) this.handlers.paintEnd?.(e.clientX, e.clientY, d.moved && e.type === 'pointerup');
+    if (d?.painting && this.pointers.size === 0) {
+      const up = e.type === 'pointerup';
+      this.handlers.paintEnd?.(e.clientX, e.clientY, d.moved && up, !d.moved && up);
+    }
     if (this.pointers.size < 2) this.pinch = null;
     if (this.pointers.size === 0) this.drag = null;
   };

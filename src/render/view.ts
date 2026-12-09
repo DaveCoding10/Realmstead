@@ -18,7 +18,7 @@ import {
   type Raycaster,
   type Scene,
 } from 'three';
-import { BUILDINGS } from '../game/config';
+import { BUILDINGS, YIELD } from '../game/config';
 import type { Game } from '../game/game';
 import type { BuildingData, BuildingType, GameEvent, Villager } from '../game/types';
 import { footprintCenter, tileCenter } from '../game/world';
@@ -30,6 +30,7 @@ import {
   makeBuilding,
   makePathTile,
   makeRock,
+  makeRubble,
   makeScaffold,
   makeSite,
   makeStump,
@@ -61,6 +62,10 @@ interface TreeView {
   tree: Group;
   stump: Mesh;
 }
+interface RockView {
+  rock: Mesh;
+  rubble: Group;
+}
 interface WalkerView {
   root: Group;
   body: Group;
@@ -85,7 +90,7 @@ const same = (a: MarkTarget | null, b: MarkTarget | null): boolean => JSON.strin
 export class GameView {
   private readonly pickables: Object3D[] = [];
   private readonly trees: TreeView[] = [];
-  private readonly rocks: Object3D[] = [];
+  private readonly rocks: RockView[] = [];
   private readonly buildings = new Map<number, BuildingView>();
   private readonly paths = new Map<string, Mesh>();
   private readonly walkers = new Map<number, WalkerView>();
@@ -155,11 +160,16 @@ export class GameView {
       }
     }
     world.rocks.forEach((r, index) => {
-      const m = makeRock(r.scale, r.rot);
-      this.place(m, r.x, r.z);
-      this.setPick(m, { kind: 'rock', index });
-      this.scene.add(m);
-      this.rocks.push(m);
+      const rock = makeRock(r.scale, r.rot);
+      this.place(rock, r.x, r.z);
+      this.setPick(rock, { kind: 'rock', index });
+      this.scene.add(rock);
+      const rubble = makeRubble(r.rot);
+      this.place(rubble, r.x, r.z);
+      rubble.visible = false;
+      this.setPick(rubble, { kind: 'rock', index });
+      this.scene.add(rubble);
+      this.rocks.push({ rock, rubble });
     });
     world.trees.forEach((t, index) => {
       const tree = makeTree(t);
@@ -177,13 +187,15 @@ export class GameView {
     });
   }
 
-  /** Alles aus dem Spielstand: Wege, Gebäude, Bewohner, Baumeister, Baumzustände */
+  /** Alles aus dem Spielstand: Wege, Gebäude, Bewohner, Baumeister, Baum- und Felszustände */
   private buildDynamic(): void {
     for (const [x, z] of this.game.state.paths) this.addPath(x, z);
     for (const b of this.game.state.buildings) this.addBuilding(b);
     for (const v of this.game.villagers) this.addWalker(v);
     for (const v of this.game.builders) this.addWalker(v);
+    for (const v of this.game.leavers) this.addWalker(v);
     this.trees.forEach((_, i) => this.applyTree(i));
+    this.rocks.forEach((_, i) => this.applyRock(i));
   }
 
   private clearDynamic(): void {
@@ -218,6 +230,9 @@ export class GameView {
       case 'treeChanged':
         this.applyTree(e.index);
         break;
+      case 'rockChanged':
+        this.applyRock(e.index);
+        break;
       case 'pathAdded':
         this.addPath(e.x, e.z);
         break;
@@ -226,6 +241,9 @@ export class GameView {
         break;
       case 'villagerAdded':
         this.addWalker(e.villager);
+        break;
+      case 'villagerRemoved':
+        this.removeWalker(e.id);
         break;
       case 'reset':
         this.clearDynamic();
@@ -242,6 +260,19 @@ export class GameView {
     v.tree.visible = alive;
     v.stump.visible = this.game.isStump(i);
     if (alive) v.tree.scale.setScalar(this.game.world.trees[i].scale * (state ? 0.7 + 0.1 * state.w : 1));
+  }
+
+  /** Felsen wird mit jedem Gang kleiner; ganz abgebaut bleibt Geröll liegen */
+  private applyRock(i: number): void {
+    const v = this.rocks[i];
+    if (!v) return;
+    const alive = this.game.rockAlive(i);
+    v.rock.visible = alive;
+    v.rubble.visible = this.game.isRubble(i);
+    if (alive) {
+      const s = this.game.world.rocks[i].scale * (0.55 + (0.45 * this.game.rockTrips(i)) / YIELD.tripsPerRock);
+      v.rock.scale.set(s, s * 0.6, s);
+    }
   }
 
   private addPath(x: number, z: number): void {
@@ -339,6 +370,14 @@ export class GameView {
     }
   }
 
+  /** Bewohner hat das Dorf verlassen */
+  private removeWalker(id: number): void {
+    const view = this.walkers.get(id);
+    if (!view) return;
+    this.dynamic.remove(view.root);
+    this.walkers.delete(id);
+  }
+
   /* ---------- Jedes Bild ---------- */
 
   update(now: number, dt: number): void {
@@ -349,6 +388,13 @@ export class GameView {
         continue;
       }
       if (v.info.spin) v.info.spin.rotation.z -= dt * (v.info.spinSpeed ?? 1);
+      if (v.info.bread) {
+        // Bäckerei: Glut beim Backen, Brot auf der Ablage, wenn es fertig ist
+        const ready = this.game.breadReady(b, now);
+        v.info.bread.visible = ready;
+        if (v.info.glow) v.info.glow.visible = b.baking !== undefined && !ready;
+      }
+      if (v.info.glow?.visible) v.info.glow.scale.y = 0.8 + 0.25 * Math.sin(now / 110 + b.id);
       if (v.info.crops && v.info.cropMaterial) {
         const p = this.game.fieldProgress(b, now);
         if (Math.abs(p - v.lastGrowth) > 0.01 || (p === 1 && v.lastGrowth !== 1)) {
@@ -362,6 +408,7 @@ export class GameView {
     }
     for (const v of this.game.villagers) this.updateWalker(v, now);
     for (const v of this.game.builders) this.updateWalker(v, now);
+    for (const v of this.game.leavers) this.updateWalker(v, now);
     this.updateChips(dt);
     if (this.selFrame.visible) (this.selFrame.material as MeshBasicMaterial).opacity = 0.75 + 0.25 * Math.sin(now / 160);
   }
@@ -459,7 +506,10 @@ export class GameView {
       const v = this.trees[t.index];
       return v ? [v.tree, v.stump] : [];
     }
-    if (t.kind === 'rock') return this.rocks[t.index] ? [this.rocks[t.index]] : [];
+    if (t.kind === 'rock') {
+      const v = this.rocks[t.index];
+      return v ? [v.rock, v.rubble] : [];
+    }
     if (t.kind === 'path') {
       const m = this.paths.get(`${t.x},${t.z}`);
       return m ? [m] : [];
@@ -587,6 +637,11 @@ export class GameView {
     const col = valid ? COLORS.ghostOk : COLORS.ghostBad;
     this.ghostMat.color.set(col);
     this.footprintMat.color.set(col);
+  }
+
+  /** Trifft ein Strahl die Vorschau (auch Dach oder Mühlenflügel, nicht nur die Grundfläche)? */
+  ghostHit(ray: Raycaster): boolean {
+    return !!this.ghost && ray.intersectObject(this.ghost, true).length > 0;
   }
 
   hideGhost(): void {

@@ -2,7 +2,7 @@
  * Fenster und Leisten: Baumenü, Gebäude-Fenster mit Aufwertung, Menü,
  * Level-Aufstieg und die Leiste für den Bau- oder Wegemodus.
  */
-import { BUILDINGS, BUILD_ORDER, RES_NAMES, TRADE_GOODS, effectText, maxLevelOf } from '../game/config';
+import { BAKERY, BUILDINGS, BUILD_ORDER, FOOD, RES_NAMES, TRADE_GOODS, effectText, maxLevelOf } from '../game/config';
 import { formatClock, formatDuration } from '../game/format';
 import type { Game } from '../game/game';
 import type { BuildingType, Cost, ResKey, TradeKey } from '../game/types';
@@ -63,7 +63,8 @@ export class BuildSheet {
   render(): void {
     const g = this.game;
     const s = g.state;
-    const key = [s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), s.buildings.length, g.capacity('wood')].join();
+    const done = s.buildings.filter((b) => b.done).length;
+    const key = [s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), s.buildings.length, done, g.capacity('wood'), g.toolFactor()].join();
     if (key === this.key) return;
     this.key = key;
     byId('slots').textContent = `Baumeister frei: ${g.slots() - g.activeBuilds()} von ${g.slots()}`;
@@ -72,7 +73,7 @@ export class BuildSheet {
       const blocker = g.buildBlocker(type);
       const status = !blocker ? 'Bauen' : blocker.short.startsWith('ab Level') ? `${icon('lock', '#5C4632')}${blocker.short}` : blocker.short;
       const once = d.maxCount === 1 ? ' · nur einmal' : '';
-      const meta = d.comingSoon ? '' : `<small>${costText(d.cost)} · ${formatDuration(d.time)}${once}</small>`;
+      const meta = d.comingSoon ? '' : `<small>${costText(d.cost)} · ${formatDuration(g.buildSeconds(d.time))}${once}</small>`;
       return `<button type="button" class="item" data-type="${type}" ${blocker ? 'disabled' : ''}><span class="ic">${buildingIcon(type)}</span><span class="tx"><b>${d.name}</b><small>${effectText(type, 1)}</small>${meta}</span><span class="st">${status}</span></button>`;
     }).join('');
   }
@@ -123,7 +124,7 @@ export class InfoPanel {
       } else if (target.closest('#upBtn')) {
         this.game.upgradeBuilding(this.id);
         this.render();
-      } else if (target.closest('#moveBtn')) {
+      } else if (target.closest('#infoMove')) {
         const id = this.id;
         this.close();
         onMove(id);
@@ -227,7 +228,7 @@ export class InfoPanel {
     const d = BUILDINGS[b.type];
     const s = g.state;
     const sec = (ms: number) => Math.ceil(ms / 1000);
-    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel()].join();
+    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel()].join();
     if (key === this.key) return;
     this.key = key;
 
@@ -246,6 +247,24 @@ export class InfoPanel {
       const text = p < 1 ? `Reif in ${formatClock(g.fieldRemainingMs(b, now))}` : g.isFieldBusy(b.id) ? 'Wird gerade geerntet.' : 'Reif! Tippe auf das Feld, um zu ernten.';
       parts.push(`<div class="stat">${text}</div>${progressBar(p)}`);
     }
+    if (b.done && b.type === 'baeckerei') {
+      const ready = g.breadReady(b, now);
+      const text = ready
+        ? g.isFieldBusy(b.id)
+          ? 'Das Brot wird gerade abgeholt.'
+          : 'Das Brot ist fertig! Tippe auf die Bäckerei, um es abzuholen.'
+        : b.baking !== undefined
+          ? `Brot fertig in ${formatClock(g.bakeRemainingMs(b, now))}`
+          : `Wartet auf Getreide: Gebacken wird, sobald ${BAKERY.grain + BAKERY.reserve} Nahrung im Lager sind.`;
+      parts.push(`<div class="stat">${text}</div>${progressBar(ready ? 1 : g.bakeProgress(b, now))}`);
+    }
+    if (b.done && b.type === 'haus') {
+      const away = b.away ?? 0;
+      const people = g.residentsOf(b);
+      let text = `Hier ${people === 1 ? 'wohnt 1 Bewohner' : `wohnen ${people} Bewohner`}.`;
+      if (away) text += ` ${away === 1 ? 'Einer ist' : `${away} sind`} vor Hunger fortgezogen und ${away === 1 ? 'kommt' : 'kommen'} zurück, sobald ${FOOD.returnFood} Nahrung im Lager sind.`;
+      parts.push(`<div class="stat">${text}</div>`);
+    }
     if (b.type === 'markt' && b.done) parts.push(this.tradeHtml());
     if (b.type === 'lager') {
       const stock = (['wood', 'food', 'stone'] as ResKey[]).map((k) => `${RES_NAMES[k]} ${s.res[k]}/${g.capacity(k)}`).join(' · ');
@@ -257,14 +276,14 @@ export class InfoPanel {
       const blocker = g.upgradeBlocker(b);
       const showButton = b.done && !b.up;
       parts.push(
-        `<div class="next"><small>Stufe ${b.level + 1}</small><b>${effectText(b.type, b.level + 1)}</b><span class="meta">${costText(next.cost)} · ${formatDuration(next.time)}${s.level < next.level ? ` · ab Level ${next.level}` : ''}</span></div>` +
+        `<div class="next"><small>Stufe ${b.level + 1}</small><b>${effectText(b.type, b.level + 1)}</b><span class="meta">${costText(next.cost)} · ${formatDuration(g.buildSeconds(next.time))}${s.level < next.level ? ` · ab Level ${next.level}` : ''}</span></div>` +
           (showButton ? `<button type="button" class="btn gold" id="upBtn" ${blocker ? 'disabled' : ''}>${blocker ? blocker.short : 'Aufwerten'}</button>` : ''),
       );
     } else {
       parts.push(`<p class="muted">${d.upgrades.length ? 'Höchste Stufe erreicht.' : 'Dieses Gebäude lässt sich nicht aufwerten.'}</p>`);
     }
     parts.push(
-      `<div class="row2"><button type="button" class="btn" id="moveBtn">${icon('move', '#2B1D12')}Verschieben</button>` +
+      `<div class="row2"><button type="button" class="btn" id="infoMove">${icon('move', '#2B1D12')}Verschieben</button>` +
         `<button type="button" class="btn" id="rotBtn">${icon('rotate', '#2B1D12')}Drehen</button></div>`,
     );
     this.body.innerHTML = parts.join('');
