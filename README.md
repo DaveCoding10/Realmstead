@@ -19,12 +19,18 @@ schaut immer schräg von oben auf das Dorf.
 - **Aufwerten:** Tippe im Dorf auf ein Gebäude. Ein Wohnhaus auf Stufe 2 bringt mehr Bewohner,
   ein besseres Feld wächst schneller, Sägewerk, Brunnen, Mühle und Steinbruch werden stärker.
 - **Wegfindung:** Bewohner laufen um Häuser, Bäume und Wasser herum und nehmen gern die Wege,
-  weil sie dort schneller sind. Wer nichts zu tun hat, spaziert über die Wege des Dorfes.
+  weil sie dort schneller sind. Wer nichts zu tun hat, spaziert gemütlich über die Wege des
+  Dorfes; wer zur Arbeit geht (Baum, Feld, Felsen), läuft zügig.
 - **Baumeister:** Die Baumeister (orangefarbener Kittel, gelber Hut) wohnen am Lager. Bei jedem
   Bau und jeder Aufwertung läuft einer zur Baustelle und hämmert, bis das Gebäude fertig ist;
   man sieht es dabei von unten nach oben wachsen. Ab Level 3 gibt es zwei, ab Level 7 drei.
-- **Verschieben:** Mit „Verschieben“ (oder im Gebäude-Fenster) zieht man Gebäude und Wege an
-  einen neuen Platz. Das kostet nichts; Bauzeiten und Felder laufen einfach weiter.
+- **Bauen:** Im Baumenü ein Gebäude wählen, auf einen freien Platz tippen (oder die Vorschau
+  dorthin ziehen) und noch einmal auf die Vorschau tippen, um zu bauen.
+- **Verschieben:** Ein Gebäude kurz gedrückt halten und an einen neuen Platz ziehen. Wege
+  verschiebt man mit „Verschieben“. Das kostet nichts; Bauzeiten und Felder laufen weiter.
+- **Drehen:** „Drehen“ im Gebäude-Fenster, beim Bauen oder beim Verschieben (am Computer auch
+  die Taste R) dreht ein Gebäude um eine Vierteldrehung. Die Tür zeigt dann in eine andere
+  Richtung, und die Bewohner stehen vor der neuen Tür.
 - **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
 - **Level und Aufgaben:** 36 Aufgaben führen bis Level 10. Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
@@ -130,6 +136,7 @@ aus dem ersten Browser-Prototyp funktioniert noch.
 - [x] Bewohner essen, Stein und Steinbruch, Lager mit Obergrenze
 - [x] Gebäude aufwerten, Wegfindung, Aufgaben bis Level 10, langsameres Leveln
 - [x] Sichtbare Baumeister, Gebäude und Wege verschieben, Markierungen, Spaziergänge
+- [x] Gebäude gedrückt halten zum Verschieben, Gebäude drehen, ruhigeres Gehtempo
 - [ ] Mehr Gebäude: Markt, Schmiede, Bäckerei
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik

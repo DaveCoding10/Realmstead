@@ -102,6 +102,8 @@ export class InfoPanel {
         const id = this.id;
         this.close();
         onMove(id);
+      } else if (target.closest('#rotBtn')) {
+        this.game.rotateBuilding(this.id);
       }
     });
   }
@@ -172,7 +174,10 @@ export class InfoPanel {
     } else {
       parts.push(`<p class="muted">${d.upgrades.length ? 'Höchste Stufe erreicht.' : 'Dieses Gebäude lässt sich nicht aufwerten.'}</p>`);
     }
-    parts.push(`<button type="button" class="btn" id="moveBtn">${icon('move', '#2B1D12')}Verschieben</button>`);
+    parts.push(
+      `<div class="row2"><button type="button" class="btn" id="moveBtn">${icon('move', '#2B1D12')}Verschieben</button>` +
+        `<button type="button" class="btn" id="rotBtn">${icon('rotate', '#2B1D12')}Drehen</button></div>`,
+    );
     this.body.innerHTML = parts.join('');
   }
 }
@@ -243,19 +248,27 @@ export class ModeBar {
   private readonly bar = byId('mode');
   private readonly ok = byId<HTMLButtonElement>('modeOk');
   private readonly cancel = byId<HTMLButtonElement>('modeCancel');
+  private readonly rotate = byId<HTMLButtonElement>('modeRot');
 
-  constructor(onOk: () => void, onCancel: () => void) {
+  constructor(onOk: () => void, onCancel: () => void, onRotate: () => void) {
     this.ok.addEventListener('click', onOk);
     this.cancel.addEventListener('click', onCancel);
+    this.rotate.addEventListener('click', onRotate);
   }
 
-  show(text: string, okLabel: string, withCancel: boolean): void {
+  show(text: string, okLabel: string, withCancel: boolean, withRotate = false): void {
     byId('modeTxt').textContent = text;
     this.ok.textContent = okLabel;
     this.ok.disabled = false;
     this.cancel.hidden = !withCancel;
+    this.rotate.hidden = !withRotate;
     this.bar.hidden = false;
     document.body.classList.add('moding');
+  }
+
+  /** Knopf „Drehen“ ein- oder ausblenden */
+  showRotate(visible: boolean): void {
+    this.rotate.hidden = !visible;
   }
 
   setOkEnabled(enabled: boolean): void {

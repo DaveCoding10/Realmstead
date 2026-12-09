@@ -27,6 +27,8 @@ export interface BuildingData {
   done: boolean;
   /** Stufe des Gebäudes, beginnt bei 1 */
   level: number;
+  /** Drehung in Vierteldrehungen im Uhrzeigersinn (Tür 0 = Süden, 1 = Westen, 2 = Norden, 3 = Osten) */
+  rot: number;
   /** Laufende Aufwertung auf die nächste Stufe */
   up?: { start: number; dur: number };
   /** Nur Felder: Zeitpunkt der Aussaat */

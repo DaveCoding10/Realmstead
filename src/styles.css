@@ -698,3 +698,19 @@ body.moding .bottom {
     animation: none;
   }
 }
+
+/* ---------- Zwei Knöpfe nebeneinander im Gebäude-Fenster ---------- */
+.row2 {
+  display: flex;
+  gap: 8px;
+}
+.row2 .btn {
+  flex: 1;
+}
+
+/* Langes Drücken auf dem Spielfeld soll kein Menü und keine Textauswahl öffnen */
+#c {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}

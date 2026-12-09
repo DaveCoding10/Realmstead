@@ -623,6 +623,94 @@ describe('Verschieben', () => {
   });
 });
 
+describe('Drehen', () => {
+  it('ein Lager (2 × 1) wird gedreht zu 1 × 2', () => {
+    const g = newGame();
+    const lager = byType(g, 'lager');
+    const [x, z] = [lager.x, lager.z];
+    expect(g.rotateBuilding(lager.id)).toBe(true);
+    expect(lager.rot).toBe(1);
+    expect(g.dims(lager)).toEqual({ w: 1, h: 2 });
+    // Belegt jetzt zwei Felder übereinander statt nebeneinander
+    expect(g.buildingIdAt(lager.x, lager.z)).toBe(lager.id);
+    expect(g.buildingIdAt(lager.x, lager.z + 1)).toBe(lager.id);
+    expect(g.buildingIdAt(lager.x + 1, lager.z)).toBe(0);
+    expect(events.some((e) => e.type === 'buildingMoved')).toBe(true);
+    for (let i = 0; i < 3; i++) g.rotateBuilding(lager.id);
+    expect(lager.rot).toBe(0);
+    expect(g.dims(lager)).toEqual({ w: 2, h: 1 });
+    expect(Math.hypot(lager.x - x, lager.z - z)).toBeLessThanOrEqual(Math.SQRT2);
+  });
+
+  it('ein Wohnhaus dreht sich auf der Stelle, die Bewohner warten vor der neuen Tür', () => {
+    const g = newGame();
+    for (const [x, z] of [...g.state.paths]) g.removePath(x, z);
+    const house = byType(g, 'haus');
+    const [x, z] = [house.x, house.z];
+    // Drei Vierteldrehungen: Tür nach Osten
+    for (let i = 0; i < 3; i++) g.rotateBuilding(house.id);
+    expect([house.x, house.z, house.rot]).toEqual([x, z, 3]);
+    run(g, 20);
+    for (const v of g.villagers.filter((v) => v.house === house.id)) expect(cellAt(v.pos)).toEqual({ x: x + 1, z });
+  });
+
+  it('ohne Platz wird nicht gedreht', () => {
+    const g = newGame();
+    const lager = byType(g, 'lager');
+    // Rundherum zubauen: alle Nachbarfelder sind belegt oder Wege
+    g.state.res.wood = 150;
+    for (let i = lager.x - 1; i <= lager.x + 2; i++) for (let j = lager.z - 1; j <= lager.z + 1; j++) g.addPath(i, j);
+    expect(g.rotateBuilding(lager.id)).toBe(false);
+    expect(lager.rot).toBe(0);
+    expect(toasts().at(-1)).toBe('Zum Drehen ist hier zu wenig Platz.');
+  });
+
+  it('beim Bauen zählt die gedrehte Grundfläche', () => {
+    const g = newGame();
+    // Ein Platz, an dem ein Lager nur gedreht (1 × 2) passt
+    let spot: [number, number] | null = null;
+    for (let x = 6; x < 22 && !spot; x++) for (let z = 6; z < 22 && !spot; z++) if (g.canPlace('lager', x, z, 1) && !g.canPlace('lager', x, z, 0)) spot = [x, z];
+    expect(spot).not.toBeNull();
+    const [x, z] = spot!;
+    expect(g.tileFree(x, z + 1)).toBe(true);
+    expect(g.tileFree(x + 1, z)).toBe(false);
+  });
+
+  it('die Drehung wird gespeichert', () => {
+    const g = newGame();
+    g.state.level = BUILDINGS.saege.level;
+    g.state.res.wood = 150;
+    expect(g.placeBuilding('saege', ...freeSpot(g, 'saege'), 3)).toBe(true);
+    g.save();
+    expect(newGame().state.buildings.at(-1)!.rot).toBe(3);
+  });
+});
+
+describe('Gehtempo', () => {
+  it('zur Arbeit zügig, ohne Auftrag gemütlich', () => {
+    expect(TIMING.walkWork).toBeGreaterThan(TIMING.walkIdle);
+    const g = new Game(world, { now: () => clock, random: mulberry32(3), storage });
+    const last = new Map<number, { x: number; z: number }>();
+    let fastestIdle = 0;
+    let fastestWork = 0;
+    g.tapTree(nearTree());
+    run(g, 12, () => {
+      for (const v of g.villagers) {
+        const p = last.get(v.id);
+        if (p) {
+          const speed = Math.hypot(v.pos.x - p.x, v.pos.z - p.z) / 0.05;
+          if (v.task) fastestWork = Math.max(fastestWork, speed);
+          else fastestIdle = Math.max(fastestIdle, speed);
+        }
+        last.set(v.id, { ...v.pos });
+      }
+    });
+    expect(fastestWork).toBeGreaterThanOrEqual(TIMING.walkWork * 0.99);
+    expect(fastestIdle).toBeGreaterThan(0);
+    expect(fastestIdle).toBeLessThanOrEqual(TIMING.walkIdle * TIMING.pathBonus + 0.01);
+  });
+});
+
 describe('Speichern und Laden', () => {
   it('ein gespeicherter Spielstand wird wieder geladen', () => {
     const g = newGame();
@@ -672,6 +760,7 @@ describe('Speichern und Laden', () => {
     expect(g.state.level).toBe(4);
     expect(g.state.xp).toBe(XP_LEVELS[3]);
     expect(g.state.buildings.every((b) => b.level === 1)).toBe(true);
+    expect(g.state.buildings.every((b) => b.rot === 0)).toBe(true);
     expect(g.state.stats.mine).toBe(0);
     // Erledigte Aufgaben werden übersprungen, die nächste offene ist dran
     expect(g.currentQuest()?.title).toBe('Baue das Lager auf Stufe 2 aus');

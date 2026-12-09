@@ -262,10 +262,10 @@ export class GameView {
   }
 
   private addBuilding(b: BuildingData): void {
-    const def = BUILDINGS[b.type];
     const root = new Group();
-    const c = footprintCenter(b.x, b.z, def.w, def.h, this.game.size);
+    const c = this.game.centerOf(b);
     root.position.set(c.x, 0, c.z);
+    root.rotation.y = rotY(b.rot);
     const v: BuildingView = { data: b, root, model: new Group(), info: {}, scaffold: null, clip: null, height: 1, ownMats: [], lastGrowth: -1 };
     this.buildings.set(b.id, v);
     this.dynamic.add(root);
@@ -320,9 +320,9 @@ export class GameView {
   private moveBuilding(b: BuildingData): void {
     const v = this.buildings.get(b.id);
     if (!v) return;
-    const d = BUILDINGS[b.type];
-    const c = footprintCenter(b.x, b.z, d.w, d.h, this.game.size);
+    const c = this.game.centerOf(b);
     v.root.position.set(c.x, 0, c.z);
+    v.root.rotation.y = rotY(b.rot);
     if (this.marks(b.id)) this.applyMarks();
   }
 
@@ -474,8 +474,7 @@ export class GameView {
     if (t.kind === 'building') {
       const b = this.game.getBuilding(t.id);
       if (!b) return null;
-      const d = BUILDINGS[b.type];
-      return { ...footprintCenter(b.x, b.z, d.w, d.h, n), w: d.w, h: d.h };
+      return { ...this.game.centerOf(b), ...this.game.dims(b) };
     }
     const cell = t.kind === 'tree' ? this.game.world.trees[t.index] : t.kind === 'rock' ? this.game.world.rocks[t.index] : t;
     return cell ? { ...tileCenter(cell.x, cell.z, n), w: 1, h: 1 } : null;
@@ -535,10 +534,11 @@ export class GameView {
 
   /* ---------- Bauvorschau und Verschieben ---------- */
 
-  showGhost(type: BuildingType, level = 1): void {
+  showGhost(type: BuildingType, level = 1, rot = 0): void {
     this.hideGhost();
     const def = BUILDINGS[type];
     const ghost = new Group();
+    ghost.rotation.y = rotY(rot);
     const { model } = makeBuilding(type, level);
     this.ghostify(model);
     ghost.add(model);
@@ -574,6 +574,12 @@ export class GameView {
     });
   }
 
+  /** Vorschau drehen (Grundfläche dreht mit) */
+  turnGhost(rot: number): void {
+    if (this.ghost) this.ghost.rotation.y = rotY(rot);
+  }
+
+  /** Vorschau verschieben; w und h sind die Maße mit Drehung */
   moveGhost(w: number, h: number, x: number, z: number, valid: boolean): void {
     if (!this.ghost) return;
     const c = footprintCenter(x, z, w, h, this.game.size);
@@ -603,6 +609,9 @@ export class GameView {
     if (m) m.visible = !hidden;
   }
 }
+
+/** Vierteldrehungen im Uhrzeigersinn (von oben gesehen) als Winkel um die Hochachse */
+const rotY = (rot: number): number => (-rot * Math.PI) / 2;
 
 function isShown(o: Object3D | null): boolean {
   while (o) {
