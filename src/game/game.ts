@@ -5,25 +5,31 @@
  * später auch auf einem Server ausführen.
  */
 import {
-  BONUS,
   BUILDINGS,
+  BUILD_ORDER,
+  EFFECTS,
   EXTRA_UNLOCKS,
+  FOOD,
   LEGACY_SAVE_KEY,
   QUESTS,
   RES_NAMES,
   SAVE_KEY,
   START_LAYOUT,
   START_RESOURCES,
+  STORAGE_BASE,
   TIMING,
-  VILLAGERS_PER_HOUSE,
   XP_LEVELS,
   YIELD,
+  atLevel,
+  bestLevel,
   slotsFor,
   type QuestDef,
+  type UpgradeDef,
 } from './config';
-import { formatClock, formatDuration } from './format';
+import { formatDuration } from './format';
+import { findPath, type Cell, type PathGrid } from './pathfinding';
 import type { BuildingData, BuildingType, Cost, GameEvent, GameState, ResKey, Task, TreeState, Vec2, Vec3, Villager } from './types';
-import { footprintCenter, tileCenter, type World } from './world';
+import { footprintCenter, tileCenter, worldToTile, type World } from './world';
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>;
 
@@ -36,7 +42,18 @@ export interface GameOptions {
   storage?: KeyValueStore | null;
 }
 
-export type PathResult = 'added' | 'exists' | 'blocked' | 'nowood';
+export type PathEdit = 'added' | 'exists' | 'blocked' | 'nowood';
+
+/** Warum etwas gerade nicht geht: kurz für Knöpfe, lang für Hinweise */
+export interface Blocker {
+  short: string;
+  long: string;
+}
+
+/** Abstand, in dem Bewohner vor ihrem Ziel stehen bleiben */
+const WORK_STANDOFF = 0.3;
+/** Höchstens so oft erscheint der Hinweis „Lager voll“ */
+const FULL_TOAST_MS = 15000;
 
 function defaultStorage(): KeyValueStore | null {
   try {
@@ -47,7 +64,7 @@ function defaultStorage(): KeyValueStore | null {
 }
 
 function emptyState(): GameState {
-  return { v: 1, res: { ...START_RESOURCES }, xp: 0, level: 1, nextId: 1, buildings: [], paths: [], trees: {}, stats: { chop: 0, harvest: 0, path: 0, built: {} }, quest: 0 };
+  return { v: 2, res: { ...START_RESOURCES }, xp: 0, level: 1, nextId: 1, buildings: [], paths: [], trees: {}, stats: { chop: 0, harvest: 0, mine: 0, path: 0, built: {} }, quest: 0 };
 }
 
 /** Neues Spiel mit dem Startdorf */
@@ -55,24 +72,40 @@ export function freshState(now: number): GameState {
   const s = emptyState();
   s.paths = START_LAYOUT.paths.map(([x, z]) => [x, z]);
   for (const b of START_LAYOUT.buildings) {
-    const d: BuildingData = { id: s.nextId++, type: b.type, x: b.x, z: b.z, start: now - 1e7, dur: BUILDINGS[b.type].time, done: true };
+    const d: BuildingData = { id: s.nextId++, type: b.type, x: b.x, z: b.z, start: now - 1e7, dur: BUILDINGS[b.type].time, done: true, level: 1 };
     if (b.type === 'feld') d.planted = now - TIMING.growMs + (b.ripeInSec ?? 0) * 1000;
     s.buildings.push(d);
   }
   return s;
 }
 
-/** Prüft einen geladenen Spielstand und ergänzt fehlende Felder */
+/** Prüft einen geladenen Spielstand, ergänzt fehlende Felder und übernimmt ältere Versionen */
 export function normalizeState(o: any): GameState | null {
-  if (!o || o.v !== 1 || !Array.isArray(o.buildings) || !Array.isArray(o.paths)) return null;
+  if (!o || (o.v !== 1 && o.v !== 2) || !Array.isArray(o.buildings) || !Array.isArray(o.paths)) return null;
   const base = emptyState();
-  return {
+  const s: GameState = {
     ...base,
     ...o,
+    v: 2,
     res: { ...base.res, ...(o.res ?? {}) },
     trees: o.trees ?? {},
     stats: { ...base.stats, ...(o.stats ?? {}), built: { ...(o.stats?.built ?? {}) } },
+    buildings: o.buildings
+      .filter((b: BuildingData) => b && b.type in BUILDINGS)
+      .map((b: BuildingData) => ({ ...b, level: b.level ?? 1 })),
   };
+  if (o.v === 1) migrateFromV1(s);
+  return s;
+}
+
+/**
+ * Version 1 hatte andere Level-Grenzen und eine kürzere Aufgabenliste.
+ * Das erreichte Level bleibt; erledigte Aufgaben werden ohne Belohnung übersprungen.
+ */
+function migrateFromV1(s: GameState): void {
+  s.xp = Math.max(s.xp, XP_LEVELS[s.level - 1] ?? 0);
+  s.quest = 0;
+  while (s.quest < QUESTS.length && QUESTS[s.quest].progress(s) >= QUESTS[s.quest].goal) s.quest++;
 }
 
 /** Spielstand des ersten Browser-Prototyps (Rohstoffe lagen dort direkt im Spielstand) */
@@ -91,18 +124,35 @@ export class Game {
   private readonly listeners = new Set<(e: GameEvent) => void>();
   private readonly busyTrees = new Set<number>();
   private readonly busyFields = new Set<number>();
+  private readonly busyRocks = new Set<number>();
+  private readonly grid: PathGrid;
   private bid: number[][] = [];
   private path: boolean[][] = [];
   private villagerSeq = 1;
   private slowAcc = 0;
   private saveAcc = 0;
+  private eatAcc = 0;
+  private wasHungry = false;
+  private lastFullToast = -Infinity;
 
-  constructor(readonly world: World, opts: GameOptions = {}) {
+  constructor(
+    readonly world: World,
+    opts: GameOptions = {},
+  ) {
     this.now = opts.now ?? (() => Date.now());
     this.random = opts.random ?? Math.random;
     this.storage = opts.storage === undefined ? defaultStorage() : opts.storage;
-    this.state = this.load() ?? freshState(this.now());
+    this.grid = {
+      size: world.size,
+      minCost: 1 / TIMING.walkSpeedPath,
+      walkable: (x, z) => this.walkable(x, z),
+      cost: (x, z) => (this.path[x][z] ? 1 / TIMING.walkSpeedPath : 1 / TIMING.walkSpeed),
+    };
+    const loaded = this.load();
+    this.state = loaded ?? freshState(this.now());
     this.rebuild();
+    // Alte Spielstände (vor Version 0.2) hatten kein Lager: eines schenken
+    if (loaded && !this.countOf('lager')) this.giftStorage();
   }
 
   /** Auf Ereignisse hören; gibt eine Funktion zum Abmelden zurück */
@@ -120,7 +170,7 @@ export class Game {
     return false;
   }
 
-  /* ---------------- Abfragen ---------------- */
+  /* ---------------- Abfragen: Karte ---------------- */
 
   get size(): number {
     return this.world.size;
@@ -154,25 +204,44 @@ export class Game {
   isFieldBusy(id: number): boolean {
     return this.busyFields.has(id);
   }
+  isRockBusy(i: number): boolean {
+    return this.busyRocks.has(i);
+  }
   /** Frei zum Bauen: kein Wasser, Fels, Gebäude, Weg oder lebender Baum */
   tileFree(x: number, z: number): boolean {
     if (!this.inBounds(x, z)) return false;
     const t = this.world.tiles[x][z];
     return !t.water && !t.rock && !this.bid[x][z] && !this.path[x][z] && !(t.tree >= 0 && this.treeAlive(t.tree));
   }
+  /** Begehbar für Bewohner: wie frei, aber Wege sind erlaubt */
+  walkable(x: number, z: number): boolean {
+    if (!this.inBounds(x, z)) return false;
+    const t = this.world.tiles[x][z];
+    return !t.water && !t.rock && !this.bid[x][z] && !(t.tree >= 0 && this.treeAlive(t.tree));
+  }
   canPlace(type: BuildingType, x: number, z: number): boolean {
     const d = BUILDINGS[type];
     for (let i = 0; i < d.w; i++) for (let j = 0; j < d.h; j++) if (!this.tileFree(x + i, z + j)) return false;
     return true;
   }
-  slots(): number {
-    return slotsFor(this.state.level);
+
+  /* ---------------- Abfragen: Rohstoffe und Lager ---------------- */
+
+  /** Wie viel von einem Rohstoff ins Lager passt */
+  capacity(k: ResKey): number {
+    if (k === 'gold') return Infinity;
+    const lager = bestLevel(this.state, 'lager');
+    return lager ? atLevel(EFFECTS.storage, lager) : STORAGE_BASE;
   }
-  activeBuilds(): number {
-    return this.state.buildings.filter((b) => !b.done).length;
+  isFull(k: ResKey): boolean {
+    return this.state.res[k] >= this.capacity(k);
   }
   canAfford(cost: Cost): boolean {
     return (Object.keys(cost) as ResKey[]).every((k) => this.state.res[k] >= (cost[k] ?? 0));
+  }
+  /** Passen die Kosten überhaupt ins Lager? */
+  fitsStorage(cost: Cost): boolean {
+    return (Object.keys(cost) as ResKey[]).every((k) => (cost[k] ?? 0) <= this.capacity(k));
   }
   missing(cost: Cost): string {
     return (Object.keys(cost) as ResKey[])
@@ -180,8 +249,26 @@ export class Game {
       .map((k) => `${(cost[k] ?? 0) - this.state.res[k]} ${RES_NAMES[k]}`)
       .join(', ');
   }
-  has(type: BuildingType): boolean {
-    return this.state.buildings.some((b) => b.type === type && b.done);
+  /** Nahrungsverbrauch aller Bewohner pro Minute */
+  foodPerMinute(): number {
+    return this.villagers.length * FOOD.perVillagerPerMin;
+  }
+  /** Ohne Nahrung arbeiten und laufen die Bewohner langsamer */
+  isHungry(): boolean {
+    return this.villagers.length > 0 && this.state.res.food <= 0;
+  }
+
+  /* ---------------- Abfragen: Gebäude ---------------- */
+
+  slots(): number {
+    return slotsFor(this.state.level);
+  }
+  /** Laufende Bauten und Aufwertungen */
+  activeBuilds(): number {
+    return this.state.buildings.filter((b) => !b.done || b.up).length;
+  }
+  countOf(type: BuildingType): number {
+    return this.state.buildings.filter((b) => b.type === type).length;
   }
   buildProgress(b: BuildingData, now = this.now()): number {
     return Math.max(0, Math.min(1, (now - b.start) / (b.dur * 1000)));
@@ -189,16 +276,88 @@ export class Game {
   buildRemainingMs(b: BuildingData, now = this.now()): number {
     return Math.max(0, b.start + b.dur * 1000 - now);
   }
+  upgradeProgress(b: BuildingData, now = this.now()): number {
+    return b.up ? Math.max(0, Math.min(1, (now - b.up.start) / (b.up.dur * 1000))) : 0;
+  }
+  upgradeRemainingMs(b: BuildingData, now = this.now()): number {
+    return b.up ? Math.max(0, b.up.start + b.up.dur * 1000 - now) : 0;
+  }
+  /** Nächste Aufwertung oder null auf der höchsten Stufe */
+  nextUpgrade(b: BuildingData): UpgradeDef | null {
+    return BUILDINGS[b.type].upgrades[b.level - 1] ?? null;
+  }
+  fieldGrowMs(b: BuildingData): number {
+    return TIMING.growMs * atLevel(EFFECTS.fieldGrow, b.level);
+  }
   fieldProgress(b: BuildingData, now = this.now()): number {
     if (b.planted === undefined) return 0;
-    return Math.max(0, Math.min(1, (now - b.planted) / TIMING.growMs));
+    return Math.max(0, Math.min(1, (now - b.planted) / this.fieldGrowMs(b)));
   }
+  fieldRemainingMs(b: BuildingData, now = this.now()): number {
+    return b.planted === undefined ? 0 : Math.max(0, b.planted + this.fieldGrowMs(b) - now);
+  }
+  /** Faktor eines Bonus-Gebäudes; 1, wenn es keins gibt */
+  private bonus(type: BuildingType, values: number[]): number {
+    const lvl = bestLevel(this.state, type);
+    return lvl ? atLevel(values, lvl) : 1;
+  }
+  stonePerTrip(): number {
+    const lvl = bestLevel(this.state, 'steinbruch');
+    return lvl ? atLevel(EFFECTS.quarryStone, lvl) : 0;
+  }
+  /** Punkt über einem Gebäude für Beschriftungen */
+  labelAnchor(b: BuildingData): Vec3 {
+    const d = BUILDINGS[b.type];
+    const c = footprintCenter(b.x, b.z, d.w, d.h, this.size);
+    return { x: c.x, y: d.labelHeight + (d.labelRise ?? 0) * (b.level - 1), z: c.z };
+  }
+  /** Warum ein Gebäude gerade nicht gebaut werden kann, oder null */
+  buildBlocker(type: BuildingType): Blocker | null {
+    const d = BUILDINGS[type];
+    if (d.comingSoon) return { short: 'Kommt bald', long: `${d.name} kommt in einer späteren Version.` };
+    if (this.state.level < d.level) return { short: `ab Level ${d.level}`, long: `${d.name} gibt es ab Level ${d.level}.` };
+    if (d.maxCount !== undefined && this.countOf(type) >= d.maxCount) {
+      return { short: 'Schon vorhanden', long: `${d.name}: Davon kannst du nur ${d.maxCount === 1 ? 'eins' : d.maxCount} bauen. Werte es stattdessen auf.` };
+    }
+    return this.costBlocker(d.cost);
+  }
+  /** Warum ein Gebäude gerade nicht aufgewertet werden kann, oder null */
+  upgradeBlocker(b: BuildingData): Blocker | null {
+    const d = BUILDINGS[b.type];
+    if (!b.done) return { short: 'Wird gebaut', long: `${d.name} wird noch gebaut.` };
+    if (b.up) return { short: 'Wird ausgebaut', long: `${d.name} wird gerade ausgebaut.` };
+    const next = this.nextUpgrade(b);
+    if (!next) return { short: 'Höchste Stufe', long: `${d.name} hat schon die höchste Stufe.` };
+    if (this.state.level < next.level) return { short: `ab Level ${next.level}`, long: `Stufe ${b.level + 1} gibt es ab Level ${next.level}.` };
+    return this.costBlocker(next.cost);
+  }
+  private costBlocker(cost: Cost): Blocker | null {
+    if (this.activeBuilds() >= this.slots()) {
+      return this.slots() > 1
+        ? { short: 'Alle Baumeister beschäftigt', long: 'Alle Baumeister sind beschäftigt.' }
+        : { short: 'Baumeister beschäftigt', long: 'Dein Baumeister ist noch beschäftigt.' };
+    }
+    if (!this.fitsStorage(cost)) return { short: 'Lager zu klein', long: 'Dein Lager ist zu klein dafür. Baue es zuerst aus.' };
+    if (!this.canAfford(cost)) {
+      const m = this.missing(cost);
+      return { short: `Fehlt: ${m}`, long: `Dir fehlt: ${m}` };
+    }
+    return null;
+  }
+
+  /* ---------------- Abfragen: Bewohner, Erfahrung ---------------- */
+
   workDurationMs(task: Task): number {
-    return (task.type === 'chop' ? TIMING.chopMs : TIMING.harvestMs) * (this.has('brunnen') ? BONUS.brunnenWork : 1);
+    const base = task.type === 'chop' ? TIMING.chopMs : task.type === 'mine' ? TIMING.mineMs : TIMING.harvestMs;
+    return base * this.bonus('brunnen', EFFECTS.wellWork) * (this.isHungry() ? FOOD.hungerWork : 1);
+  }
+  /** Steht der Bewohner an seinem Ziel und arbeitet? */
+  isWorking(v: Villager): boolean {
+    return !!v.task && v.route.length === 0;
   }
   /** 0…1, solange ein Bewohner an seinem Ziel arbeitet */
   workProgress(v: Villager, now = this.now()): number {
-    if (!v.task || v.dest) return 0;
+    if (!v.task || v.route.length) return 0;
     return Math.min(1, (now - v.workStart) / this.workDurationMs(v.task));
   }
   freeVillagers(): number {
@@ -210,16 +369,15 @@ export class Game {
   currentQuest(): QuestDef | null {
     return QUESTS[this.state.quest] ?? null;
   }
-  /** Punkt über einem Gebäude für Beschriftungen */
-  labelAnchor(b: BuildingData): Vec3 {
-    const d = BUILDINGS[b.type];
-    const c = footprintCenter(b.x, b.z, d.w, d.h, this.size);
-    return { x: c.x, y: d.labelHeight, z: c.z };
-  }
   unlocksFor(level: number): string[] {
-    const list = Object.values(BUILDINGS)
-      .filter((d) => d.level === level)
-      .map((d) => (d.comingSoon ? `${d.name} (kommt in einer späteren Version)` : `Neues Gebäude: ${d.name}`));
+    const list: string[] = [];
+    for (const type of BUILD_ORDER) {
+      const d = BUILDINGS[type];
+      if (d.level === level) list.push(d.comingSoon ? `${d.name} (kommt in einer späteren Version)` : `Neues Gebäude: ${d.name}`);
+      d.upgrades.forEach((u, i) => {
+        if (u.level === level) list.push(`Aufwertung: ${d.name} Stufe ${i + 2}`);
+      });
+    }
     list.push(...(EXTRA_UNLOCKS[level] ?? []));
     if (!list.length) list.push('Dein Dorf wird bekannter. Bau weiter!');
     return list;
@@ -230,42 +388,46 @@ export class Game {
   tapTree(i: number): boolean {
     if (!this.treeAlive(i)) return this.toast('Hier wächst bald ein neuer Baum.');
     if (this.busyTrees.has(i)) return this.toast('Hier hackt schon jemand Holz.');
-    const t = this.world.trees[i];
-    if (!this.assign({ type: 'chop', tree: i }, tileCenter(t.x, t.z, this.size), 0.42)) return false;
+    if (this.isFull('wood')) return this.fullHint('wood');
+    if (!this.assign({ type: 'chop', tree: i })) return false;
     this.busyTrees.add(i);
     return true;
   }
 
+  tapRock(i: number): boolean {
+    if (!this.stonePerTrip()) {
+      return this.toast(`Felsen: Baue zuerst einen Steinbruch (ab Level ${BUILDINGS.steinbruch.level}), dann bauen deine Bewohner hier Stein ab.`);
+    }
+    if (this.busyRocks.has(i)) return this.toast('Hier arbeitet schon jemand.');
+    if (this.isFull('stone')) return this.fullHint('stone');
+    if (!this.assign({ type: 'mine', rock: i })) return false;
+    this.busyRocks.add(i);
+    return true;
+  }
+
+  /** Reifes Feld: ernten. Sonst: Gebäude genauer ansehen (Ereignis „inspect“). */
   tapBuilding(id: number): boolean {
     const b = this.getBuilding(id);
     if (!b) return false;
-    const def = BUILDINGS[b.type];
-    const now = this.now();
-    if (!b.done) return this.toast(`${def.name} wird gebaut · noch ${formatClock(this.buildRemainingMs(b, now))}`);
-    if (b.type === 'feld') {
-      if (this.fieldProgress(b, now) < 1) return this.toast(`Das Getreide wächst noch · ${formatClock(TIMING.growMs - (now - (b.planted ?? now)))}`);
+    if (b.type === 'feld' && b.done && this.fieldProgress(b) >= 1) {
       if (this.busyFields.has(id)) return this.toast('Hier wird schon geerntet.');
-      if (!this.assign({ type: 'harvest', building: id }, footprintCenter(b.x, b.z, def.w, def.h, this.size), 1.05)) return false;
+      if (this.isFull('food')) return this.fullHint('food');
+      if (!this.assign({ type: 'harvest', building: id })) return false;
       this.busyFields.add(id);
       return true;
     }
-    return this.toast(def.info);
-  }
-
-  tapRock(): boolean {
-    return this.toast('Felsen: Mit einem Steinbruch (ab Level 4) baust du hier Stein ab.');
+    this.emit({ type: 'inspect', building: b });
+    return false;
   }
 
   placeBuilding(type: BuildingType, x: number, z: number): boolean {
     const def = BUILDINGS[type];
-    if (def.comingSoon) return this.toast(`${def.name} kommt in einer späteren Version.`);
-    if (this.state.level < def.level) return this.toast(`${def.name} gibt es ab Level ${def.level}.`);
+    const blocker = this.buildBlocker(type);
+    if (blocker) return this.toast(blocker.long);
     if (!this.canPlace(type, x, z)) return this.toast('Hier ist kein Platz.');
-    if (this.activeBuilds() >= this.slots()) return this.toast('Dein Baumeister ist noch beschäftigt.');
-    if (!this.canAfford(def.cost)) return this.toast(`Dir fehlt: ${this.missing(def.cost)}`);
-    for (const k of Object.keys(def.cost) as ResKey[]) this.state.res[k] -= def.cost[k] ?? 0;
+    this.pay(def.cost);
     this.forFootprint(type, x, z, (tx, tz) => this.clearStump(tx, tz));
-    const b: BuildingData = { id: this.state.nextId++, type, x, z, start: this.now(), dur: def.time, done: false };
+    const b: BuildingData = { id: this.state.nextId++, type, x, z, start: this.now(), dur: def.time, done: false, level: 1 };
     this.state.buildings.push(b);
     this.forFootprint(type, x, z, (tx, tz) => {
       this.bid[tx][tz] = b.id;
@@ -276,7 +438,22 @@ export class Game {
     return true;
   }
 
-  addPath(x: number, z: number): PathResult {
+  upgradeBuilding(id: number): boolean {
+    const b = this.getBuilding(id);
+    if (!b) return false;
+    const blocker = this.upgradeBlocker(b);
+    if (blocker) return this.toast(blocker.long);
+    const next = this.nextUpgrade(b);
+    if (!next) return false;
+    this.pay(next.cost);
+    b.up = { start: this.now(), dur: next.time };
+    this.emit({ type: 'upgradeStarted', building: b });
+    this.toast(`${BUILDINGS[b.type].name} wird auf Stufe ${b.level + 1} ausgebaut · ${formatDuration(next.time)}`);
+    this.save();
+    return true;
+  }
+
+  addPath(x: number, z: number): PathEdit {
     if (this.hasPath(x, z)) return 'exists';
     if (!this.tileFree(x, z)) return 'blocked';
     if (this.state.res.wood < YIELD.pathCost) return 'nowood';
@@ -310,7 +487,11 @@ export class Game {
   /** Einmal pro Bild aufrufen; dt in Sekunden */
   update(dt: number): void {
     const now = this.now();
-    for (const b of this.state.buildings) if (!b.done && now >= b.start + b.dur * 1000) this.finish(b, now);
+    for (const b of this.state.buildings) {
+      if (!b.done && now >= b.start + b.dur * 1000) this.finish(b, now);
+      else if (b.up && now >= b.up.start + b.up.dur * 1000) this.finishUpgrade(b);
+    }
+    this.eat(dt);
     this.updateVillagers(dt, now);
     this.slowAcc += dt;
     if (this.slowAcc >= 0.5) {
@@ -334,121 +515,304 @@ export class Game {
     this.toast(`${def.name} ist fertig!`);
     const at = this.labelAnchor(b);
     this.gainXP(def.xp, at);
-    if (b.type === 'haus') {
-      for (let i = 0; i < VILLAGERS_PER_HOUSE; i++) this.spawnVillager(b, false);
-      this.emit({ type: 'float', text: `+${VILLAGERS_PER_HOUSE} Bewohner`, at, delay: 450 });
-    }
+    if (b.type === 'haus') this.addVillagers(b, atLevel(EFFECTS.houseVillagers, b.level), at);
     this.save();
+  }
+
+  private finishUpgrade(b: BuildingData): void {
+    const def = BUILDINGS[b.type];
+    const up = def.upgrades[b.level - 1];
+    const before = atLevel(EFFECTS.houseVillagers, b.level);
+    b.level++;
+    delete b.up;
+    this.emit({ type: 'buildingUpgraded', building: b });
+    this.toast(`${def.name} ist jetzt Stufe ${b.level}!`);
+    const at = this.labelAnchor(b);
+    this.gainXP(up?.xp ?? 0, at);
+    if (b.type === 'haus') this.addVillagers(b, atLevel(EFFECTS.houseVillagers, b.level) - before, at);
+    this.save();
+  }
+
+  /** Nahrung wird laufend gegessen; ohne Nahrung hungern die Bewohner */
+  private eat(dt: number): void {
+    if (!this.villagers.length) return;
+    this.eatAcc += (dt * this.foodPerMinute()) / 60;
+    while (this.eatAcc >= 1 && this.state.res.food > 0) {
+      this.state.res.food--;
+      this.eatAcc--;
+    }
+    this.eatAcc = Math.min(this.eatAcc, 1);
+    const hungry = this.isHungry();
+    if (hungry && !this.wasHungry) this.toast('Deine Bewohner hungern und arbeiten langsamer. Ernte deine Felder!');
+    else if (!hungry && this.wasHungry) this.toast('Deine Bewohner sind wieder satt.');
+    this.wasHungry = hungry;
   }
 
   /* ---------------- Bewohner ---------------- */
 
+  private addVillagers(b: BuildingData, n: number, at: Vec3): void {
+    if (n <= 0) return;
+    for (let i = 0; i < n; i++) this.spawnVillager(b, false);
+    this.emit({ type: 'float', text: n === 1 ? '+1 Bewohner' : `+${n} Bewohner`, at, delay: 450 });
+  }
+
   private spawnVillager(b: BuildingData, silent: boolean): void {
-    const def = BUILDINGS[b.type];
-    const c = footprintCenter(b.x, b.z, def.w, def.h, this.size);
-    const home = { x: c.x + this.random() * 0.6 - 0.3, z: c.z + 0.6 + this.random() * 0.2 };
-    const v: Villager = { id: this.villagerSeq++, home, pos: { ...home }, dest: null, task: null, workStart: 0, idleUntil: this.random() * 3000, facing: null, heading: 0, walking: false };
+    const v: Villager = {
+      id: this.villagerSeq++,
+      house: b.id,
+      jitter: { x: (this.random() - 0.5) * 0.5, z: (this.random() - 0.5) * 0.3 },
+      pos: { x: 0, z: 0 },
+      route: [],
+      task: null,
+      workStart: 0,
+      idleUntil: this.now() + this.random() * 3000,
+      face: null,
+      heading: 0,
+      walking: false,
+    };
+    const home = this.homeCell(v);
+    const d = BUILDINGS[b.type];
+    v.pos = home ? this.homeSpot(v, home) : footprintCenter(b.x, b.z, d.w, d.h, this.size);
     this.villagers.push(v);
     if (!silent) this.emit({ type: 'villagerAdded', villager: v });
   }
 
-  /** Schickt den nächstgelegenen freien Bewohner los */
-  private assign(task: Task, target: Vec2, standOff: number): boolean {
+  private cellOf(p: Vec2): Cell {
+    const c = worldToTile(p, this.size);
+    return { x: Math.max(0, Math.min(this.size - 1, c.x)), z: Math.max(0, Math.min(this.size - 1, c.z)) };
+  }
+
+  /** Felder rund um ein Rechteck (für Ziele neben Bäumen, Felsen und Gebäuden) */
+  private ring(x: number, z: number, w: number, h: number): Cell[] {
+    const cells: Cell[] = [];
+    for (let i = x - 1; i <= x + w; i++) {
+      for (let j = z - 1; j <= z + h; j++) {
+        const inside = i >= x && i < x + w && j >= z && j < z + h;
+        if (!inside && this.walkable(i, j)) cells.push({ x: i, z: j });
+      }
+    }
+    return cells;
+  }
+
+  /** Wo ein Bewohner für eine Aufgabe stehen kann und wohin er dabei schaut */
+  private taskTarget(task: Task): { goals: Cell[]; face: Vec2 } | null {
+    if (task.type === 'chop') {
+      const t = this.world.trees[task.tree];
+      return { goals: this.ring(t.x, t.z, 1, 1), face: tileCenter(t.x, t.z, this.size) };
+    }
+    if (task.type === 'mine') {
+      const r = this.world.rocks[task.rock];
+      return { goals: this.ring(r.x, r.z, 1, 1), face: tileCenter(r.x, r.z, this.size) };
+    }
+    const b = this.getBuilding(task.building);
+    if (!b) return null;
+    const d = BUILDINGS[b.type];
+    return { goals: this.ring(b.x, b.z, d.w, d.h), face: footprintCenter(b.x, b.z, d.w, d.h, this.size) };
+  }
+
+  /** Feld vor dem eigenen Haus, auf dem ein Bewohner wartet */
+  private homeCell(v: Villager): Cell | null {
+    const b = this.getBuilding(v.house);
+    if (!b) return null;
+    const d = BUILDINGS[b.type];
+    const front = { x: b.x, z: b.z + d.h };
+    if (this.walkable(front.x, front.z)) return front;
+    return this.ring(b.x, b.z, d.w, d.h)[0] ?? null;
+  }
+
+  private homeSpot(v: Villager, cell: Cell): Vec2 {
+    const c = tileCenter(cell.x, cell.z, this.size);
+    return { x: c.x + v.jitter.x, z: c.z - 0.15 + v.jitter.z };
+  }
+
+  /** Wegpunkte aus einer Feldfolge; das letzte Feld endet am gewünschten Punkt */
+  private routeFrom(cells: Cell[], end: Vec2): Vec2[] {
+    const pts = cells.slice(1, -1).map((c) => tileCenter(c.x, c.z, this.size));
+    pts.push(end);
+    return pts;
+  }
+
+  /** Standpunkt im Zielfeld, etwas zum Ziel hin verschoben */
+  private workSpot(cell: Cell, face: Vec2): Vec2 {
+    const c = tileCenter(cell.x, cell.z, this.size);
+    const dx = face.x - c.x;
+    const dz = face.z - c.z;
+    const len = Math.hypot(dx, dz) || 1;
+    return { x: c.x + (dx / len) * WORK_STANDOFF, z: c.z + (dz / len) * WORK_STANDOFF };
+  }
+
+  /** Schickt den Bewohner mit dem kürzesten Weg los */
+  private assign(task: Task): boolean {
     const free = this.villagers.filter((v) => !v.task);
     if (!free.length) {
       return this.toast(this.villagers.length ? 'Alle Bewohner sind beschäftigt. Ein neues Wohnhaus bringt mehr Bewohner.' : 'Du hast noch keine Bewohner.');
     }
-    const d2 = (p: Vec2) => (p.x - target.x) ** 2 + (p.z - target.z) ** 2;
-    free.sort((a, b) => d2(a.pos) - d2(b.pos));
-    const v = free[0];
-    let dx = v.pos.x - target.x;
-    let dz = v.pos.z - target.z;
-    const len = Math.hypot(dx, dz);
-    if (len < 1e-3) {
-      dx = 0;
-      dz = 1;
-    } else {
-      dx /= len;
-      dz /= len;
+    const target = this.taskTarget(task);
+    if (!target) return false;
+    let best: { v: Villager; cells: Cell[]; cost: number } | null = null;
+    for (const v of free) {
+      const r = findPath(this.grid, this.cellOf(v.pos), target.goals);
+      if (r && (!best || r.cost < best.cost)) best = { v, cells: r.cells, cost: r.cost };
     }
+    if (!best) return this.toast('Dorthin führt kein Weg. Vielleicht stehen Bäume oder Wasser im Weg.');
+    const { v, cells } = best;
     v.task = task;
-    v.dest = { x: target.x + dx * standOff, z: target.z + dz * standOff };
-    v.facing = { ...target };
+    v.face = target.face;
+    v.route = this.routeFrom(cells, this.workSpot(cells[cells.length - 1], target.face));
     return true;
   }
 
+  /** Bewohner geht nach Hause */
+  private goHome(v: Villager, now: number): void {
+    const home = this.homeCell(v);
+    const r = home ? findPath(this.grid, this.cellOf(v.pos), [home]) : null;
+    if (home && r) {
+      v.route = this.routeFrom(r.cells, this.homeSpot(v, home));
+      v.idleUntil = Infinity;
+    } else {
+      v.route = [];
+      v.idleUntil = now + 5000;
+    }
+  }
+
+  /** Neuer Weg, wenn unterwegs etwas gebaut wurde oder ein Baum nachgewachsen ist */
+  private reroute(v: Villager, now: number): void {
+    if (v.task) {
+      const target = this.taskTarget(v.task);
+      const r = target ? findPath(this.grid, this.cellOf(v.pos), target.goals) : null;
+      if (target && r) {
+        v.route = this.routeFrom(r.cells, this.workSpot(r.cells[r.cells.length - 1], target.face));
+        return;
+      }
+      this.release(v.task);
+      v.task = null;
+      v.face = null;
+    }
+    this.goHome(v, now);
+  }
+
+  private release(task: Task): void {
+    if (task.type === 'chop') this.busyTrees.delete(task.tree);
+    else if (task.type === 'mine') this.busyRocks.delete(task.rock);
+    else this.busyFields.delete(task.building);
+  }
+
   private onPathAt(p: Vec2): boolean {
-    return this.hasPath(Math.floor(p.x + this.size / 2), Math.floor(p.z + this.size / 2));
+    const c = this.cellOf(p);
+    return this.path[c.x][c.z];
   }
 
   private updateVillagers(dt: number, now: number): void {
+    const slow = this.isHungry() ? FOOD.hungerWalk : 1;
     for (const v of this.villagers) {
-      if (v.dest) {
-        const dx = v.dest.x - v.pos.x;
-        const dz = v.dest.z - v.pos.z;
+      if (v.route.length) {
+        const target = v.route[0];
+        const dx = target.x - v.pos.x;
+        const dz = target.z - v.pos.z;
         const dist = Math.hypot(dx, dz);
-        const step = (this.onPathAt(v.pos) ? TIMING.walkSpeedPath : TIMING.walkSpeed) * dt;
+        const step = (this.onPathAt(v.pos) ? TIMING.walkSpeedPath : TIMING.walkSpeed) * slow * dt;
         if (dist <= step) {
-          v.pos.x = v.dest.x;
-          v.pos.z = v.dest.z;
-          v.dest = null;
-          v.walking = false;
-          if (v.task) {
+          v.pos = { x: target.x, z: target.z };
+          v.route.shift();
+          if (v.route.length) {
+            const next = this.cellOf(v.route[0]);
+            if (!this.walkable(next.x, next.z)) this.reroute(v, now);
+          } else if (v.task) {
             v.workStart = now;
-            if (v.facing) v.heading = Math.atan2(v.facing.x - v.pos.x, v.facing.z - v.pos.z);
+            if (v.face) v.heading = Math.atan2(v.face.x - v.pos.x, v.face.z - v.pos.z);
           } else {
             v.idleUntil = now + 2000 + this.random() * 4000;
           }
         } else {
-          v.pos.x += (dx / dist) * step;
-          v.pos.z += (dz / dist) * step;
+          v.pos = { x: v.pos.x + (dx / dist) * step, z: v.pos.z + (dz / dist) * step };
           v.heading = Math.atan2(dx, dz);
-          v.walking = true;
         }
       } else if (v.task) {
         if (now - v.workStart >= this.workDurationMs(v.task)) {
           const task = v.task;
           v.task = null;
+          v.face = null;
           this.complete(task, now);
-          v.dest = { ...v.home };
+          this.goHome(v, now);
         }
       } else if (now > v.idleUntil) {
-        // Ein paar Schritte ums Haus schlendern
-        const a = this.random() * Math.PI * 2;
-        const r = 0.2 + this.random() * 0.5;
-        v.dest = { x: v.home.x + Math.cos(a) * r, z: v.home.z + Math.sin(a) * r };
-        v.idleUntil = Infinity;
+        this.wander(v, now);
       }
+      v.walking = v.route.length > 0;
+    }
+  }
+
+  /** Ein paar Schritte vor dem Haus schlendern */
+  private wander(v: Villager, now: number): void {
+    const home = this.homeCell(v);
+    if (!home) {
+      v.idleUntil = now + 5000;
+      return;
+    }
+    const here = this.cellOf(v.pos);
+    if (here.x !== home.x || here.z !== home.z) {
+      this.goHome(v, now);
+      return;
+    }
+    const c = tileCenter(home.x, home.z, this.size);
+    v.route = [{ x: c.x + (this.random() - 0.5) * 0.6, z: c.z + (this.random() - 0.5) * 0.6 }];
+    v.idleUntil = Infinity;
+  }
+
+  /** Rohstoff einlagern, so weit Platz ist; gibt die eingelagerte Menge zurück */
+  private store(k: ResKey, n: number): number {
+    const gained = Math.max(0, Math.min(n, this.capacity(k) - this.state.res[k]));
+    this.state.res[k] += gained;
+    return gained;
+  }
+
+  private fullHint(k: ResKey): false {
+    return this.toast(`Dein Lager ist voll (${RES_NAMES[k]}). Baue es aus, damit mehr hineinpasst.`);
+  }
+
+  private storageFull(k: ResKey, at: Vec3): void {
+    this.emit({ type: 'float', text: 'Lager voll', at });
+    const now = this.now();
+    if (now - this.lastFullToast > FULL_TOAST_MS) {
+      this.lastFullToast = now;
+      this.fullHint(k);
     }
   }
 
   private complete(task: Task, now: number): void {
+    this.release(task);
     if (task.type === 'chop') {
-      const i = task.tree;
-      this.busyTrees.delete(i);
-      const s = this.treeState(i);
+      const s = this.treeState(task.tree);
       if (s.gone || s.w <= 0) return;
-      const gain = Math.round(YIELD.woodPerChop * (this.has('saege') ? BONUS.saegeWood : 1));
-      this.state.res.wood += gain;
+      const t = this.world.trees[task.tree];
+      const c = tileCenter(t.x, t.z, this.size);
+      const at = { x: c.x, y: 1.15, z: c.z };
+      const gained = this.store('wood', Math.round(YIELD.woodPerChop * this.bonus('saege', EFFECTS.sawWood)));
+      if (!gained) return this.storageFull('wood', at);
       s.w--;
       if (s.w <= 0) s.re = now + TIMING.regrowMs;
       this.state.stats.chop++;
-      this.emit({ type: 'treeChanged', index: i });
-      const t = this.world.trees[i];
-      const c = tileCenter(t.x, t.z, this.size);
-      const at = { x: c.x, y: 1.15, z: c.z };
-      this.emit({ type: 'float', text: `+${gain} Holz`, at });
+      this.emit({ type: 'treeChanged', index: task.tree });
+      this.emit({ type: 'float', text: `+${gained} Holz`, at });
       this.gainXP(YIELD.xpChop, at, 380);
+    } else if (task.type === 'mine') {
+      const r = this.world.rocks[task.rock];
+      const c = tileCenter(r.x, r.z, this.size);
+      const at = { x: c.x, y: 0.9, z: c.z };
+      const gained = this.store('stone', this.stonePerTrip());
+      if (!gained) return this.storageFull('stone', at);
+      this.state.stats.mine++;
+      this.emit({ type: 'float', text: `+${gained} Stein`, at });
+      this.gainXP(YIELD.xpMine, at, 380);
     } else {
-      this.busyFields.delete(task.building);
       const b = this.getBuilding(task.building);
       if (!b) return;
-      const gain = Math.round(YIELD.foodPerHarvest * (this.has('muehle') ? BONUS.muehleFood : 1));
-      this.state.res.food += gain;
+      const at = this.labelAnchor(b);
+      const gained = this.store('food', Math.round(YIELD.foodPerHarvest * this.bonus('muehle', EFFECTS.millFood)));
+      if (!gained) return this.storageFull('food', at);
       b.planted = now;
       this.state.stats.harvest++;
-      const at = this.labelAnchor(b);
-      this.emit({ type: 'float', text: `+${gain} Nahrung`, at });
+      this.emit({ type: 'float', text: `+${gained} Nahrung`, at });
       this.gainXP(YIELD.xpHarvest, at, 380);
     }
     this.save();
@@ -484,6 +848,10 @@ export class Game {
     }
   }
 
+  private pay(cost: Cost): void {
+    for (const k of Object.keys(cost) as ResKey[]) this.state.res[k] -= cost[k] ?? 0;
+  }
+
   private gainXP(n: number, at?: Vec3, delay = 0): void {
     if (n <= 0) return;
     this.state.xp += n;
@@ -510,6 +878,30 @@ export class Game {
     for (let i = 0; i < d.w; i++) for (let j = 0; j < d.h; j++) if (this.inBounds(x + i, z + j)) fn(x + i, z + j);
   }
 
+  /** Fertiges Lager möglichst nah am Startplatz aufstellen (für übernommene Spielstände) */
+  private giftStorage(): void {
+    const home = START_LAYOUT.buildings.find((b) => b.type === 'lager');
+    if (!home) return;
+    for (let r = 0; r < 8; r++) {
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+          const x = home.x + dx;
+          const z = home.z + dz;
+          if (!this.canPlace('lager', x, z)) continue;
+          const b: BuildingData = { id: this.state.nextId++, type: 'lager', x, z, start: this.now() - 1e7, dur: BUILDINGS.lager.time, done: true, level: 1 };
+          this.forFootprint('lager', x, z, (tx, tz) => {
+            this.clearStump(tx, tz);
+            this.bid[tx][tz] = b.id;
+          });
+          this.state.buildings.push(b);
+          this.save();
+          return;
+        }
+      }
+    }
+  }
+
   /** Belegung des Rasters und Bewohner aus dem Spielstand neu aufbauen */
   private rebuild(): void {
     const n = this.size;
@@ -524,8 +916,13 @@ export class Game {
     this.villagers.length = 0;
     this.busyTrees.clear();
     this.busyFields.clear();
+    this.busyRocks.clear();
+    this.eatAcc = 0;
+    this.wasHungry = false;
     for (const b of this.state.buildings) {
-      if (b.done && b.type === 'haus') for (let i = 0; i < VILLAGERS_PER_HOUSE; i++) this.spawnVillager(b, true);
+      if (!b.done || b.type !== 'haus') continue;
+      const count = atLevel(EFFECTS.houseVillagers, b.level);
+      for (let i = 0; i < count; i++) this.spawnVillager(b, true);
     }
   }
 

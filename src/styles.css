@@ -563,7 +563,7 @@ body.moding .bottom {
 }
 
 @media (max-width: 640px) {
-  .pill small {
+  .pill .nm {
     display: none;
   }
   .pill {
@@ -589,10 +589,108 @@ body.moding .bottom {
   #mapBtn {
     display: none;
   }
+  .pill .cap {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .toast, .bar i {
     transition: none;
+  }
+}
+
+/* ---------- Lager und Hunger in der Kopfleiste ---------- */
+.pill .cap {
+  margin-left: -4px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.pill.full {
+  background: #8A5A1E;
+}
+.pill.full .cap {
+  color: #FFD58A;
+}
+.pill.warn {
+  background: #9B2C22;
+  animation: hunger 1.4s ease-in-out infinite;
+}
+@keyframes hunger {
+  50% {
+    background: #C2412F;
+  }
+}
+
+/* ---------- Gebäude-Fenster ---------- */
+#info .body {
+  gap: 10px;
+}
+.eff {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.eff .ic {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #E8D5B0;
+}
+.eff small, .next small {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.eff b, .next b {
+  font-size: 15px;
+  font-weight: 600;
+}
+.stat {
+  font-size: 14px;
+  font-weight: 600;
+}
+.pbar {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #E2D2B2;
+}
+.pbar i {
+  display: block;
+  height: 100%;
+  background: var(--leaf);
+}
+.stock, .muted {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.next {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 10px;
+  border-top: 1px solid #D8C3A0;
+}
+.next .meta {
+  font-size: 13px;
+  color: var(--muted);
+}
+.hint {
+  margin: 0;
+  padding: 0 14px 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pill.warn {
+    animation: none;
   }
 }

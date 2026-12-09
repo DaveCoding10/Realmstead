@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BUILDINGS, LEGACY_SAVE_KEY, SAVE_KEY, START_RESOURCES, TIMING, YIELD } from '../src/game/config';
+import { BUILDINGS, EFFECTS, FOOD, LEGACY_SAVE_KEY, QUESTS, SAVE_KEY, START_RESOURCES, TIMING, XP_LEVELS, YIELD } from '../src/game/config';
 import { formatClock, formatDuration } from '../src/game/format';
 import { Game } from '../src/game/game';
-import type { BuildingType, GameEvent } from '../src/game/types';
-import { createWorld, type World } from '../src/game/world';
+import type { BuildingData, BuildingType, GameEvent } from '../src/game/types';
+import { createWorld, worldToTile, type World } from '../src/game/world';
 
 /** Speicher im Arbeitsspeicher statt localStorage */
 class MemoryStorage {
@@ -27,12 +27,13 @@ function newGame(): Game {
   return g;
 }
 
-/** Lässt die Spielzeit in kleinen Schritten laufen, wie im echten Spiel */
-function run(g: Game, seconds: number): void {
+/** Lässt die Spielzeit in kleinen Schritten laufen, wie im echten Spiel; prüft dabei optional jeden Schritt */
+function run(g: Game, seconds: number, check?: () => void): void {
   const step = 0.05;
   for (let t = 0; t < seconds; t += step) {
     clock += step * 1000;
     g.update(step);
+    check?.();
   }
 }
 
@@ -45,8 +46,21 @@ function freeSpot(g: Game, type: BuildingType): [number, number] {
   return spots[0];
 }
 
-/** Ein Baum nahe am Startdorf */
-const nearTree = (): number => world.tiles[10][10].tree;
+/** Bäume nahe am Startdorf */
+const NEAR: [number, number][] = [[10, 10], [9, 11], [16, 10], [17, 10], [18, 11]];
+const treeAt = ([x, z]: [number, number]): number => world.tiles[x][z].tree;
+const nearTree = (): number => treeAt(NEAR[0]);
+const byType = (g: Game, type: BuildingType): BuildingData => g.state.buildings.find((b) => b.type === type)!;
+const toasts = () => events.filter((e) => e.type === 'toast').map((e) => (e.type === 'toast' ? e.text : ''));
+/** Felsen, der dem Dorf am nächsten liegt */
+const nearRock = (): number => {
+  let best = 0;
+  world.rocks.forEach((r, i) => {
+    const b = world.rocks[best];
+    if (Math.hypot(r.x - 14, r.z - 14) < Math.hypot(b.x - 14, b.z - 14)) best = i;
+  });
+  return best;
+};
 
 beforeEach(() => {
   clock = 1_700_000_000_000;
@@ -65,16 +79,16 @@ describe('Karte', () => {
     const water = world.tiles.flat().filter((t) => t.water).length;
     expect(water).toBe(world.size * 2);
     expect(world.rocks.length).toBeGreaterThan(5);
-    expect(nearTree()).toBeGreaterThanOrEqual(0);
+    for (const p of NEAR) expect(treeAt(p)).toBeGreaterThanOrEqual(0);
   });
 });
 
 describe('Neues Spiel', () => {
-  it('startet mit zwei Häusern, einem Feld und vier Bewohnern', () => {
+  it('startet mit zwei Häusern, einem Feld, einem Lager und vier Bewohnern', () => {
     const g = newGame();
     const types = g.state.buildings.map((b) => b.type).sort();
-    expect(types).toEqual(['feld', 'haus', 'haus']);
-    expect(g.state.buildings.every((b) => b.done)).toBe(true);
+    expect(types).toEqual(['feld', 'haus', 'haus', 'lager']);
+    expect(g.state.buildings.every((b) => b.done && b.level === 1)).toBe(true);
     expect(g.villagers).toHaveLength(4);
     expect(g.state.res).toEqual(START_RESOURCES);
     expect(g.state.level).toBe(1);
@@ -82,8 +96,9 @@ describe('Neues Spiel', () => {
 
   it('das Startfeld wird nach kurzer Zeit reif', () => {
     const g = newGame();
-    const field = g.state.buildings.find((b) => b.type === 'feld')!;
+    const field = byType(g, 'feld');
     expect(g.tapBuilding(field.id)).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: 'inspect' });
     clock += 9000;
     expect(g.fieldProgress(field)).toBe(1);
   });
@@ -107,23 +122,23 @@ describe('Holz hacken', () => {
     const g = newGame();
     g.tapTree(nearTree());
     expect(g.tapTree(nearTree())).toBe(false);
-    expect(events.at(-1)).toEqual({ type: 'toast', text: 'Hier hackt schon jemand Holz.' });
+    expect(toasts().at(-1)).toBe('Hier hackt schon jemand Holz.');
   });
 
   it('ohne freie Bewohner passiert nichts', () => {
     const g = newGame();
-    const trees = world.trees.map((_, i) => i).slice(0, 5);
-    trees.slice(0, 4).forEach((i) => g.tapTree(i));
+    NEAR.slice(0, 4).forEach((p) => expect(g.tapTree(treeAt(p))).toBe(true));
     expect(g.freeVillagers()).toBe(0);
-    expect(g.tapTree(trees[4])).toBe(false);
+    expect(g.tapTree(treeAt(NEAR[4]))).toBe(false);
   });
 
-  it('ein abgeholzter Baum wächst nach einer Minute nach', () => {
+  it('ein abgeholzter Baum wächst nach', () => {
     const g = newGame();
+    g.state.res.food = 100;
     const i = nearTree();
     for (let k = 0; k < YIELD.woodPerTree; k++) {
       expect(g.tapTree(i)).toBe(true);
-      run(g, 8);
+      run(g, 9);
     }
     expect(g.treeAlive(i)).toBe(false);
     expect(g.isStump(i)).toBe(true);
@@ -133,12 +148,124 @@ describe('Holz hacken', () => {
   });
 });
 
+describe('Wegfindung der Bewohner', () => {
+  it('Bewohner laufen nie durch Gebäude, Bäume, Felsen oder Wasser', () => {
+    const g = newGame();
+    g.state.res.food = 100;
+    NEAR.slice(0, 4).forEach((p) => g.tapTree(treeAt(p)));
+    run(g, 20, () => {
+      for (const v of g.villagers) {
+        const c = worldToTile(v.pos, world.size);
+        expect(g.walkable(c.x, c.z)).toBe(true);
+      }
+    });
+    expect(g.state.stats.chop).toBe(4);
+  });
+
+  it('ein Baum mitten im dichten Wald ist nicht erreichbar', () => {
+    const g = newGame();
+    // Ein Baum, um den herum alle Felder Bäume oder Wasser sind
+    const enclosed = world.trees.findIndex((t) => {
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) if ((dx || dz) && g.walkable(t.x + dx, t.z + dz)) return false;
+      return true;
+    });
+    expect(enclosed).toBeGreaterThanOrEqual(0);
+    expect(g.tapTree(enclosed)).toBe(false);
+    expect(toasts().at(-1)).toContain('kein Weg');
+  });
+
+  it('ein Bewohner sucht sich einen neuen Weg, wenn unterwegs gebaut wird', () => {
+    const g = newGame();
+    g.state.res.wood = 100;
+    g.state.res.food = 100;
+    expect(g.tapTree(treeAt([18, 11]))).toBe(true);
+    run(g, 0.5);
+    const v = g.villagers.find((x) => x.task)!;
+    // Auf das nächste Wegfeld des Bewohners ein Feld bauen (falls dort Platz ist)
+    const next = v.route.length > 1 ? worldToTile(v.route[0], world.size) : null;
+    if (next && g.canPlace('haus', next.x, next.z)) g.placeBuilding('haus', next.x, next.z);
+    run(g, 12, () => {
+      const c = worldToTile(v.pos, world.size);
+      expect(g.walkable(c.x, c.z) || g.buildingIdAt(c.x, c.z) > 0).toBe(true);
+    });
+    expect(g.state.stats.chop).toBe(1);
+  });
+});
+
+describe('Essen', () => {
+  it('Bewohner verbrauchen laufend Nahrung', () => {
+    const g = newGame();
+    const perMin = g.villagers.length * FOOD.perVillagerPerMin;
+    run(g, 60);
+    expect(g.state.res.food).toBeGreaterThanOrEqual(START_RESOURCES.food - perMin - 1);
+    expect(g.state.res.food).toBeLessThanOrEqual(START_RESOURCES.food - perMin + 1);
+  });
+
+  it('ohne Nahrung hungern sie und arbeiten langsamer', () => {
+    const g = newGame();
+    const normal = g.workDurationMs({ type: 'chop', tree: 0 });
+    g.state.res.food = 0;
+    run(g, 0.1);
+    expect(g.isHungry()).toBe(true);
+    expect(toasts().some((t) => t.includes('hungern'))).toBe(true);
+    expect(g.workDurationMs({ type: 'chop', tree: 0 })).toBe(normal * FOOD.hungerWork);
+    expect(g.state.res.food).toBe(0);
+  });
+
+  it('nach der Ernte sind sie wieder satt', () => {
+    const g = newGame();
+    g.state.res.food = 0;
+    clock += 9000;
+    expect(g.tapBuilding(byType(g, 'feld').id)).toBe(true);
+    run(g, 15);
+    expect(g.isHungry()).toBe(false);
+    expect(toasts().some((t) => t.includes('wieder satt'))).toBe(true);
+  });
+});
+
+describe('Lager', () => {
+  it('begrenzt die Rohstoffe', () => {
+    const g = newGame();
+    expect(g.capacity('wood')).toBe(EFFECTS.storage[0]);
+    expect(g.capacity('gold')).toBe(Infinity);
+    g.state.res.wood = EFFECTS.storage[0] - 2;
+    g.tapTree(nearTree());
+    run(g, 8);
+    expect(g.state.res.wood).toBe(EFFECTS.storage[0]);
+    expect(events.some((e) => e.type === 'float' && e.text === '+2 Holz')).toBe(true);
+  });
+
+  it('bei vollem Lager gehen keine Bewohner los', () => {
+    const g = newGame();
+    g.state.res.wood = g.capacity('wood');
+    expect(g.tapTree(nearTree())).toBe(false);
+    expect(toasts().at(-1)).toContain('Lager ist voll');
+  });
+
+  it('ohne Lager ist weniger Platz', () => {
+    const g = newGame();
+    g.state.buildings = g.state.buildings.filter((b) => b.type !== 'lager');
+    expect(g.capacity('wood')).toBe(100);
+  });
+
+  it('Kosten, die nicht ins Lager passen, werden gemeldet', () => {
+    const g = newGame();
+    g.state.level = 7;
+    const haus = byType(g, 'haus');
+    haus.level = 2;
+    Object.assign(g.state.res, { wood: 150, stone: 100, food: 40 });
+    expect(g.upgradeBlocker(haus)).toBeNull();
+    g.state.buildings = g.state.buildings.filter((b) => b.type !== 'lager');
+    expect(g.upgradeBlocker(haus)?.short).toBe('Lager zu klein');
+  });
+});
+
 describe('Bauen', () => {
   it('ein Feld kostet Holz, braucht Bauzeit und gibt danach Erfahrung', () => {
     const g = newGame();
     const [x, z] = freeSpot(g, 'feld');
     expect(g.placeBuilding('feld', x, z)).toBe(true);
-    expect(g.state.res.wood).toBe(START_RESOURCES.wood - 15);
+    expect(g.state.res.wood).toBe(START_RESOURCES.wood - 20);
     const b = g.state.buildings.at(-1)!;
     expect(b.done).toBe(false);
     expect(g.buildingIdAt(x + 1, z + 1)).toBe(b.id);
@@ -146,20 +273,20 @@ describe('Bauen', () => {
     run(g, BUILDINGS.feld.time + 0.5);
     expect(b.done).toBe(true);
     expect(g.state.stats.built.feld).toBe(1);
-    expect(events.some((e) => e.type === 'buildingDone' && e.building.id === b.id)).toBe(true);
+    expect(g.state.xp).toBe(BUILDINGS.feld.xp);
   });
 
   it('nur ein Bau gleichzeitig auf Level 1', () => {
     const g = newGame();
-    g.state.res.wood = 500;
+    g.state.res.wood = 140;
     expect(g.placeBuilding('feld', ...freeSpot(g, 'feld'))).toBe(true);
     expect(g.placeBuilding('feld', ...freeSpot(g, 'feld'))).toBe(false);
-    expect(events.at(-1)).toEqual({ type: 'toast', text: 'Dein Baumeister ist noch beschäftigt.' });
+    expect(toasts().at(-1)).toBe('Dein Baumeister ist noch beschäftigt.');
   });
 
   it('auf Level 3 gibt es einen zweiten Baumeister', () => {
     const g = newGame();
-    g.state.res.wood = 500;
+    g.state.res.wood = 140;
     g.state.level = 3;
     expect(g.placeBuilding('feld', ...freeSpot(g, 'feld'))).toBe(true);
     expect(g.placeBuilding('feld', ...freeSpot(g, 'feld'))).toBe(true);
@@ -168,7 +295,13 @@ describe('Bauen', () => {
   it('Gebäude gibt es erst ab ihrem Level', () => {
     const g = newGame();
     expect(g.placeBuilding('brunnen', ...freeSpot(g, 'brunnen'))).toBe(false);
-    expect(events.at(-1)).toEqual({ type: 'toast', text: 'Brunnen gibt es ab Level 2.' });
+    expect(toasts().at(-1)).toBe('Brunnen gibt es ab Level 2.');
+  });
+
+  it('manche Gebäude gibt es nur einmal', () => {
+    const g = newGame();
+    expect(g.buildBlocker('lager')?.short).toBe('Schon vorhanden');
+    expect(g.buildBlocker('haus')).toBeNull();
   });
 
   it('nicht auf belegte Felder und nicht ohne genug Rohstoffe', () => {
@@ -176,7 +309,7 @@ describe('Bauen', () => {
     expect(g.placeBuilding('haus', 12, 12)).toBe(false);
     g.state.res.wood = 5;
     expect(g.placeBuilding('feld', ...freeSpot(g, 'feld'))).toBe(false);
-    expect(events.at(-1)).toEqual({ type: 'toast', text: 'Dir fehlt: 10 Holz' });
+    expect(toasts().at(-1)).toBe('Dir fehlt: 15 Holz');
   });
 
   it('ein fertiges Wohnhaus bringt zwei neue Bewohner', () => {
@@ -185,6 +318,74 @@ describe('Bauen', () => {
     run(g, BUILDINGS.haus.time + 0.5);
     expect(g.villagers).toHaveLength(6);
     expect(events.filter((e) => e.type === 'villagerAdded')).toHaveLength(2);
+  });
+});
+
+describe('Aufwerten', () => {
+  it('das Lager wird größer', () => {
+    const g = newGame();
+    const lager = byType(g, 'lager');
+    expect(g.upgradeBuilding(lager.id)).toBe(false);
+    expect(toasts().at(-1)).toBe('Stufe 2 gibt es ab Level 2.');
+    g.state.level = 2;
+    g.state.res.wood = 100;
+    expect(g.upgradeBuilding(lager.id)).toBe(true);
+    expect(g.state.res.wood).toBe(40);
+    expect(g.activeBuilds()).toBe(1);
+    expect(g.buildBlocker('haus')?.short).toBe('Baumeister beschäftigt');
+    run(g, 61);
+    expect(lager.level).toBe(2);
+    expect(lager.up).toBeUndefined();
+    expect(g.capacity('wood')).toBe(EFFECTS.storage[1]);
+    expect(events.some((e) => e.type === 'buildingUpgraded')).toBe(true);
+  });
+
+  it('ein Wohnhaus auf Stufe 2 bringt einen weiteren Bewohner', () => {
+    const g = newGame();
+    g.state.level = 4;
+    Object.assign(g.state.res, { wood: 100, stone: 50, food: 100 });
+    const haus = byType(g, 'haus');
+    expect(g.upgradeBuilding(haus.id)).toBe(true);
+    run(g, BUILDINGS.haus.upgrades[0].time + 1);
+    expect(haus.level).toBe(2);
+    expect(g.villagers).toHaveLength(5);
+  });
+
+  it('ein Feld auf Stufe 2 wächst schneller', () => {
+    const g = newGame();
+    const feld = byType(g, 'feld');
+    const slow = g.fieldGrowMs(feld);
+    feld.level = 2;
+    expect(g.fieldGrowMs(feld)).toBe(slow * EFFECTS.fieldGrow[1]);
+  });
+
+  it('auf der höchsten Stufe geht es nicht weiter', () => {
+    const g = newGame();
+    const feld = byType(g, 'feld');
+    feld.level = 3;
+    expect(g.upgradeBlocker(feld)?.short).toBe('Höchste Stufe');
+  });
+});
+
+describe('Stein', () => {
+  it('ohne Steinbruch kann man keinen Stein abbauen', () => {
+    const g = newGame();
+    expect(g.tapRock(nearRock())).toBe(false);
+    expect(toasts().at(-1)).toContain('Steinbruch');
+  });
+
+  it('mit Steinbruch bringen die Bewohner Stein', () => {
+    const g = newGame();
+    g.state.level = 3;
+    Object.assign(g.state.res, { wood: 140, food: 100 });
+    expect(g.placeBuilding('steinbruch', ...freeSpot(g, 'steinbruch'))).toBe(true);
+    run(g, BUILDINGS.steinbruch.time + 1);
+    g.state.res.food = 100;
+    expect(g.tapRock(nearRock())).toBe(true);
+    expect(g.isRockBusy(nearRock())).toBe(true);
+    run(g, 20);
+    expect(g.state.res.stone).toBe(EFFECTS.quarryStone[0]);
+    expect(g.state.stats.mine).toBe(1);
   });
 });
 
@@ -206,23 +407,41 @@ describe('Wege', () => {
 describe('Erfahrung und Aufgaben', () => {
   it('meldet einen Level-Aufstieg mit den Freischaltungen', () => {
     const g = newGame();
-    g.state.xp = 29;
+    g.state.xp = XP_LEVELS[1] - YIELD.xpChop;
     g.tapTree(nearTree());
     run(g, 8);
     expect(g.state.level).toBe(2);
     const up = events.find((e) => e.type === 'levelUp');
     expect(up).toMatchObject({ level: 2 });
-    expect(up && up.type === 'levelUp' && up.unlocks).toContain('Neues Gebäude: Brunnen');
+    const unlocks = up && up.type === 'levelUp' ? up.unlocks : [];
+    expect(unlocks).toContain('Neues Gebäude: Brunnen');
+    expect(unlocks).toContain('Aufwertung: Lager Stufe 2');
   });
 
-  it('die erste Aufgabe ist nach zwei gehackten Bäumen erfüllt', () => {
+  it('die erste Aufgabe ist nach drei gehackten Bäumen erfüllt', () => {
     const g = newGame();
-    const [a, b] = [world.tiles[10][10].tree, world.tiles[9][11].tree];
-    g.tapTree(a);
-    g.tapTree(b);
-    run(g, 9);
+    NEAR.slice(0, 3).forEach((p) => g.tapTree(treeAt(p)));
+    run(g, 10);
+    expect(g.state.stats.chop).toBe(3);
     expect(g.state.quest).toBe(1);
-    expect(g.state.xp).toBe(2 * YIELD.xpChop + 10);
+    expect(g.state.xp).toBe(3 * YIELD.xpChop + QUESTS[0].xp);
+  });
+
+  it('die Aufgaben führen bis Level 10', () => {
+    const levels = QUESTS.filter((q) => q.title.startsWith('Erreiche Level')).map((q) => q.goal);
+    expect(levels).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(new Set(QUESTS.map((q) => q.title)).size).toBe(QUESTS.length);
+    expect(QUESTS.at(-1)?.title).toBe('Erreiche Level 10');
+  });
+
+  it('Level-Grenzen steigen und alle Kosten passen ins Lager', () => {
+    for (let i = 1; i < XP_LEVELS.length; i++) expect(XP_LEVELS[i]).toBeGreaterThan(XP_LEVELS[i - 1]);
+    const lagerAt = (level: number) => 1 + BUILDINGS.lager.upgrades.filter((u) => u.level <= level).length;
+    for (const [type, d] of Object.entries(BUILDINGS)) {
+      const items = [{ cost: d.cost, level: d.level, cap: EFFECTS.storage[lagerAt(d.level) - 1] }];
+      d.upgrades.forEach((u, i) => items.push({ cost: u.cost, level: u.level, cap: type === 'lager' ? EFFECTS.storage[i] : EFFECTS.storage[lagerAt(u.level) - 1] }));
+      for (const it of items) for (const v of Object.values(it.cost)) expect(v, `${type} ab Level ${it.level}`).toBeLessThanOrEqual(it.cap);
+    }
   });
 });
 
@@ -240,38 +459,71 @@ describe('Speichern und Laden', () => {
     expect(loaded.hasPath(...path)).toBe(true);
   });
 
-  it('Bauten laufen weiter, während das Spiel geschlossen ist', () => {
+  it('Bauten und Aufwertungen laufen weiter, während das Spiel geschlossen ist', () => {
     const g = newGame();
-    g.placeBuilding('feld', ...freeSpot(g, 'feld'));
+    g.state.level = 2;
+    g.state.res.wood = 100;
+    g.upgradeBuilding(byType(g, 'lager').id);
     g.save();
-    clock += 60_000;
+    clock += 2 * 60_000;
     const later = newGame();
     later.update(0.016);
-    expect(later.state.buildings.at(-1)!.done).toBe(true);
+    expect(byType(later, 'lager').level).toBe(2);
+  });
+
+  it('übernimmt einen Spielstand der Version 0.1', () => {
+    const v1 = {
+      v: 1,
+      res: { wood: 90, food: 40, stone: 0, gold: 0 },
+      xp: 100,
+      level: 4,
+      nextId: 4,
+      buildings: [
+        { id: 1, type: 'haus', x: 12, z: 12, start: 0, dur: 20, done: true },
+        { id: 2, type: 'haus', x: 15, z: 12, start: 0, dur: 20, done: true },
+        { id: 3, type: 'feld', x: 14, z: 15, start: 0, dur: 8, done: true, planted: clock },
+      ],
+      paths: [[13, 13]],
+      trees: {},
+      stats: { chop: 12, harvest: 9, path: 6, built: { feld: 1, haus: 1 } },
+      quest: 6,
+    };
+    storage.setItem(SAVE_KEY, JSON.stringify(v1));
+    const g = newGame();
+    expect(g.state.v).toBe(2);
+    expect(g.state.level).toBe(4);
+    expect(g.state.xp).toBe(XP_LEVELS[3]);
+    expect(g.state.buildings.every((b) => b.level === 1)).toBe(true);
+    expect(g.state.stats.mine).toBe(0);
+    // Erledigte Aufgaben werden übersprungen, die nächste offene ist dran
+    expect(g.currentQuest()?.title).toBe('Baue das Lager auf Stufe 2 aus');
+    // Das neue Lager gibt es geschenkt, am Platz aus dem Startdorf
+    const lager = byType(g, 'lager');
+    expect([lager.x, lager.z, lager.done, lager.level]).toEqual([11, 15, true, 1]);
+    expect(g.buildingIdAt(11, 15)).toBe(lager.id);
+    expect(g.capacity('wood')).toBe(EFFECTS.storage[0]);
   });
 
   it('übernimmt den Spielstand aus dem ersten Prototyp', () => {
-    const old = newGame().state;
-    const { res, ...rest } = old;
-    storage.data.clear();
-    storage.setItem(LEGACY_SAVE_KEY, JSON.stringify({ ...rest, ...res, wood: 99, xp: 40, level: 2 }));
+    storage.setItem(LEGACY_SAVE_KEY, JSON.stringify({ v: 1, wood: 99, food: 5, stone: 0, gold: 0, xp: 40, level: 2, nextId: 2, buildings: [{ id: 1, type: 'haus', x: 12, z: 12, start: 0, dur: 20, done: true }], paths: [], trees: {}, stats: { chop: 1, harvest: 0, path: 0, built: {} }, quest: 1 }));
     const g = newGame();
     expect(g.state.res.wood).toBe(99);
     expect(g.state.level).toBe(2);
-    expect(g.state.buildings).toHaveLength(3);
+    expect(g.villagers).toHaveLength(2);
+    expect(g.countOf('lager')).toBe(1);
   });
 
   it('ein kaputter Spielstand startet ein neues Spiel', () => {
     storage.setItem(SAVE_KEY, '{kaputt');
     const g = newGame();
-    expect(g.state.buildings).toHaveLength(3);
+    expect(g.state.buildings).toHaveLength(4);
   });
 
   it('Neustart setzt alles zurück', () => {
     const g = newGame();
     g.placeBuilding('feld', ...freeSpot(g, 'feld'));
     g.reset();
-    expect(g.state.buildings).toHaveLength(3);
+    expect(g.state.buildings).toHaveLength(4);
     expect(g.state.res).toEqual(START_RESOURCES);
     expect(g.villagers).toHaveLength(4);
     expect(events.some((e) => e.type === 'reset')).toBe(true);
@@ -279,10 +531,12 @@ describe('Speichern und Laden', () => {
 });
 
 describe('Zeitangaben', () => {
-  it('formatiert Uhrzeit und Bauzeit', () => {
+  it('formatiert Uhrzeit und Dauer', () => {
     expect(formatClock(83_000)).toBe('1:23');
     expect(formatClock(-5)).toBe('0:00');
     expect(formatDuration(20)).toBe('20 Sek.');
+    expect(formatDuration(33.75)).toBe('34 Sek.');
+    expect(formatDuration(90)).toBe('1 Min. 30 Sek.');
     expect(formatDuration(300)).toBe('5 Min.');
     expect(formatDuration(2700)).toBe('45 Min.');
     expect(formatDuration(5400)).toBe('1,5 Std.');

@@ -29,5 +29,13 @@ export function buildingIcon(type: BuildingType): string {
   if (type === 'feld') {
     return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><rect x="4" y="6" width="20" height="16" fill="#DDB64B" stroke="#6B4A2F" stroke-width="1.5"/><path d="M4 11h20M4 16h20" stroke="#B88A2A" stroke-width="1.5"/></svg>';
   }
+  if (type === 'lager') {
+    // Kisten und ein Fass
+    return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="13" width="10" height="10" fill="#C89B5E" stroke="#6B4A2F" stroke-width="1.5"/><rect x="8" y="5" width="9" height="8" fill="#D9B07A" stroke="#6B4A2F" stroke-width="1.5"/><path d="M3 18h10M12.5 9h4.5" stroke="#6B4A2F" stroke-width="1.2"/><rect x="15" y="13" width="9" height="10" rx="3" fill="#8A5A34" stroke="#6B4A2F" stroke-width="1.5"/><path d="M15 16.5h9M15 19.5h9" stroke="#4A3423" stroke-width="1.2"/></svg>';
+  }
+  if (type === 'steinbruch') {
+    // Steinbrocken
+    return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M3 23l3-8 6-3 4 4-1 7z" fill="#A9A49A" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/><path d="M14 23l2-9 5-4 4 5v8z" fill="#8E897F" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/><path d="M9 6l4-2 3 3-2 3h-4z" fill="#C2BDB2" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+  }
   return `<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="13" width="18" height="11" fill="#F3E2C0" stroke="#6B4A2F" stroke-width="1.5"/><path d="M3 14 L14 5 L25 14 Z" fill="${ROOF[type] ?? '#A4532E'}" stroke="#6B4A2F" stroke-width="1.5" stroke-linejoin="round"/><rect x="12" y="17" width="4" height="7" fill="#6B4A2F"/></svg>`;
 }

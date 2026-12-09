@@ -9,7 +9,7 @@ import type { BuildingData, BuildingType, GameEvent } from '../game/types';
 import { footprintCenter, tileCenter } from '../game/world';
 import { COLORS, makeBuilding, makePathTile, makeRock, makeScaffold, makeStump, makeTree, makeVillager, makeWaterTile, type ModelInfo } from './models';
 
-export type PickResult = { kind: 'tree'; index: number } | { kind: 'building'; id: number } | { kind: 'rock' };
+export type PickResult = { kind: 'tree'; index: number } | { kind: 'building'; id: number } | { kind: 'rock'; index: number };
 
 interface BuildingView {
   data: BuildingData;
@@ -86,12 +86,12 @@ export class GameView {
         this.scene.add(w);
       }
     }
-    for (const r of world.rocks) {
+    world.rocks.forEach((r, index) => {
       const m = makeRock(r.scale, r.rot);
       this.place(m, r.x, r.z);
-      this.setPick(m, { kind: 'rock' });
+      this.setPick(m, { kind: 'rock', index });
       this.scene.add(m);
-    }
+    });
     world.trees.forEach((t, index) => {
       const tree = makeTree(t);
       this.place(tree, t.x, t.z);
@@ -131,6 +131,12 @@ export class GameView {
         break;
       case 'buildingDone':
         this.finishBuilding(e.building.id);
+        break;
+      case 'upgradeStarted':
+        this.startUpgrade(e.building.id);
+        break;
+      case 'buildingUpgraded':
+        this.finishUpgrade(e.building.id);
         break;
       case 'treeChanged':
         this.applyTree(e.index);
@@ -182,13 +188,16 @@ export class GameView {
     const root = new Group();
     const c = footprintCenter(b.x, b.z, def.w, def.h, this.game.size);
     root.position.set(c.x, 0, c.z);
-    const { model, info } = makeBuilding(b.type);
+    const { model, info } = makeBuilding(b.type, b.level);
     root.add(model);
     let scaffold: LineSegments | null = null;
     if (!b.done) {
       scaffold = makeScaffold(b.type);
       root.add(scaffold);
       model.scale.y = 0.08;
+    } else if (b.up) {
+      scaffold = makeScaffold(b.type, true);
+      root.add(scaffold);
     }
     this.setPick(root, { kind: 'building', id: b.id });
     this.dynamic.add(root);
@@ -202,6 +211,29 @@ export class GameView {
     v.scaffold = null;
     v.model.scale.y = 1;
     v.lastGrowth = -1;
+  }
+
+  /** Gerüst um ein Gebäude, das aufgewertet wird; es arbeitet derweil weiter */
+  private startUpgrade(id: number): void {
+    const v = this.buildings.get(id);
+    if (!v || v.scaffold) return;
+    v.scaffold = makeScaffold(v.data.type, true);
+    v.root.add(v.scaffold);
+  }
+
+  /** Modell gegen das der neuen Stufe tauschen */
+  private finishUpgrade(id: number): void {
+    const v = this.buildings.get(id);
+    if (!v) return;
+    this.unpick(v.root);
+    v.root.clear();
+    const { model, info } = makeBuilding(v.data.type, v.data.level);
+    v.root.add(model);
+    v.model = model;
+    v.info = info;
+    v.scaffold = null;
+    v.lastGrowth = -1;
+    this.setPick(v.root, { kind: 'building', id });
   }
 
   private addVillager(id: number): void {
@@ -237,7 +269,7 @@ export class GameView {
       view.root.position.set(v.pos.x, 0, v.pos.z);
       view.root.rotation.y = v.heading;
       view.body.position.y = v.walking ? Math.abs(Math.sin(now / 90)) * 0.05 : 0;
-      view.body.rotation.x = v.task && !v.dest ? Math.sin(now / 70) * 0.25 : 0;
+      view.body.rotation.x = this.game.isWorking(v) ? Math.sin(now / 70) * 0.25 : 0;
     }
   }
 

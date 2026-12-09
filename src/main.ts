@@ -18,7 +18,7 @@ import { CameraRig, createScene } from './render/scene';
 import { GameView } from './render/view';
 import { byId } from './ui/dom';
 import { Hud } from './ui/hud';
-import { BuildSheet, LevelUpDialog, Menu, ModeBar } from './ui/panels';
+import { BuildSheet, InfoPanel, LevelUpDialog, Menu, ModeBar } from './ui/panels';
 import { Toast } from './ui/toast';
 import { updateWorldLabels } from './ui/worldLabels';
 
@@ -38,6 +38,7 @@ function start(): void {
   const toast = new Toast(byId('toast'));
   const hud = new Hud(game);
   const levelUp = new LevelUpDialog();
+  const info = new InfoPanel(game);
   const header = byId('hud');
   const pathBtn = byId('pathBtn');
   byId('villageName').textContent = VILLAGE_NAME;
@@ -46,6 +47,7 @@ function start(): void {
     if (e.type === 'toast') toast.show(e.text);
     else if (e.type === 'float') labels.float(e.text, e.at, e.delay);
     else if (e.type === 'levelUp') levelUp.push(e.level, e.unlocks);
+    else if (e.type === 'inspect') info.open(e.building.id);
   });
 
   /* ---------- Bau- und Wegemodus ---------- */
@@ -139,6 +141,7 @@ function start(): void {
   const buildSheet = new BuildSheet(game, startPlace);
   const menu = new Menu(() => {
     endMode();
+    info.close();
     labels.clear();
     game.reset();
     hud.invalidate();
@@ -152,7 +155,7 @@ function start(): void {
       const hit = view.pick(rig.rayAt(cx, cy));
       if (hit?.kind === 'tree') game.tapTree(hit.index);
       else if (hit?.kind === 'building') game.tapBuilding(hit.id);
-      else if (hit?.kind === 'rock') game.tapRock();
+      else if (hit?.kind === 'rock') game.tapRock(hit.index);
       else {
         // Ein Baumstumpf ist klein: Ein Tippen auf sein Feld zählt auch
         const p = rig.groundAt(cx, cy);
@@ -178,6 +181,7 @@ function start(): void {
   /* ---------- Knöpfe ---------- */
   byId('buildBtn').addEventListener('click', () => {
     endMode();
+    info.close();
     buildSheet.open();
   });
   pathBtn.addEventListener('click', () => (mode?.kind === 'path' ? endMode() : startPath()));
@@ -186,6 +190,7 @@ function start(): void {
     if (e.key !== 'Escape') return;
     buildSheet.close();
     menu.close();
+    info.close();
     if (mode) endMode();
   });
 
@@ -219,6 +224,7 @@ function start(): void {
     labels.end();
     hud.render();
     if (buildSheet.isOpen) buildSheet.render();
+    if (info.isOpen) info.render();
   };
   tick();
 

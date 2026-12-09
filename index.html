@@ -45,6 +45,14 @@
   <div class="panel" role="dialog" aria-modal="true" aria-labelledby="sheetT">
     <div class="ph"><h2 id="sheetT">Bauen</h2><span id="slots"></span><button type="button" class="icon" data-close aria-label="Schließen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F6EBD3" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div class="list" id="blist"></div>
+    <p class="hint">Tipp: Tippe im Dorf auf ein Gebäude, um es aufzuwerten.</p>
+  </div>
+</div>
+
+<div class="sheet" id="info" hidden>
+  <div class="panel small" role="dialog" aria-modal="true" aria-labelledby="infoT">
+    <div class="ph"><h2 id="infoT">Gebäude</h2><span id="infoLvl"></span><button type="button" class="icon" id="infoClose" data-close aria-label="Schließen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F6EBD3" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="body" id="infoBody"></div>
   </div>
 </div>
 
@@ -52,7 +60,8 @@
   <div class="panel small" role="dialog" aria-modal="true" aria-labelledby="menuT">
     <div class="ph"><h2 id="menuT">Menü</h2><button type="button" class="icon" data-close aria-label="Schließen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F6EBD3" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div class="body">
-      <p><b>Steuerung:</b> Ziehen verschiebt die Karte. Zwei Finger oder das Mausrad zoomen. Tippe auf einen Baum zum Holzhacken und auf ein goldenes Feld zum Ernten.</p>
+      <p><b>Steuerung:</b> Ziehen verschiebt die Karte. Zwei Finger oder das Mausrad zoomen. Tippe auf einen Baum zum Holzhacken, auf ein goldenes Feld zum Ernten und auf Felsen für Stein (mit Steinbruch). Tippe auf ein Gebäude, um es aufzuwerten.</p>
+      <p><b>Essen:</b> Deine Bewohner essen, solange das Spiel offen ist. Ohne Nahrung arbeiten sie langsamer.</p>
       <p>Dein Spielstand wird automatisch in diesem Browser gespeichert, nur auf diesem Gerät.</p>
       <button type="button" class="btn" id="reset">Spiel neu starten</button>
     </div>

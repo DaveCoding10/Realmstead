@@ -3,7 +3,7 @@ export type ResKey = 'wood' | 'food' | 'stone' | 'gold';
 export type Resources = Record<ResKey, number>;
 export type Cost = Partial<Resources>;
 
-export type BuildingType = 'haus' | 'feld' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'kaserne';
+export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'kaserne';
 
 /** Punkt auf dem Boden (Welt-Koordinaten, 1 Einheit = 1 Feld) */
 export interface Vec2 {
@@ -25,6 +25,10 @@ export interface BuildingData {
   /** Bauzeit in Sekunden */
   dur: number;
   done: boolean;
+  /** Stufe des Gebäudes, beginnt bei 1 */
+  level: number;
+  /** Laufende Aufwertung auf die nächste Stufe */
+  up?: { start: number; dur: number };
   /** Nur Felder: Zeitpunkt der Aussaat */
   planted?: number;
 }
@@ -42,13 +46,14 @@ export interface TreeState {
 export interface Stats {
   chop: number;
   harvest: number;
+  mine: number;
   path: number;
   built: Partial<Record<BuildingType, number>>;
 }
 
 /** Alles, was gespeichert wird */
 export interface GameState {
-  v: 1;
+  v: 2;
   res: Resources;
   xp: number;
   level: number;
@@ -60,18 +65,23 @@ export interface GameState {
   quest: number;
 }
 
-export type Task = { type: 'chop'; tree: number } | { type: 'harvest'; building: number };
+export type Task = { type: 'chop'; tree: number } | { type: 'harvest'; building: number } | { type: 'mine'; rock: number };
 
 /** Bewohner leben nur im Speicher; beim Laden entstehen sie neu an ihren Häusern */
 export interface Villager {
   id: number;
-  home: Vec2;
+  /** Id des Wohnhauses */
+  house: number;
+  /** Kleine Verschiebung, damit nicht alle Bewohner auf demselben Punkt stehen */
+  jitter: Vec2;
   pos: Vec2;
-  dest: Vec2 | null;
+  /** Noch abzulaufende Wegpunkte; leer = steht */
+  route: Vec2[];
   task: Task | null;
   workStart: number;
   idleUntil: number;
-  facing: Vec2 | null;
+  /** Punkt, zu dem der Bewohner bei der Arbeit schaut */
+  face: Vec2 | null;
   /** Blickrichtung als Winkel um die Hochachse */
   heading: number;
   walking: boolean;
@@ -84,6 +94,10 @@ export type GameEvent =
   | { type: 'levelUp'; level: number; unlocks: string[] }
   | { type: 'buildingAdded'; building: BuildingData }
   | { type: 'buildingDone'; building: BuildingData }
+  | { type: 'upgradeStarted'; building: BuildingData }
+  | { type: 'buildingUpgraded'; building: BuildingData }
+  /** Der Spieler möchte sich ein Gebäude genauer ansehen */
+  | { type: 'inspect'; building: BuildingData }
   | { type: 'treeChanged'; index: number }
   | { type: 'pathAdded'; x: number; z: number }
   | { type: 'pathRemoved'; x: number; z: number }
