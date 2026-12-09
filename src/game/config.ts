@@ -1,0 +1,285 @@
+/*
+ * Balancing: Alle Zahlen des Spiels an einem Ort.
+ * Kosten, Bauzeiten, Erträge, Stufen, Level und Aufgaben lassen sich hier ändern,
+ * ohne den Rest des Codes anzufassen.
+ */
+import { formatDuration } from './format';
+import type { BuildingType, Cost, GameState, ResKey, Resources } from './types';
+
+/** Größe der Karte in Feldern (quadratisch) */
+export const MAP_SIZE = 28;
+/** Startwert für die Kartenerzeugung: gleicher Wert ergibt dieselbe Karte */
+export const MAP_SEED = 20261209;
+export const SAVE_KEY = 'realmstead-save-v1';
+/** Spielstand des ersten Browser-Prototyps, wird einmalig übernommen */
+export const LEGACY_SAVE_KEY = 'eichenau-prototyp-v1';
+export const VILLAGE_NAME = 'Eichenau';
+
+export const START_RESOURCES: Resources = { wood: 30, food: 20, stone: 0, gold: 0 };
+
+export const START_LAYOUT: {
+  buildings: { type: BuildingType; x: number; z: number; ripeInSec?: number }[];
+  paths: [number, number][];
+} = {
+  buildings: [
+    { type: 'haus', x: 12, z: 12 },
+    { type: 'haus', x: 15, z: 12 },
+    { type: 'feld', x: 14, z: 15, ripeInSec: 8 },
+    { type: 'lager', x: 11, z: 15 },
+  ],
+  paths: [[11, 13], [12, 13], [13, 13], [14, 13], [15, 13], [16, 13], [13, 14], [13, 15], [13, 16]],
+};
+
+/** Erfahrung, ab der ein Level erreicht ist (Index 1 = Level 2, Index 2 = Level 3 …) */
+export const XP_LEVELS = [0, 60, 170, 350, 600, 950, 1400, 2000, 2800, 3800, 5000];
+
+/** Zeiten in Millisekunden, Laufgeschwindigkeit in Feldern pro Sekunde */
+export const TIMING = {
+  chopMs: 3000,
+  harvestMs: 3000,
+  mineMs: 4000,
+  /** Wachstum eines Feldes auf Stufe 1 */
+  growMs: 45000,
+  /** Bis aus einem Stumpf wieder ein Baum wird */
+  regrowMs: 90000,
+  walkSpeed: 1.6,
+  walkSpeedPath: 2.8,
+};
+
+export const YIELD = {
+  woodPerChop: 5,
+  /** So oft lässt sich ein Baum hacken, bevor ein Stumpf bleibt */
+  woodPerTree: 3,
+  foodPerHarvest: 12,
+  xpChop: 1,
+  xpHarvest: 2,
+  xpMine: 1,
+  /** Holz pro Wegfeld */
+  pathCost: 1,
+};
+
+/** Essen: Bewohner verbrauchen Nahrung, solange das Spiel geöffnet ist */
+export const FOOD = {
+  perVillagerPerMin: 1.5,
+  /** Ohne Nahrung dauert die Arbeit so viel länger … */
+  hungerWork: 1.5,
+  /** … und die Bewohner laufen langsamer */
+  hungerWalk: 0.7,
+};
+
+/** Platz je Rohstoff, solange es kein Lager gibt */
+export const STORAGE_BASE = 100;
+
+/** Wirkung der Gebäude je Stufe (Index 0 = Stufe 1) */
+export const EFFECTS = {
+  /** Bewohner je Wohnhaus */
+  houseVillagers: [2, 3, 4],
+  /** Faktor auf die Wachstumszeit eines Feldes */
+  fieldGrow: [1, 0.75, 0.55],
+  /** Platz für Holz, Nahrung und Stein */
+  storage: [150, 300, 500, 800, 1200],
+  /** Sägewerk: Faktor auf Holz pro Hieb */
+  sawWood: [1.6, 2],
+  /** Mühle: Faktor auf Nahrung pro Ernte */
+  millFood: [1.5, 1.8],
+  /** Brunnen: Faktor auf die Arbeitszeit */
+  wellWork: [0.8, 0.65],
+  /** Steinbruch: Stein pro Abbau an einem Felsen */
+  quarryStone: [4, 6],
+};
+
+/** Wert für eine Stufe; über der letzten Stufe gilt der letzte Wert */
+export const atLevel = (values: number[], level: number): number => values[Math.max(0, Math.min(level, values.length) - 1)];
+
+/** Wie viele Gebäude gleichzeitig gebaut oder aufgewertet werden dürfen */
+export const slotsFor = (level: number): number => (level >= 7 ? 3 : level >= 3 ? 2 : 1);
+
+export const RES_NAMES: Record<ResKey, string> = { wood: 'Holz', food: 'Nahrung', stone: 'Stein', gold: 'Gold' };
+
+export interface UpgradeDef {
+  cost: Cost;
+  /** Bauzeit in Sekunden */
+  time: number;
+  /** Ab diesem Level verfügbar */
+  level: number;
+  xp: number;
+}
+
+export interface BuildingDef {
+  name: string;
+  w: number;
+  h: number;
+  cost: Cost;
+  /** Bauzeit in Sekunden */
+  time: number;
+  /** Ab diesem Level verfügbar */
+  level: number;
+  xp: number;
+  /** Höhe, in der Beschriftungen über dem Gebäude schweben */
+  labelHeight: number;
+  /** So viel höher schweben sie je weiterer Stufe (wenn das Gebäude wächst) */
+  labelRise?: number;
+  /** Höchstens so viele davon im Dorf */
+  maxCount?: number;
+  /** Aufwertungen: Eintrag 0 führt auf Stufe 2, Eintrag 1 auf Stufe 3 … */
+  upgrades: UpgradeDef[];
+  comingSoon?: boolean;
+}
+
+const MIN = 60;
+
+export const BUILDINGS: Record<BuildingType, BuildingDef> = {
+  haus: {
+    name: 'Wohnhaus', w: 1, h: 1, cost: { wood: 30, food: 15 }, time: 45, level: 1, xp: 10, labelHeight: 1.1, labelRise: 0.3,
+    upgrades: [
+      { cost: { wood: 60, stone: 30, food: 20 }, time: 3 * MIN, level: 4, xp: 25 },
+      { cost: { wood: 150, stone: 100, food: 40 }, time: 10 * MIN, level: 7, xp: 50 },
+    ],
+  },
+  feld: {
+    name: 'Feld', w: 2, h: 2, cost: { wood: 20 }, time: 20, level: 1, xp: 5, labelHeight: 0.55,
+    upgrades: [
+      { cost: { wood: 40 }, time: MIN, level: 3, xp: 10 },
+      { cost: { wood: 80, stone: 40 }, time: 4 * MIN, level: 6, xp: 25 },
+    ],
+  },
+  lager: {
+    name: 'Lager', w: 2, h: 1, cost: { wood: 50 }, time: 40, level: 1, xp: 8, labelHeight: 1.0, maxCount: 1,
+    upgrades: [
+      { cost: { wood: 60 }, time: MIN, level: 2, xp: 15 },
+      { cost: { wood: 120, stone: 40 }, time: 3 * MIN, level: 4, xp: 30 },
+      { cost: { wood: 200, stone: 120 }, time: 8 * MIN, level: 6, xp: 50 },
+      { cost: { wood: 350, stone: 250 }, time: 20 * MIN, level: 9, xp: 80 },
+    ],
+  },
+  brunnen: {
+    name: 'Brunnen', w: 1, h: 1, cost: { wood: 40 }, time: MIN, level: 2, xp: 10, labelHeight: 1.0, maxCount: 1,
+    upgrades: [{ cost: { wood: 80, stone: 80 }, time: 4 * MIN, level: 5, xp: 30 }],
+  },
+  saege: {
+    name: 'Sägewerk', w: 2, h: 2, cost: { wood: 70 }, time: 2 * MIN, level: 2, xp: 15, labelHeight: 1.0, maxCount: 1,
+    upgrades: [{ cost: { wood: 150, stone: 80 }, time: 6 * MIN, level: 5, xp: 35 }],
+  },
+  muehle: {
+    name: 'Mühle', w: 1, h: 1, cost: { wood: 60, food: 30 }, time: 2 * MIN, level: 3, xp: 20, labelHeight: 1.4, maxCount: 1,
+    upgrades: [{ cost: { wood: 200, stone: 120, food: 80 }, time: 10 * MIN, level: 8, xp: 45 }],
+  },
+  steinbruch: {
+    name: 'Steinbruch', w: 2, h: 2, cost: { wood: 100 }, time: 3 * MIN, level: 3, xp: 20, labelHeight: 1.0, maxCount: 1,
+    upgrades: [{ cost: { wood: 200, stone: 150 }, time: 10 * MIN, level: 8, xp: 45 }],
+  },
+  kaserne: {
+    name: 'Kaserne', w: 2, h: 2, cost: { wood: 300, stone: 200 }, time: 45 * MIN, level: 10, xp: 60, labelHeight: 1.2, maxCount: 1,
+    upgrades: [],
+    comingSoon: true,
+  },
+};
+
+/** Reihenfolge im Baumenü */
+export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'kaserne'];
+
+export const maxLevelOf = (type: BuildingType): number => BUILDINGS[type].upgrades.length + 1;
+
+/** Was ein Gebäude auf einer Stufe bewirkt, als Satz für die Oberfläche */
+export function effectText(type: BuildingType, level: number): string {
+  const pct = (f: number) => Math.round(Math.abs(f - 1) * 100);
+  switch (type) {
+    case 'haus':
+      return `${atLevel(EFFECTS.houseVillagers, level)} Bewohner, die für dich arbeiten und essen`;
+    case 'feld':
+      return `Getreide wächst in ${formatDuration((TIMING.growMs * atLevel(EFFECTS.fieldGrow, level)) / 1000)}`;
+    case 'lager':
+      return `Platz für je ${atLevel(EFFECTS.storage, level)} Holz, Nahrung und Stein`;
+    case 'brunnen':
+      return `Bewohner arbeiten ${pct(atLevel(EFFECTS.wellWork, level))} % schneller`;
+    case 'saege':
+      return `+${pct(atLevel(EFFECTS.sawWood, level))} % Holz pro Hieb`;
+    case 'muehle':
+      return `+${pct(atLevel(EFFECTS.millFood, level))} % Nahrung pro Ernte`;
+    case 'steinbruch':
+      return `Bewohner bauen an den Felsen ${atLevel(EFFECTS.quarryStone, level)} Stein pro Gang ab`;
+    case 'kaserne':
+      return 'Soldaten für Angriffe ausbilden';
+  }
+}
+
+/** Zusätzliche Freischaltungen, die kein Gebäude sind */
+export const EXTRA_UNLOCKS: Record<number, string[]> = {
+  3: ['Zweiter Baumeister: 2 Bauten gleichzeitig'],
+  7: ['Dritter Baumeister: 3 Bauten gleichzeitig'],
+  10: ['Die Weltkarte (kommt in einer späteren Version)'],
+};
+
+/* ---------- Hilfen, um den Spielstand für Aufgaben auszuwerten ---------- */
+
+/** Fertige Gebäude eines Typs ab einer Stufe */
+export function builtCount(s: GameState, type: BuildingType, minLevel = 1): number {
+  return s.buildings.filter((b) => b.type === type && b.done && b.level >= minLevel).length;
+}
+
+/** Höchste Stufe eines fertigen Gebäudetyps, 0 wenn es keins gibt */
+export function bestLevel(s: GameState, type: BuildingType): number {
+  return s.buildings.reduce((m, b) => (b.type === type && b.done ? Math.max(m, b.level) : m), 0);
+}
+
+/** Wie viele Bewohner die fertigen Wohnhäuser zusammen haben */
+export function villagerTotal(s: GameState): number {
+  return s.buildings.reduce((n, b) => (b.type === 'haus' && b.done ? n + atLevel(EFFECTS.houseVillagers, b.level) : n), 0);
+}
+
+/* ---------- Aufgaben ---------- */
+
+export interface QuestDef {
+  title: string;
+  tip: string;
+  goal: number;
+  xp: number;
+  progress: (s: GameState) => number;
+}
+
+const reachLevel = (level: number, xp: number, tip = 'Holzhacken, Ernten, Steinabbau, Bauen und Aufgaben geben Erfahrung.'): QuestDef => ({
+  title: `Erreiche Level ${level}`,
+  tip,
+  goal: level,
+  xp,
+  progress: (s) => s.level,
+});
+
+export const QUESTS: QuestDef[] = [
+  { title: 'Hacke 3 Bäume', tip: 'Tippe auf einen Baum. Ein Bewohner geht hin und hackt Holz.', goal: 3, xp: 10, progress: (s) => s.stats.chop },
+  { title: 'Ernte das Weizenfeld', tip: 'Sobald das Feld golden ist, tippe darauf.', goal: 1, xp: 10, progress: (s) => s.stats.harvest },
+  { title: 'Baue ein neues Feld', tip: 'Deine Bewohner essen. Mehr Felder bringen mehr Nahrung. Tippe auf „Bauen“.', goal: 1, xp: 10, progress: (s) => s.stats.built.feld ?? 0 },
+  { title: 'Lege 4 Wegfelder', tip: 'Tippe auf „Wege“. Auf Wegen laufen deine Bewohner schneller.', goal: 4, xp: 10, progress: (s) => s.stats.path },
+  { title: 'Baue ein Wohnhaus', tip: 'Ein neues Haus bringt 2 Bewohner. Denk daran: Sie wollen auch essen.', goal: 1, xp: 15, progress: (s) => s.stats.built.haus ?? 0 },
+  { title: 'Ernte 8 Mal', tip: 'Behalte deine Nahrung im Blick. Ohne Essen arbeiten deine Bewohner langsamer.', goal: 8, xp: 15, progress: (s) => s.stats.harvest },
+  reachLevel(2, 10),
+  { title: 'Baue das Lager auf Stufe 2 aus', tip: 'Tippe auf dein Lager und dann auf „Aufwerten“. Ein größeres Lager fasst mehr.', goal: 2, xp: 20, progress: (s) => bestLevel(s, 'lager') },
+  { title: 'Baue einen Brunnen', tip: 'Mit einem Brunnen arbeiten deine Bewohner schneller.', goal: 1, xp: 20, progress: (s) => builtCount(s, 'brunnen') },
+  { title: 'Baue ein Sägewerk', tip: 'Das Sägewerk bringt mehr Holz pro Hieb.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'saege') },
+  { title: 'Habe 8 Bewohner', tip: 'Baue weitere Wohnhäuser, aber sorge für genug Nahrung.', goal: 8, xp: 25, progress: villagerTotal },
+  reachLevel(3, 15),
+  { title: 'Baue einen Steinbruch', tip: 'Danach können deine Bewohner an den Felsen im Südosten Stein abbauen.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'steinbruch') },
+  { title: 'Baue 10 Mal Stein ab', tip: 'Tippe auf einen Felsen. Stein brauchst du für Aufwertungen.', goal: 10, xp: 25, progress: (s) => s.stats.mine },
+  { title: 'Baue eine Mühle', tip: 'Die Mühle bringt mehr Nahrung pro Ernte.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'muehle') },
+  { title: 'Werte ein Feld auf Stufe 2 auf', tip: 'Tippe auf ein Feld, das gerade wächst, und dann auf „Aufwerten“.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'feld', 2) },
+  reachLevel(4, 20),
+  { title: 'Werte ein Wohnhaus auf Stufe 2 auf', tip: 'Ein größeres Haus bringt einen weiteren Bewohner.', goal: 1, xp: 40, progress: (s) => builtCount(s, 'haus', 2) },
+  { title: 'Baue das Lager auf Stufe 3 aus', tip: 'Für größere Bauten brauchst du mehr Platz im Lager.', goal: 3, xp: 40, progress: (s) => bestLevel(s, 'lager') },
+  { title: 'Habe 4 Felder', tip: 'Mehr Bewohner brauchen mehr Felder.', goal: 4, xp: 30, progress: (s) => builtCount(s, 'feld') },
+  reachLevel(5, 30),
+  { title: 'Werte das Sägewerk auf Stufe 2 auf', tip: 'Doppelt so viel Holz pro Hieb.', goal: 2, xp: 50, progress: (s) => bestLevel(s, 'saege') },
+  { title: 'Werte den Brunnen auf Stufe 2 auf', tip: 'Deine Bewohner arbeiten noch schneller.', goal: 2, xp: 40, progress: (s) => bestLevel(s, 'brunnen') },
+  { title: 'Habe 16 Bewohner', tip: 'Neue Häuser und Aufwertungen bringen Bewohner.', goal: 16, xp: 50, progress: villagerTotal },
+  reachLevel(6, 40),
+  { title: 'Werte ein Feld auf Stufe 3 auf', tip: 'Das Getreide wächst fast doppelt so schnell.', goal: 1, xp: 60, progress: (s) => builtCount(s, 'feld', 3) },
+  { title: 'Baue das Lager auf Stufe 4 aus', tip: 'Die großen Aufwertungen kosten viel Holz und Stein.', goal: 4, xp: 60, progress: (s) => bestLevel(s, 'lager') },
+  reachLevel(7, 50),
+  { title: 'Werte ein Wohnhaus auf Stufe 3 auf', tip: 'Ab jetzt hast du drei Baumeister.', goal: 1, xp: 80, progress: (s) => builtCount(s, 'haus', 3) },
+  { title: 'Habe 24 Bewohner', tip: 'Ein großes Dorf braucht viele Felder.', goal: 24, xp: 80, progress: villagerTotal },
+  reachLevel(8, 60),
+  { title: 'Werte die Mühle auf Stufe 2 auf', tip: 'Noch mehr Nahrung pro Ernte.', goal: 2, xp: 80, progress: (s) => bestLevel(s, 'muehle') },
+  { title: 'Werte den Steinbruch auf Stufe 2 auf', tip: 'Mehr Stein pro Gang zu den Felsen.', goal: 2, xp: 80, progress: (s) => bestLevel(s, 'steinbruch') },
+  reachLevel(9, 70),
+  { title: 'Baue das Lager auf Stufe 5 aus', tip: 'Das größte Lager des Reiches.', goal: 5, xp: 100, progress: (s) => bestLevel(s, 'lager') },
+  reachLevel(10, 0, 'Mit Level 10 öffnet sich bald die Weltkarte.'),
+];

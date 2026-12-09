@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#2B1D12">
+<title>Realmstead</title>
+<meta name="description" content="Realmstead – From the Farm to the Kingdom. Ein mittelalterliches Aufbauspiel in 3D: vom kleinen Dorf zum großen Reich.">
+<meta name="claude:search" content="Realmstead, ein mittelalterliches 3D-Aufbauspiel im Browser. Man schaut von oben auf ein kleines Low-Poly-Dorf, lässt Bewohner Holz hacken und Felder ernten, baut Häuser, Wege, Brunnen, Sägewerk und Mühle mit Bauzeit und steigt im Level auf. Aufbau- und Siedlungsspiel, später als iPhone-App.">
+</head>
+<body>
+<div id="load">Das Dorf wird geladen …</div>
+<canvas id="c" aria-label="3D-Ansicht deines Dorfes. Tippe auf Bäume zum Holzhacken und auf reife Felder zum Ernten."></canvas>
+<div id="labels"></div>
+
+<header class="hud" id="hud">
+  <div class="who">
+    <div class="lvl" id="lvl" title="Level">1</div>
+    <div><div class="name" id="villageName">Eichenau</div><div class="xp"><div class="bar"><i id="xpbar"></i></div><span id="xptxt">0 / 30 EP</span></div></div>
+  </div>
+  <div class="res" id="res"></div>
+  <button type="button" class="icon" id="menuBtn" aria-label="Menü"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F6EBD3" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+</header>
+
+<div class="bottom">
+  <section class="quest" aria-live="polite">
+    <div class="qh">Aufgabe</div>
+    <div class="qt" id="qt"></div>
+    <div class="qp"><div class="bar"><i id="qbar"></i></div><span id="qn"></span></div>
+    <div class="tip" id="qtip"></div>
+  </section>
+  <div class="actions">
+    <button type="button" class="btn" id="pathBtn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2B1D12" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 20c4-2 4-6 8-8s4-6 8-8" stroke-dasharray="3 3"/></svg>Wege</button>
+    <button type="button" class="btn gold" id="buildBtn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2B1D12" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21l9-9"/><path d="M12 4l6 6-3 3-6-6z"/></svg>Bauen</button>
+    <button type="button" class="btn" id="mapBtn" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#D9C8A6" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Weltkarte <small>ab Level 10</small></button>
+  </div>
+</div>
+
+<div class="mode" id="mode" hidden>
+  <span id="modeTxt"></span>
+  <div class="row"><button type="button" class="btn" id="modeCancel">Abbrechen</button><button type="button" class="btn gold" id="modeOk">Hier bauen</button></div>
+</div>
+
+<div class="sheet" id="sheet" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="sheetT">
+    <div class="ph"><h2 id="sheetT">Bauen</h2><span id="slots"></span><button type="button" class="icon" data-close aria-label="Schließen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F6EBD3" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="list" id="blist"></div>
+    <p class="hint">Tipp: Tippe im Dorf auf ein Gebäude, um es aufzuwerten.</p>
+  </div>
+</div>
+
+<div class="sheet" id="info" hidden>
+  <div class="panel small" role="dialog" aria-modal="true" aria-labelledby="infoT">
+    <div class="ph"><h2 id="infoT">Gebäude</h2><span id="infoLvl"></span><button type="button" class="icon" id="infoClose" data-close aria-label="Schließen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F6EBD3" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="body" id="infoBody"></div>
+  </div>
+</div>
+
+<div class="sheet" id="menu" hidden>
+  <div class="panel small" role="dialog" aria-modal="true" aria-labelledby="menuT">
+    <div class="ph"><h2 id="menuT">Menü</h2><button type="button" class="icon" data-close aria-label="Schließen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F6EBD3" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="body">
+      <p><b>Steuerung:</b> Ziehen verschiebt die Karte. Zwei Finger oder das Mausrad zoomen. Tippe auf einen Baum zum Holzhacken, auf ein goldenes Feld zum Ernten und auf Felsen für Stein (mit Steinbruch). Tippe auf ein Gebäude, um es aufzuwerten.</p>
+      <p><b>Essen:</b> Deine Bewohner essen, solange das Spiel offen ist. Ohne Nahrung arbeiten sie langsamer.</p>
+      <p>Dein Spielstand wird automatisch in diesem Browser gespeichert, nur auf diesem Gerät.</p>
+      <button type="button" class="btn" id="reset">Spiel neu starten</button>
+    </div>
+  </div>
+</div>
+
+<div class="sheet" id="lvlup" hidden>
+  <div class="panel small" role="dialog" aria-modal="true" aria-labelledby="lvT">
+    <div class="body">
+      <div class="lvbig" id="lvT">Level <span id="lvN">2</span>!</div>
+      <ul id="lvList"></ul>
+      <button type="button" class="btn gold" id="lvOk">Weiter</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

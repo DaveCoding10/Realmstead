@@ -1,0 +1,88 @@
+/*
+ * Kopfleiste (Level, Erfahrung, Rohstoffe) und Aufgabenkarte unten links.
+ * Wird jedes Bild aufgerufen, schreibt aber nur bei Änderungen ins HTML.
+ */
+import { RES_NAMES } from '../game/config';
+import type { Game } from '../game/game';
+import type { ResKey } from '../game/types';
+import { byId } from './dom';
+import { icon } from './icons';
+
+const RES_ORDER: ResKey[] = ['wood', 'food', 'stone', 'gold'];
+
+export class Hud {
+  private key = '';
+  private questKey = '';
+  private readonly shown: Partial<Record<ResKey, number>> = {};
+  private readonly reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  constructor(private readonly game: Game) {
+    byId('res').innerHTML =
+      RES_ORDER.map((k) => `<div class="pill" id="p-${k}" title="${RES_NAMES[k]}">${icon(k, undefined, RES_NAMES[k])}<span id="v-${k}">0</span><small class="cap" id="c-${k}"></small><small class="nm">${RES_NAMES[k]}</small></div>`).join('') +
+      `<div class="pill" title="Freie Bewohner">${icon('people', undefined, 'Freie Bewohner')}<span id="v-people">0</span><small class="nm">frei</small></div>`;
+  }
+
+  /** Erzwingt beim nächsten render() ein vollständiges Neuzeichnen */
+  invalidate(): void {
+    this.key = '';
+    this.questKey = '';
+  }
+
+  render(): void {
+    const s = this.game.state;
+    const free = this.game.freeVillagers();
+    const total = this.game.villagers.length;
+    const hungry = this.game.isHungry();
+    const key = [s.res.wood, s.res.food, s.res.stone, s.res.gold, free, total, s.xp, s.level, this.game.capacity('wood'), hungry].join();
+    if (key !== this.key) {
+      this.key = key;
+      for (const k of RES_ORDER) {
+        const el = byId(`v-${k}`);
+        const prev = this.shown[k];
+        if (prev !== undefined && s.res[k] > prev && !this.reduceMotion) {
+          el.parentElement?.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.15)' }, { transform: 'scale(1)' }], 320);
+        }
+        el.textContent = String(s.res[k]);
+        this.shown[k] = s.res[k];
+        const cap = this.game.capacity(k);
+        const pill = byId(`p-${k}`);
+        byId(`c-${k}`).textContent = Number.isFinite(cap) ? `/${cap}` : '';
+        pill.classList.toggle('full', s.res[k] >= cap);
+        pill.title = Number.isFinite(cap) ? `${RES_NAMES[k]}: ${s.res[k]} von ${cap} (Lager)` : RES_NAMES[k];
+      }
+      const food = byId('p-food');
+      food.classList.toggle('warn', hungry);
+      food.title = `Nahrung: ${s.res.food} von ${this.game.capacity('food')} · Deine Bewohner essen ${this.game.foodPerMinute()} pro Minute${hungry ? ' · Sie hungern!' : ''}`;
+      byId('v-people').textContent = `${free}/${total}`;
+      byId('lvl').textContent = String(s.level);
+      const { lo, hi } = this.game.xpRange();
+      if (hi === null) {
+        byId('xptxt').textContent = `${s.xp} EP`;
+        byId('xpbar').style.width = '100%';
+      } else {
+        byId('xptxt').textContent = `${s.xp} / ${hi} EP`;
+        byId('xpbar').style.width = `${Math.round(((s.xp - lo) / (hi - lo)) * 100)}%`;
+      }
+    }
+    this.renderQuest();
+  }
+
+  private renderQuest(): void {
+    const q = this.game.currentQuest();
+    const value = q ? Math.min(q.progress(this.game.state), q.goal) : -1;
+    const key = `${this.game.state.quest},${value}`;
+    if (key === this.questKey) return;
+    this.questKey = key;
+    if (!q) {
+      byId('qt').textContent = 'Alle Aufgaben erfüllt!';
+      byId('qn').textContent = '';
+      byId('qbar').style.width = '100%';
+      byId('qtip').textContent = 'Neue Aufgaben kommen mit dem nächsten Update. Du kannst weiterbauen.';
+      return;
+    }
+    byId('qt').textContent = q.title;
+    byId('qn').textContent = `${value} / ${q.goal}${q.xp ? ` · +${q.xp} EP` : ''}`;
+    byId('qbar').style.width = `${Math.round((value / q.goal) * 100)}%`;
+    byId('qtip').textContent = q.tip;
+  }
+}
