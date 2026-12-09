@@ -37,6 +37,8 @@ export interface SceneParts {
 
 export function createScene(canvas: HTMLCanvasElement, world: World): SceneParts {
   const renderer = new WebGLRenderer({ canvas, antialias: true });
+  // Für Baustellen: Das Gebäude wächst von unten nach oben
+  renderer.localClippingEnabled = true;
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;

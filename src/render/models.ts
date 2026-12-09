@@ -20,6 +20,7 @@ import {
   MeshLambertMaterial,
   Object3D,
   Shape,
+  ShapeGeometry,
   SphereGeometry,
 } from 'three';
 import { BUILDINGS } from '../game/config';
@@ -37,6 +38,9 @@ export const COLORS = {
   cropGold: '#E2B84A',
   ghostOk: '#7CD15A',
   ghostBad: '#E0533D',
+  hover: '#FFF3D6',
+  selected: '#F2C14E',
+  chip: '#C8A06A',
 };
 
 /* ---------- Zwischenspeicher, damit gleiche Formen nur einmal erzeugt werden ---------- */
@@ -363,6 +367,42 @@ export function makeScaffold(type: BuildingType, upgrade = false): LineSegments 
   return l;
 }
 
+/** Baustelle: festgestampfter Boden und ein Stapel Bretter */
+export function makeSite(type: BuildingType): Group {
+  const d = BUILDINGS[type];
+  const g = new Group();
+  const plate = part(box(d.w * 0.92, 0.025, d.h * 0.92), '#9C7A55', 0, 0.0125, 0);
+  plate.castShadow = false;
+  g.add(plate);
+  const px = d.w * 0.46 - 0.12;
+  const pz = d.h * 0.46 - 0.1;
+  for (let i = 0; i < 3; i++) g.add(part(box(0.38, 0.035, 0.08), i % 2 ? '#B8905E' : '#C8A06A', px - 0.12, 0.04 + i * 0.035, pz - i * 0.02));
+  return g;
+}
+
+/** Rahmen auf dem Boden, der etwas markiert (w × h Felder) */
+export function frameGeometry(w: number, h: number): BufferGeometry {
+  return geo(`f${w},${h}`, () => {
+    const t = 0.07;
+    const s = new Shape();
+    s.moveTo(-w / 2, -h / 2);
+    s.lineTo(w / 2, -h / 2);
+    s.lineTo(w / 2, h / 2);
+    s.lineTo(-w / 2, h / 2);
+    s.closePath();
+    const hole = new Shape();
+    hole.moveTo(-w / 2 + t, -h / 2 + t);
+    hole.lineTo(-w / 2 + t, h / 2 - t);
+    hole.lineTo(w / 2 - t, h / 2 - t);
+    hole.lineTo(w / 2 - t, -h / 2 + t);
+    hole.closePath();
+    s.holes.push(hole);
+    const g = new ShapeGeometry(s);
+    g.rotateX(-Math.PI / 2);
+    return g;
+  });
+}
+
 /* ---------- Bewohner ---------- */
 
 const SHIRTS = ['#2F4F7F', '#7F2F2F', '#4F6F2F', '#6F4F8F', '#8F6F2F'];
@@ -376,4 +416,30 @@ export function makeVillager(seed: number): { root: Group; body: Group } {
   body.add(part(cone(0.1, 0.1, 7), '#6B4A2F', 0, 0.46, 0));
   root.add(body);
   return { root, body };
+}
+
+/**
+ * Baumeister: orangefarbener Kittel, Lederschürze, gelber Hut mit Krempe
+ * und ein Hammer am Arm. Der Arm dreht sich an der Schulter (Hämmern),
+ * das Brett auf der Schulter trägt er nur auf dem Weg zur Baustelle.
+ */
+export function makeBuilder(): { root: Group; body: Group; arm: Group; plank: Mesh } {
+  const root = new Group();
+  const body = new Group();
+  body.add(part(cyl(0.075, 0.115, 0.28, 7), '#D9822B', 0, 0.14, 0));
+  body.add(part(box(0.12, 0.17, 0.02), '#6B4A2F', 0, 0.12, 0.1));
+  body.add(part(geo('head', () => new SphereGeometry(0.085, 8, 6)), '#F1D2B0', 0, 0.36, 0));
+  body.add(part(cyl(0.15, 0.15, 0.02, 10), '#E8C547', 0, 0.42, 0));
+  body.add(part(cyl(0.07, 0.09, 0.09, 8), '#E8C547', 0, 0.47, 0));
+  const arm = new Group();
+  arm.position.set(0.1, 0.26, 0);
+  arm.add(part(box(0.045, 0.14, 0.045), '#D9822B', 0, -0.06, 0));
+  arm.add(part(box(0.022, 0.2, 0.022), '#7A5233', 0, -0.2, 0));
+  arm.add(part(box(0.05, 0.05, 0.11), '#55504A', 0, -0.3, 0));
+  body.add(arm);
+  const plank = part(box(0.05, 0.03, 0.55), '#C8A06A', -0.1, 0.33, 0.02);
+  body.add(plank);
+  root.add(body);
+  root.scale.setScalar(1.06);
+  return { root, body, arm, plank };
 }

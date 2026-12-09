@@ -65,12 +65,21 @@ export interface GameState {
   quest: number;
 }
 
-export type Task = { type: 'chop'; tree: number } | { type: 'harvest'; building: number } | { type: 'mine'; rock: number };
+export type Task =
+  | { type: 'chop'; tree: number }
+  | { type: 'harvest'; building: number }
+  | { type: 'mine'; rock: number }
+  /** Nur Baumeister: an einer Baustelle oder Aufwertung arbeiten */
+  | { type: 'build'; building: number };
 
-/** Bewohner leben nur im Speicher; beim Laden entstehen sie neu an ihren Häusern */
+/** Bewohner arbeiten für Rohstoffe, Baumeister bauen */
+export type Role = 'worker' | 'builder';
+
+/** Bewohner und Baumeister leben nur im Speicher; beim Laden entstehen sie neu */
 export interface Villager {
   id: number;
-  /** Id des Wohnhauses */
+  role: Role;
+  /** Id des Wohnhauses (Baumeister wohnen am Lager, hier 0) */
   house: number;
   /** Kleine Verschiebung, damit nicht alle Bewohner auf demselben Punkt stehen */
   jitter: Vec2;
@@ -96,6 +105,7 @@ export type GameEvent =
   | { type: 'buildingDone'; building: BuildingData }
   | { type: 'upgradeStarted'; building: BuildingData }
   | { type: 'buildingUpgraded'; building: BuildingData }
+  | { type: 'buildingMoved'; building: BuildingData }
   /** Der Spieler möchte sich ein Gebäude genauer ansehen */
   | { type: 'inspect'; building: BuildingData }
   | { type: 'treeChanged'; index: number }

@@ -87,14 +87,28 @@ export class InfoPanel {
   private id = 0;
   private key = '';
 
-  constructor(private readonly game: Game) {
-    closable(this.sheet);
+  constructor(
+    private readonly game: Game,
+    onMove: (id: number) => void,
+    private readonly onClose: () => void = () => {},
+  ) {
+    closable(this.sheet, onClose);
     this.body.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).closest('#upBtn')) {
+      const target = e.target as HTMLElement;
+      if (target.closest('#upBtn')) {
         this.game.upgradeBuilding(this.id);
         this.render();
+      } else if (target.closest('#moveBtn')) {
+        const id = this.id;
+        this.close();
+        onMove(id);
       }
     });
+  }
+
+  /** Welches Gebäude gerade angezeigt wird (0 = keines) */
+  get buildingId(): number {
+    return this.isOpen ? this.id : 0;
   }
 
   get isOpen(): boolean {
@@ -110,7 +124,9 @@ export class InfoPanel {
   }
 
   close(): void {
+    if (this.sheet.hidden) return;
     this.sheet.hidden = true;
+    this.onClose();
   }
 
   render(): void {
@@ -156,6 +172,7 @@ export class InfoPanel {
     } else {
       parts.push(`<p class="muted">${d.upgrades.length ? 'Höchste Stufe erreicht.' : 'Dieses Gebäude lässt sich nicht aufwerten.'}</p>`);
     }
+    parts.push(`<button type="button" class="btn" id="moveBtn">${icon('move', '#2B1D12')}Verschieben</button>`);
     this.body.innerHTML = parts.join('');
   }
 }

@@ -19,7 +19,13 @@ schaut immer schräg von oben auf das Dorf.
 - **Aufwerten:** Tippe im Dorf auf ein Gebäude. Ein Wohnhaus auf Stufe 2 bringt mehr Bewohner,
   ein besseres Feld wächst schneller, Sägewerk, Brunnen, Mühle und Steinbruch werden stärker.
 - **Wegfindung:** Bewohner laufen um Häuser, Bäume und Wasser herum und nehmen gern die Wege,
-  weil sie dort schneller sind.
+  weil sie dort schneller sind. Wer nichts zu tun hat, spaziert über die Wege des Dorfes.
+- **Baumeister:** Die Baumeister (orangefarbener Kittel, gelber Hut) wohnen am Lager. Bei jedem
+  Bau und jeder Aufwertung läuft einer zur Baustelle und hämmert, bis das Gebäude fertig ist;
+  man sieht es dabei von unten nach oben wachsen. Ab Level 3 gibt es zwei, ab Level 7 drei.
+- **Verschieben:** Mit „Verschieben“ (oder im Gebäude-Fenster) zieht man Gebäude und Wege an
+  einen neuen Platz. Das kostet nichts; Bauzeiten und Felder laufen einfach weiter.
+- **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
 - **Level und Aufgaben:** 36 Aufgaben führen bis Level 10. Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
 
@@ -65,7 +71,7 @@ src/
     types.ts     Datentypen (Spielstand, Gebäude, Ereignisse …)
   render/        3D-Grafik mit Three.js
     models.ts    Alle 3D-Modelle (noch aus Grundformen)
-    view.ts      Zeigt den Spielstand in 3D an
+    view.ts      Zeigt den Spielstand in 3D an, inklusive Markierungen und Bauvorschau
     scene.ts     Licht, Boden, Kamera
     labels.ts    Beschriftungen über der Welt („+5 Holz“, Bauzeit)
   input/         Tippen, Ziehen, Zoomen
@@ -123,6 +129,7 @@ aus dem ersten Browser-Prototyp funktioniert noch.
 - [x] Projekt mit TypeScript, Vite, Three.js und Tests
 - [x] Bewohner essen, Stein und Steinbruch, Lager mit Obergrenze
 - [x] Gebäude aufwerten, Wegfindung, Aufgaben bis Level 10, langsameres Leveln
+- [x] Sichtbare Baumeister, Gebäude und Wege verschieben, Markierungen, Spaziergänge
 - [ ] Mehr Gebäude: Markt, Schmiede, Bäckerei
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik

@@ -2,14 +2,47 @@
  * Die 3D-Ansicht des Spielstands. Sie liest den Zustand aus Game, hört auf
  * dessen Ereignisse und ändert selbst nie Spielregeln.
  */
-import { Color, Group, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, type LineSegments, type Raycaster, type Scene } from 'three';
+import {
+  Box3,
+  Color,
+  Group,
+  Mesh,
+  MeshBasicMaterial,
+  Object3D,
+  Plane,
+  PlaneGeometry,
+  Vector3,
+  type LineSegments,
+  type Material,
+  type MeshLambertMaterial,
+  type Raycaster,
+  type Scene,
+} from 'three';
 import { BUILDINGS } from '../game/config';
 import type { Game } from '../game/game';
-import type { BuildingData, BuildingType, GameEvent } from '../game/types';
+import type { BuildingData, BuildingType, GameEvent, Villager } from '../game/types';
 import { footprintCenter, tileCenter } from '../game/world';
-import { COLORS, makeBuilding, makePathTile, makeRock, makeScaffold, makeStump, makeTree, makeVillager, makeWaterTile, type ModelInfo } from './models';
+import {
+  COLORS,
+  box,
+  frameGeometry,
+  makeBuilder,
+  makeBuilding,
+  makePathTile,
+  makeRock,
+  makeScaffold,
+  makeSite,
+  makeStump,
+  makeTree,
+  makeVillager,
+  makeWaterTile,
+  mat,
+  type ModelInfo,
+} from './models';
 
 export type PickResult = { kind: 'tree'; index: number } | { kind: 'building'; id: number } | { kind: 'rock'; index: number };
+/** Was markiert werden kann: alles Antippbare und Wegfelder */
+export type MarkTarget = PickResult | { kind: 'path'; x: number; z: number };
 
 interface BuildingView {
   data: BuildingData;
@@ -17,30 +50,63 @@ interface BuildingView {
   model: Group;
   info: ModelInfo;
   scaffold: LineSegments | null;
+  /** Schnittebene, unter der das Gebäude schon gebaut ist */
+  clip: Plane | null;
+  height: number;
+  /** Eigene Materialien der Baustelle, werden danach freigegeben */
+  ownMats: Material[];
   lastGrowth: number;
 }
 interface TreeView {
   tree: Group;
   stump: Mesh;
 }
-interface VillagerView {
+interface WalkerView {
   root: Group;
   body: Group;
+  arm: Group | null;
+  plank: Mesh | null;
+  lastPhase: number;
+}
+interface Chip {
+  mesh: Mesh;
+  vel: Vector3;
+  age: number;
 }
 
 const CROP_GREEN = new Color(COLORS.cropGreen);
 const CROP_GOLD = new Color(COLORS.cropGold);
+/** Dauer eines Hammerschlags */
+const HAMMER_MS = 720;
+const CHIP_LIFE = 0.45;
+
+const same = (a: MarkTarget | null, b: MarkTarget | null): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 export class GameView {
   private readonly pickables: Object3D[] = [];
   private readonly trees: TreeView[] = [];
+  private readonly rocks: Object3D[] = [];
   private readonly buildings = new Map<number, BuildingView>();
   private readonly paths = new Map<string, Mesh>();
-  private readonly villagers = new Map<number, VillagerView>();
+  private readonly walkers = new Map<number, WalkerView>();
   private readonly dynamic = new Group();
   private ghost: Group | null = null;
   private readonly ghostMat = new MeshBasicMaterial({ color: COLORS.ghostOk, transparent: true, opacity: 0.55 });
   private readonly footprintMat = new MeshBasicMaterial({ color: COLORS.ghostOk, transparent: true, opacity: 0.35 });
+
+  /* Markierungen */
+  private hover: MarkTarget | null = null;
+  private selected: MarkTarget | null = null;
+  private readonly swapped = new Map<Mesh, Material>();
+  private readonly hoverMats = new WeakMap<Material, Material>();
+  private readonly selMats = new WeakMap<Material, Material>();
+  private readonly hoverFrame: Mesh;
+  private readonly selFrame: Mesh;
+
+  /* Holzspäne beim Hämmern */
+  private readonly chips: Chip[] = [];
+  private readonly chipMat = mat(COLORS.chip);
+  private readonly tmp = new Vector3();
 
   constructor(
     private readonly game: Game,
@@ -49,6 +115,8 @@ export class GameView {
     this.buildStatic();
     scene.add(this.dynamic);
     this.buildDynamic();
+    this.hoverFrame = this.makeFrameMesh(COLORS.hover, 0.85);
+    this.selFrame = this.makeFrameMesh(COLORS.selected, 1);
     game.on((e) => this.onEvent(e));
   }
 
@@ -91,6 +159,7 @@ export class GameView {
       this.place(m, r.x, r.z);
       this.setPick(m, { kind: 'rock', index });
       this.scene.add(m);
+      this.rocks.push(m);
     });
     world.trees.forEach((t, index) => {
       const tree = makeTree(t);
@@ -108,20 +177,29 @@ export class GameView {
     });
   }
 
-  /** Alles aus dem Spielstand: Wege, Gebäude, Bewohner, Baumzustände */
+  /** Alles aus dem Spielstand: Wege, Gebäude, Bewohner, Baumeister, Baumzustände */
   private buildDynamic(): void {
     for (const [x, z] of this.game.state.paths) this.addPath(x, z);
     for (const b of this.game.state.buildings) this.addBuilding(b);
-    for (const v of this.game.villagers) this.addVillager(v.id);
+    for (const v of this.game.villagers) this.addWalker(v);
+    for (const v of this.game.builders) this.addWalker(v);
     this.trees.forEach((_, i) => this.applyTree(i));
   }
 
   private clearDynamic(): void {
-    for (const b of this.buildings.values()) this.unpick(b.root);
+    for (const b of this.buildings.values()) {
+      this.unpick(b.root);
+      this.disposeOwn(b);
+    }
     this.buildings.clear();
     this.paths.clear();
-    this.villagers.clear();
+    this.walkers.clear();
     this.dynamic.clear();
+    this.swapped.clear();
+    this.hover = null;
+    this.selected = null;
+    this.hoverFrame.visible = false;
+    this.selFrame.visible = false;
   }
 
   private onEvent(e: GameEvent): void {
@@ -130,13 +208,12 @@ export class GameView {
         this.addBuilding(e.building);
         break;
       case 'buildingDone':
-        this.finishBuilding(e.building.id);
-        break;
       case 'upgradeStarted':
-        this.startUpgrade(e.building.id);
-        break;
       case 'buildingUpgraded':
-        this.finishUpgrade(e.building.id);
+        this.dress(e.building.id);
+        break;
+      case 'buildingMoved':
+        this.moveBuilding(e.building);
         break;
       case 'treeChanged':
         this.applyTree(e.index);
@@ -148,7 +225,7 @@ export class GameView {
         this.removePath(e.x, e.z);
         break;
       case 'villagerAdded':
-        this.addVillager(e.villager.id);
+        this.addWalker(e.villager);
         break;
       case 'reset':
         this.clearDynamic();
@@ -181,6 +258,7 @@ export class GameView {
     const m = this.paths.get(key);
     if (m) this.dynamic.remove(m);
     this.paths.delete(key);
+    if (this.hover?.kind === 'path' && this.hover.x === x && this.hover.z === z) this.setHover(null);
   }
 
   private addBuilding(b: BuildingData): void {
@@ -188,59 +266,77 @@ export class GameView {
     const root = new Group();
     const c = footprintCenter(b.x, b.z, def.w, def.h, this.game.size);
     root.position.set(c.x, 0, c.z);
-    const { model, info } = makeBuilding(b.type, b.level);
-    root.add(model);
-    let scaffold: LineSegments | null = null;
-    if (!b.done) {
-      scaffold = makeScaffold(b.type);
-      root.add(scaffold);
-      model.scale.y = 0.08;
-    } else if (b.up) {
-      scaffold = makeScaffold(b.type, true);
-      root.add(scaffold);
-    }
-    this.setPick(root, { kind: 'building', id: b.id });
+    const v: BuildingView = { data: b, root, model: new Group(), info: {}, scaffold: null, clip: null, height: 1, ownMats: [], lastGrowth: -1 };
+    this.buildings.set(b.id, v);
     this.dynamic.add(root);
-    this.buildings.set(b.id, { data: b, root, model, info, scaffold, lastGrowth: -1 });
+    this.dress(b.id);
   }
 
-  private finishBuilding(id: number): void {
+  /** Modell passend zum Zustand aufbauen: Baustelle, Aufwertung oder fertig */
+  private dress(id: number): void {
     const v = this.buildings.get(id);
     if (!v) return;
-    if (v.scaffold) v.root.remove(v.scaffold);
-    v.scaffold = null;
-    v.model.scale.y = 1;
-    v.lastGrowth = -1;
-  }
-
-  /** Gerüst um ein Gebäude, das aufgewertet wird; es arbeitet derweil weiter */
-  private startUpgrade(id: number): void {
-    const v = this.buildings.get(id);
-    if (!v || v.scaffold) return;
-    v.scaffold = makeScaffold(v.data.type, true);
-    v.root.add(v.scaffold);
-  }
-
-  /** Modell gegen das der neuen Stufe tauschen */
-  private finishUpgrade(id: number): void {
-    const v = this.buildings.get(id);
-    if (!v) return;
+    const b = v.data;
     this.unpick(v.root);
     v.root.clear();
-    const { model, info } = makeBuilding(v.data.type, v.data.level);
-    v.root.add(model);
+    this.disposeOwn(v);
+    const { model, info } = makeBuilding(b.type, b.level);
     v.model = model;
     v.info = info;
+    v.clip = null;
     v.scaffold = null;
     v.lastGrowth = -1;
+    if (!b.done) {
+      // Baustelle: Das Gebäude wächst von unten nach oben aus dem Gerüst
+      model.updateMatrixWorld(true);
+      v.height = Math.max(0.2, new Box3().setFromObject(model).max.y);
+      const clip = new Plane(new Vector3(0, -1, 0), 0);
+      model.traverse((o) => {
+        const m = o as Mesh;
+        if (!m.isMesh) return;
+        const own = (m.material as Material).clone();
+        own.clippingPlanes = [clip];
+        own.clipShadows = true;
+        m.material = own;
+        v.ownMats.push(own);
+      });
+      v.clip = clip;
+      v.root.add(makeSite(b.type));
+      v.scaffold = makeScaffold(b.type);
+    } else if (b.up) {
+      v.scaffold = makeScaffold(b.type, true);
+    }
+    v.root.add(model);
+    if (v.scaffold) v.root.add(v.scaffold);
     this.setPick(v.root, { kind: 'building', id });
+    if (this.marks(id)) this.applyMarks();
   }
 
-  private addVillager(id: number): void {
-    if (this.villagers.has(id)) return;
-    const { root, body } = makeVillager(id);
-    this.dynamic.add(root);
-    this.villagers.set(id, { root, body });
+  private disposeOwn(v: BuildingView): void {
+    for (const m of v.ownMats) m.dispose();
+    v.ownMats = [];
+  }
+
+  private moveBuilding(b: BuildingData): void {
+    const v = this.buildings.get(b.id);
+    if (!v) return;
+    const d = BUILDINGS[b.type];
+    const c = footprintCenter(b.x, b.z, d.w, d.h, this.game.size);
+    v.root.position.set(c.x, 0, c.z);
+    if (this.marks(b.id)) this.applyMarks();
+  }
+
+  private addWalker(v: Villager): void {
+    if (this.walkers.has(v.id)) return;
+    if (v.role === 'builder') {
+      const { root, body, arm, plank } = makeBuilder();
+      this.dynamic.add(root);
+      this.walkers.set(v.id, { root, body, arm, plank, lastPhase: 0 });
+    } else {
+      const { root, body } = makeVillager(v.id);
+      this.dynamic.add(root);
+      this.walkers.set(v.id, { root, body, arm: null, plank: null, lastPhase: 0 });
+    }
   }
 
   /* ---------- Jedes Bild ---------- */
@@ -249,7 +345,7 @@ export class GameView {
     for (const v of this.buildings.values()) {
       const b = v.data;
       if (!b.done) {
-        v.model.scale.y = 0.08 + 0.92 * this.game.buildProgress(b, now);
+        if (v.clip) v.clip.constant = 0.02 + v.height * this.game.buildProgress(b, now);
         continue;
       }
       if (v.info.spin) v.info.spin.rotation.z -= dt * (v.info.spinSpeed ?? 1);
@@ -260,16 +356,66 @@ export class GameView {
           const k = Math.max(0, Math.min(1, (p - 0.55) / 0.45));
           v.info.cropMaterial.color.copy(CROP_GREEN).lerp(CROP_GOLD, k);
           for (const c of v.info.crops) c.scale.set(0.6 + 0.4 * p, 0.15 + 0.85 * p, 0.6 + 0.4 * p);
+          this.refreshMarkColor(v.info.cropMaterial);
         }
       }
     }
-    for (const v of this.game.villagers) {
-      const view = this.villagers.get(v.id);
-      if (!view) continue;
-      view.root.position.set(v.pos.x, 0, v.pos.z);
-      view.root.rotation.y = v.heading;
-      view.body.position.y = v.walking ? Math.abs(Math.sin(now / 90)) * 0.05 : 0;
-      view.body.rotation.x = this.game.isWorking(v) ? Math.sin(now / 70) * 0.25 : 0;
+    for (const v of this.game.villagers) this.updateWalker(v, now);
+    for (const v of this.game.builders) this.updateWalker(v, now);
+    this.updateChips(dt);
+    if (this.selFrame.visible) (this.selFrame.material as MeshBasicMaterial).opacity = 0.75 + 0.25 * Math.sin(now / 160);
+  }
+
+  private updateWalker(v: Villager, now: number): void {
+    const view = this.walkers.get(v.id);
+    if (!view) return;
+    view.root.position.set(v.pos.x, 0, v.pos.z);
+    view.root.rotation.y = v.heading;
+    view.body.position.y = v.walking ? Math.abs(Math.sin(now / 90)) * 0.05 : 0;
+    const working = this.game.isWorking(v);
+    if (!view.arm) {
+      view.body.rotation.x = working ? Math.sin(now / 70) * 0.25 : 0;
+      return;
+    }
+    // Baumeister: hämmern an der Baustelle, sonst Hammer locker in der Hand
+    if (view.plank) view.plank.visible = v.walking && v.task?.type === 'build';
+    if (working) {
+      const p = ((now + v.id * 137) % HAMMER_MS) / HAMMER_MS;
+      // Langsam ausholen, schnell zuschlagen
+      view.arm.rotation.x = p < 0.72 ? -1.1 - 2.2 * Math.sin((p / 0.72) * (Math.PI / 2)) : -3.3 + 2.2 * ((p - 0.72) / 0.28);
+      view.body.rotation.x = 0.12;
+      if (p < view.lastPhase) this.spawnChips(view.arm);
+      view.lastPhase = p;
+    } else {
+      view.arm.rotation.x = v.walking ? -0.3 + Math.sin(now / 90) * 0.35 : -0.35;
+      view.body.rotation.x = 0;
+      view.lastPhase = 0;
+    }
+  }
+
+  /** Ein paar Späne fliegen, wenn der Hammer auftrifft */
+  private spawnChips(arm: Group): void {
+    const at = arm.localToWorld(this.tmp.set(0, -0.3, 0));
+    for (let i = 0; i < 3; i++) {
+      const mesh = new Mesh(box(0.035, 0.035, 0.035), this.chipMat);
+      mesh.position.copy(at);
+      mesh.rotation.set(Math.random() * 3, Math.random() * 3, 0);
+      this.scene.add(mesh);
+      this.chips.push({ mesh, vel: new Vector3((Math.random() - 0.5) * 1.2, 1 + Math.random() * 0.8, (Math.random() - 0.5) * 1.2), age: 0 });
+    }
+  }
+
+  private updateChips(dt: number): void {
+    for (let i = this.chips.length - 1; i >= 0; i--) {
+      const c = this.chips[i];
+      c.age += dt;
+      c.vel.y -= 6 * dt;
+      c.mesh.position.addScaledVector(c.vel, dt);
+      c.mesh.scale.setScalar(Math.max(0.01, 1 - c.age / CHIP_LIFE));
+      if (c.age >= CHIP_LIFE) {
+        this.scene.remove(c.mesh);
+        this.chips.splice(i, 1);
+      }
     }
   }
 
@@ -280,21 +426,121 @@ export class GameView {
     return hit ? (hit.object.userData.pick as PickResult) : null;
   }
 
-  /* ---------- Bauvorschau ---------- */
+  /* ---------- Markierungen: Überfahren mit der Maus und Antippen ---------- */
 
-  showGhost(type: BuildingType): void {
+  setHover(t: MarkTarget | null): void {
+    if (same(t, this.hover)) return;
+    this.hover = t;
+    this.applyMarks();
+  }
+
+  setSelected(t: MarkTarget | null): void {
+    if (same(t, this.selected)) return;
+    this.selected = t;
+    this.applyMarks();
+  }
+
+  private makeFrameMesh(color: string, opacity: number): Mesh {
+    const m = new Mesh(frameGeometry(1, 1), new MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
+    m.position.y = 0.05;
+    m.renderOrder = 2;
+    m.visible = false;
+    this.scene.add(m);
+    return m;
+  }
+
+  /** Betrifft eine Markierung dieses Gebäude? */
+  private marks(id: number): boolean {
+    return (this.hover?.kind === 'building' && this.hover.id === id) || (this.selected?.kind === 'building' && this.selected.id === id);
+  }
+
+  private objectsOf(t: MarkTarget): Object3D[] {
+    if (t.kind === 'tree') {
+      const v = this.trees[t.index];
+      return v ? [v.tree, v.stump] : [];
+    }
+    if (t.kind === 'rock') return this.rocks[t.index] ? [this.rocks[t.index]] : [];
+    if (t.kind === 'path') {
+      const m = this.paths.get(`${t.x},${t.z}`);
+      return m ? [m] : [];
+    }
+    const b = this.buildings.get(t.id);
+    return b ? [b.root] : [];
+  }
+
+  /** Mitte und Größe des Bodenrahmens */
+  private frameOf(t: MarkTarget): { x: number; z: number; w: number; h: number } | null {
+    const n = this.game.size;
+    if (t.kind === 'building') {
+      const b = this.game.getBuilding(t.id);
+      if (!b) return null;
+      const d = BUILDINGS[b.type];
+      return { ...footprintCenter(b.x, b.z, d.w, d.h, n), w: d.w, h: d.h };
+    }
+    const cell = t.kind === 'tree' ? this.game.world.trees[t.index] : t.kind === 'rock' ? this.game.world.rocks[t.index] : t;
+    return cell ? { ...tileCenter(cell.x, cell.z, n), w: 1, h: 1 } : null;
+  }
+
+  private applyMarks(): void {
+    for (const [mesh, orig] of this.swapped) mesh.material = orig;
+    this.swapped.clear();
+    const both = this.hover && this.selected && same(this.hover, this.selected);
+    this.placeFrame(this.hoverFrame, both ? null : this.hover);
+    this.placeFrame(this.selFrame, this.selected);
+    if (this.hover && !both) this.tint(this.hover, this.hoverMats, 0.22);
+    if (this.selected) this.tint(this.selected, this.selMats, 0.4);
+  }
+
+  private placeFrame(frame: Mesh, t: MarkTarget | null): void {
+    const f = t ? this.frameOf(t) : null;
+    frame.visible = !!f;
+    if (!f) return;
+    frame.geometry = frameGeometry(f.w, f.h);
+    frame.position.set(f.x, 0.05, f.z);
+  }
+
+  /** Teile aufhellen: Materialien werden gegen helle Kopien getauscht */
+  private tint(t: MarkTarget, cache: WeakMap<Material, Material>, strength: number): void {
+    for (const obj of this.objectsOf(t)) {
+      obj.traverse((o) => {
+        const m = o as Mesh;
+        if (!m.isMesh || this.swapped.has(m)) return;
+        const orig = m.material as Material;
+        let lit = cache.get(orig);
+        if (!lit) {
+          lit = orig.clone();
+          const e = lit as MeshLambertMaterial;
+          if (e.emissive) {
+            e.emissive.set(COLORS.hover);
+            e.emissiveIntensity = strength;
+          }
+          lit.clippingPlanes = orig.clippingPlanes;
+          cache.set(orig, lit);
+        }
+        const c = (orig as MeshLambertMaterial).color;
+        if (c) (lit as MeshLambertMaterial).color.copy(c);
+        this.swapped.set(m, orig);
+        m.material = lit;
+      });
+    }
+  }
+
+  /** Feldfarbe ändert sich beim Wachsen: auch die helle Kopie nachziehen */
+  private refreshMarkColor(orig: MeshLambertMaterial): void {
+    for (const cache of [this.hoverMats, this.selMats]) {
+      const lit = cache.get(orig) as MeshLambertMaterial | undefined;
+      lit?.color.copy(orig.color);
+    }
+  }
+
+  /* ---------- Bauvorschau und Verschieben ---------- */
+
+  showGhost(type: BuildingType, level = 1): void {
     this.hideGhost();
     const def = BUILDINGS[type];
     const ghost = new Group();
-    const { model } = makeBuilding(type);
-    model.traverse((o) => {
-      const m = o as Mesh;
-      if (m.isMesh) {
-        m.material = this.ghostMat;
-        m.castShadow = false;
-        m.receiveShadow = false;
-      }
-    });
+    const { model } = makeBuilding(type, level);
+    this.ghostify(model);
     ghost.add(model);
     const fp = new Mesh(new PlaneGeometry(def.w, def.h), this.footprintMat);
     fp.rotation.x = -Math.PI / 2;
@@ -305,10 +551,32 @@ export class GameView {
     this.ghost = ghost;
   }
 
-  moveGhost(type: BuildingType, x: number, z: number, valid: boolean): void {
+  /** Vorschau eines Wegfelds beim Verschieben */
+  showPathGhost(): void {
+    this.hideGhost();
+    const ghost = new Group();
+    const tile = makePathTile();
+    this.ghostify(tile);
+    tile.position.y = 0.04;
+    ghost.add(tile);
+    this.scene.add(ghost);
+    this.ghost = ghost;
+  }
+
+  private ghostify(obj: Object3D): void {
+    obj.traverse((o) => {
+      const m = o as Mesh;
+      if (m.isMesh) {
+        m.material = this.ghostMat;
+        m.castShadow = false;
+        m.receiveShadow = false;
+      }
+    });
+  }
+
+  moveGhost(w: number, h: number, x: number, z: number, valid: boolean): void {
     if (!this.ghost) return;
-    const def = BUILDINGS[type];
-    const c = footprintCenter(x, z, def.w, def.h, this.game.size);
+    const c = footprintCenter(x, z, w, h, this.game.size);
     this.ghost.position.set(c.x, 0, c.z);
     const col = valid ? COLORS.ghostOk : COLORS.ghostBad;
     this.ghostMat.color.set(col);
@@ -322,6 +590,17 @@ export class GameView {
       if (o.userData.disposable) (o as Mesh).geometry.dispose();
     });
     this.ghost = null;
+  }
+
+  /** Gebäude ausblenden, solange es verschoben wird */
+  setBuildingHidden(id: number, hidden: boolean): void {
+    const v = this.buildings.get(id);
+    if (v) v.root.visible = !hidden;
+  }
+
+  setPathHidden(x: number, z: number, hidden: boolean): void {
+    const m = this.paths.get(`${x},${z}`);
+    if (m) m.visible = !hidden;
   }
 }
 

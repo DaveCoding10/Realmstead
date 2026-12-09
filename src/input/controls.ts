@@ -11,8 +11,12 @@ export interface PointerHandlers {
   /** Beginn einer Ziehbewegung; true = die Geste malt (z. B. Wege) statt die Karte zu verschieben */
   paintStart?(clientX: number, clientY: number): boolean;
   paintMove?(clientX: number, clientY: number): void;
+  /** Ende einer malenden Geste; moved = es wurde gezogen, nicht nur getippt */
+  paintEnd?(clientX: number, clientY: number, moved: boolean): void;
   /** Maus bewegt sich ohne gedrückte Taste */
   hover?(clientX: number, clientY: number): void;
+  /** Maus hat das Spielfeld verlassen */
+  leave?(): void;
 }
 
 /** Ab so vielen Pixeln Bewegung gilt ein Tippen als Ziehen */
@@ -40,6 +44,9 @@ export class Controls {
     canvas.addEventListener('pointermove', this.onMove);
     canvas.addEventListener('pointerup', this.onUp);
     canvas.addEventListener('pointercancel', this.onUp);
+    canvas.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'mouse') this.handlers.leave?.();
+    });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
   }
@@ -52,6 +59,8 @@ export class Controls {
       const g = painting ? null : this.rig.groundAt(e.clientX, e.clientY);
       this.drag = { sx: e.clientX, sy: e.clientY, moved: false, painting, start: g ? { x: g.x, z: g.z } : null };
     } else if (this.pointers.size === 2) {
+      // Zweiter Finger: Zoomen hat Vorrang, eine malende Geste endet ohne Ergebnis
+      if (this.drag?.painting) this.handlers.paintEnd?.(e.clientX, e.clientY, false);
       this.drag = null;
       const [a, b] = [...this.pointers.values()];
       this.pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: this.rig.zoom };
@@ -87,6 +96,7 @@ export class Controls {
     this.pointers.delete(e.pointerId);
     const d = this.drag;
     if (e.type === 'pointerup' && d && !d.moved && !d.painting && this.pointers.size === 0) this.handlers.tap(e.clientX, e.clientY);
+    if (d?.painting && this.pointers.size === 0) this.handlers.paintEnd?.(e.clientX, e.clientY, d.moved && e.type === 'pointerup');
     if (this.pointers.size < 2) this.pinch = null;
     if (this.pointers.size === 0) this.drag = null;
   };

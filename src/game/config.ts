@@ -92,7 +92,17 @@ export const EFFECTS = {
 export const atLevel = (values: number[], level: number): number => values[Math.max(0, Math.min(level, values.length) - 1)];
 
 /** Wie viele Gebäude gleichzeitig gebaut oder aufgewertet werden dürfen */
+/** Anzahl der Baumeister = Bauten gleichzeitig */
 export const slotsFor = (level: number): number => (level >= 7 ? 3 : level >= 3 ? 2 : 1);
+
+/** Was freie Bewohner tun */
+export const IDLE = {
+  /** Wahrscheinlichkeit, über die Wege zu spazieren statt vor dem Haus zu bleiben */
+  strollChance: 0.75,
+  /** Pause an jedem Ziel */
+  pauseMinMs: 1500,
+  pauseMaxMs: 5000,
+};
 
 export const RES_NAMES: Record<ResKey, string> = { wood: 'Holz', food: 'Nahrung', stone: 'Stein', gold: 'Gold' };
 
