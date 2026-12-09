@@ -13,7 +13,10 @@ import {
   IDLE,
   footprint,
   LEGACY_SAVE_KEY,
+  MARKET,
   QUESTS,
+  QUEST_INSERTS,
+  QUEST_VERSION,
   RES_NAMES,
   SAVE_KEY,
   START_LAYOUT,
@@ -30,7 +33,7 @@ import {
 } from './config';
 import { formatDuration } from './format';
 import { findPath, type Cell, type PathGrid } from './pathfinding';
-import type { BuildingData, BuildingType, Cost, GameEvent, GameState, ResKey, Task, TreeState, Vec2, Vec3, Villager } from './types';
+import type { BuildingData, BuildingType, Cost, GameEvent, GameState, ResKey, Task, TradeKey, TreeState, Vec2, Vec3, Villager } from './types';
 import { footprintCenter, tileCenter, worldToTile, type World } from './world';
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>;
@@ -66,7 +69,20 @@ function defaultStorage(): KeyValueStore | null {
 }
 
 function emptyState(): GameState {
-  return { v: 2, res: { ...START_RESOURCES }, xp: 0, level: 1, nextId: 1, buildings: [], paths: [], trees: {}, stats: { chop: 0, harvest: 0, mine: 0, path: 0, built: {} }, quest: 0 };
+  return {
+    v: 2,
+    res: { ...START_RESOURCES },
+    xp: 0,
+    level: 1,
+    nextId: 1,
+    buildings: [],
+    paths: [],
+    trees: {},
+    stats: { chop: 0, harvest: 0, mine: 0, path: 0, gold: 0, built: {} },
+    quest: 0,
+    qv: QUEST_VERSION,
+    surplus: {},
+  };
 }
 
 /** Neues Spiel mit dem Startdorf */
@@ -91,13 +107,26 @@ export function normalizeState(o: any): GameState | null {
     v: 2,
     res: { ...base.res, ...(o.res ?? {}) },
     trees: o.trees ?? {},
+    surplus: { ...(o.surplus ?? {}) },
     stats: { ...base.stats, ...(o.stats ?? {}), built: { ...(o.stats?.built ?? {}) } },
     buildings: o.buildings
       .filter((b: BuildingData) => b && b.type in BUILDINGS)
       .map((b: BuildingData) => ({ ...b, level: b.level ?? 1, rot: (((b.rot ?? 0) % 4) + 4) % 4 })),
   };
   if (o.v === 1) migrateFromV1(s);
+  else shiftQuests(s, o.qv ?? 1);
+  s.qv = QUEST_VERSION;
   return s;
+}
+
+/**
+ * Neue Aufgaben wurden in die Liste eingefügt: Die gespeicherte Nummer zeigt sonst auf die
+ * falsche Aufgabe. Wer schon weiter war, überspringt die neuen; wer genau an der Stelle steht,
+ * bekommt sie als Nächstes.
+ */
+function shiftQuests(s: GameState, from: number): void {
+  for (const ins of QUEST_INSERTS) if (from < ins.version && s.quest > ins.at) s.quest += ins.count;
+  s.quest = Math.min(s.quest, QUESTS.length);
 }
 
 /**
@@ -268,6 +297,25 @@ export class Game {
       .map((k) => `${(cost[k] ?? 0) - this.state.res[k]} ${RES_NAMES[k]}`)
       .join(', ');
   }
+  /* ---------------- Abfragen: Markt ---------------- */
+
+  /** Stufe des fertigen Marktes, 0 ohne Markt */
+  marketLevel(): number {
+    return bestLevel(this.state, 'markt');
+  }
+  /** Wie viel einer Ware man für 1 Gold hergibt (sell) oder bekommt (buy) */
+  rate(k: TradeKey, side: 'sell' | 'buy'): number {
+    return atLevel(MARKET[side][k], Math.max(1, this.marketLevel()));
+  }
+  /** Lässt sich so oft (je 1 Gold) verkaufen? */
+  canSell(k: TradeKey, lots = 1): boolean {
+    return this.marketLevel() > 0 && lots > 0 && this.state.res[k] >= lots * this.rate(k, 'sell');
+  }
+  /** Lässt sich so oft (je 1 Gold) kaufen, und passt die Ware ins Lager? */
+  canBuy(k: TradeKey, lots = 1): boolean {
+    return this.marketLevel() > 0 && lots > 0 && this.state.res.gold >= lots && this.state.res[k] + lots * this.rate(k, 'buy') <= this.capacity(k);
+  }
+
   /** Nahrungsverbrauch aller Bewohner pro Minute */
   foodPerMinute(): number {
     return this.villagers.length * FOOD.perVillagerPerMin;
@@ -373,7 +421,8 @@ export class Game {
     if (!this.fitsStorage(cost)) return { short: 'Lager zu klein', long: 'Dein Lager ist zu klein dafür. Baue es zuerst aus.' };
     if (!this.canAfford(cost)) {
       const m = this.missing(cost);
-      return { short: `Fehlt: ${m}`, long: `Dir fehlt: ${m}` };
+      const goldTip = this.state.res.gold < (cost.gold ?? 0) ? '. Gold bekommst du am Markt.' : '';
+      return { short: `Fehlt: ${m}`, long: `Dir fehlt: ${m}${goldTip}` };
     }
     return null;
   }
@@ -421,7 +470,7 @@ export class Game {
   tapTree(i: number): boolean {
     if (!this.treeAlive(i)) return this.toast('Hier wächst bald ein neuer Baum.');
     if (this.busyTrees.has(i)) return this.toast('Hier hackt schon jemand Holz.');
-    if (this.isFull('wood')) return this.fullHint('wood');
+    if (this.isFull('wood') && !this.marketLevel()) return this.fullHint('wood');
     if (!this.assign({ type: 'chop', tree: i })) return false;
     this.busyTrees.add(i);
     return true;
@@ -432,7 +481,7 @@ export class Game {
       return this.toast(`Felsen: Baue zuerst einen Steinbruch (ab Level ${BUILDINGS.steinbruch.level}), dann bauen deine Bewohner hier Stein ab.`);
     }
     if (this.busyRocks.has(i)) return this.toast('Hier arbeitet schon jemand.');
-    if (this.isFull('stone')) return this.fullHint('stone');
+    if (this.isFull('stone') && !this.marketLevel()) return this.fullHint('stone');
     if (!this.assign({ type: 'mine', rock: i })) return false;
     this.busyRocks.add(i);
     return true;
@@ -444,7 +493,7 @@ export class Game {
     if (!b) return false;
     if (b.type === 'feld' && b.done && this.fieldProgress(b) >= 1) {
       if (this.busyFields.has(id)) return this.toast('Hier wird schon geerntet.');
-      if (this.isFull('food')) return this.fullHint('food');
+      if (this.isFull('food') && !this.marketLevel()) return this.fullHint('food');
       if (!this.assign({ type: 'harvest', building: id })) return false;
       this.busyFields.add(id);
       return true;
@@ -485,6 +534,27 @@ export class Game {
     this.emit({ type: 'upgradeStarted', building: b });
     this.toast(`${BUILDINGS[b.type].name} wird auf Stufe ${b.level + 1} ausgebaut · ${formatDuration(next.time)}`);
     this.dispatchBuilders();
+    this.save();
+    return true;
+  }
+
+  /** Am Markt verkaufen: Jedes Mal gibt es 1 Gold */
+  sell(k: TradeKey, lots = 1): boolean {
+    if (!this.marketLevel()) return this.toast('Baue zuerst einen Markt.');
+    if (!this.canSell(k, lots)) return this.toast(`Dafür hast du nicht genug ${RES_NAMES[k]}.`);
+    this.state.res[k] -= lots * this.rate(k, 'sell');
+    this.earnGold(lots);
+    this.save();
+    return true;
+  }
+
+  /** Am Markt kaufen: Jedes Mal kostet es 1 Gold */
+  buy(k: TradeKey, lots = 1): boolean {
+    if (!this.marketLevel()) return this.toast('Baue zuerst einen Markt.');
+    if (lots <= 0 || this.state.res.gold < lots) return this.toast('Dafür hast du nicht genug Gold.');
+    if (!this.canBuy(k, lots)) return this.toast(`Dafür ist im Lager kein Platz mehr (${RES_NAMES[k]}).`);
+    this.state.res.gold -= lots;
+    this.state.res[k] += lots * this.rate(k, 'buy');
     this.save();
     return true;
   }
@@ -991,15 +1061,43 @@ export class Game {
     return false;
   }
 
-  /** Rohstoff einlagern, so weit Platz ist; gibt die eingelagerte Menge zurück */
-  private store(k: ResKey, n: number): number {
-    const gained = Math.max(0, Math.min(n, this.capacity(k) - this.state.res[k]));
-    this.state.res[k] += gained;
-    return gained;
+  /**
+   * Rohstoff einlagern, so weit Platz ist. Steht ein Markt, verkauft er den Rest gegen Gold;
+   * was noch kein ganzes Gold ergibt, merkt er sich für das nächste Mal.
+   */
+  private store(k: TradeKey, n: number): { stored: number; sold: number; gold: number } {
+    const stored = Math.max(0, Math.min(n, this.capacity(k) - this.state.res[k]));
+    this.state.res[k] += stored;
+    const sold = this.marketLevel() ? n - stored : 0;
+    if (sold <= 0) return { stored, sold: 0, gold: 0 };
+    const rate = this.rate(k, 'sell');
+    const total = (this.state.surplus[k] ?? 0) + sold;
+    const gold = Math.floor(total / rate);
+    this.state.surplus[k] = total - gold * rate;
+    this.earnGold(gold);
+    return { stored, sold, gold };
+  }
+
+  private earnGold(n: number): void {
+    this.state.res.gold += n;
+    this.state.stats.gold += n;
+  }
+
+  /** Zeigt über der Arbeitsstelle, was eingelagert und was verkauft wurde */
+  private showGain(k: TradeKey, r: { stored: number; sold: number; gold: number }, at: Vec3): void {
+    if (r.stored) this.emit({ type: 'float', text: `+${r.stored} ${RES_NAMES[k]}`, at });
+    if (!r.sold) return;
+    this.emit({ type: 'float', text: r.gold ? `+${r.gold} Gold` : `${r.sold} ${RES_NAMES[k]} verkauft`, at, delay: r.stored ? 200 : 0 });
+    const now = this.now();
+    if (now - this.lastFullToast > FULL_TOAST_MS) {
+      this.lastFullToast = now;
+      this.toast(`Lager voll (${RES_NAMES[k]}): Dein Markt verkauft den Überschuss gegen Gold.`);
+    }
   }
 
   private fullHint(k: ResKey): false {
-    return this.toast(`Dein Lager ist voll (${RES_NAMES[k]}). Baue es aus, damit mehr hineinpasst.`);
+    const market = this.state.level >= BUILDINGS.markt.level && !this.countOf('markt');
+    return this.toast(`Dein Lager ist voll (${RES_NAMES[k]}). Baue es aus, damit mehr hineinpasst${market ? ', oder baue einen Markt: Er verkauft den Überschuss.' : '.'}`);
   }
 
   private storageFull(k: ResKey, at: Vec3): void {
@@ -1019,32 +1117,32 @@ export class Game {
       const t = this.world.trees[task.tree];
       const c = tileCenter(t.x, t.z, this.size);
       const at = { x: c.x, y: 1.15, z: c.z };
-      const gained = this.store('wood', Math.round(YIELD.woodPerChop * this.bonus('saege', EFFECTS.sawWood)));
-      if (!gained) return this.storageFull('wood', at);
+      const r = this.store('wood', Math.round(YIELD.woodPerChop * this.bonus('saege', EFFECTS.sawWood)));
+      if (!r.stored && !r.sold) return this.storageFull('wood', at);
       s.w--;
       if (s.w <= 0) s.re = now + TIMING.regrowMs;
       this.state.stats.chop++;
       this.emit({ type: 'treeChanged', index: task.tree });
-      this.emit({ type: 'float', text: `+${gained} Holz`, at });
+      this.showGain('wood', r, at);
       this.gainXP(YIELD.xpChop, at, 380);
     } else if (task.type === 'mine') {
-      const r = this.world.rocks[task.rock];
-      const c = tileCenter(r.x, r.z, this.size);
+      const rock = this.world.rocks[task.rock];
+      const c = tileCenter(rock.x, rock.z, this.size);
       const at = { x: c.x, y: 0.9, z: c.z };
-      const gained = this.store('stone', this.stonePerTrip());
-      if (!gained) return this.storageFull('stone', at);
+      const r = this.store('stone', this.stonePerTrip());
+      if (!r.stored && !r.sold) return this.storageFull('stone', at);
       this.state.stats.mine++;
-      this.emit({ type: 'float', text: `+${gained} Stein`, at });
+      this.showGain('stone', r, at);
       this.gainXP(YIELD.xpMine, at, 380);
     } else {
       const b = this.getBuilding(task.building);
       if (!b) return;
       const at = this.labelAnchor(b);
-      const gained = this.store('food', Math.round(YIELD.foodPerHarvest * this.bonus('muehle', EFFECTS.millFood)));
-      if (!gained) return this.storageFull('food', at);
+      const r = this.store('food', Math.round(YIELD.foodPerHarvest * this.bonus('muehle', EFFECTS.millFood)));
+      if (!r.stored && !r.sold) return this.storageFull('food', at);
       b.planted = now;
       this.state.stats.harvest++;
-      this.emit({ type: 'float', text: `+${gained} Nahrung`, at });
+      this.showGain('food', r, at);
       this.gainXP(YIELD.xpHarvest, at, 380);
     }
     this.save();

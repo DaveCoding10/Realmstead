@@ -172,7 +172,89 @@ function fence(size: number): Group {
   return g;
 }
 
+/** Waren auf einer Theke: Äpfel, Kohl, Brot, Kürbis */
+const GOODS = ['#C0392B', '#6CA052', '#D9A55B', '#E08A2E'];
+
+/**
+ * Marktstand mit gestreifter Markise, Blick nach vorne (+z).
+ * Die Markise fällt nach vorne ab, die hinteren Pfosten sind deshalb höher.
+ */
+function stall(stripe: string, goods: number): Group {
+  const g = new Group();
+  const w = 0.7;
+  g.add(part(box(w - 0.04, 0.28, 0.26), '#8B5E3C', 0, 0.19, 0.08));
+  g.add(part(box(w, 0.03, 0.3), '#A87B4F', 0, 0.345, 0.08));
+  for (const [x, z, h] of [[-w / 2 + 0.03, 0.22, 0.6], [w / 2 - 0.03, 0.22, 0.6], [-w / 2 + 0.03, -0.2, 0.78], [w / 2 - 0.03, -0.2, 0.78]]) {
+    g.add(part(box(0.045, h, 0.045), '#6B4A2F', x, 0.05 + h / 2, z));
+  }
+  const awning = new Group();
+  awning.position.set(0, 0.76, 0.02);
+  awning.rotation.x = 0.38;
+  const n = 5;
+  for (let i = 0; i < n; i++) awning.add(part(box(w / n + 0.002, 0.025, 0.52), i % 2 ? '#F1E4C6' : stripe, -w / 2 + (w / n) * (i + 0.5), 0, 0));
+  g.add(awning);
+  for (let i = 0; i < goods; i++) {
+    const item = part(ico(0.055), GOODS[i % GOODS.length], -0.22 + i * 0.15, 0.4, 0.1 + (i % 2) * 0.05);
+    item.scale.y = 0.85;
+    g.add(item);
+  }
+  return g;
+}
+
+/** Sack aus Leinen */
+function sack(x: number, z: number): Mesh {
+  const m = part(ico(0.11), '#D8C8A0', x, 0.13, z);
+  m.scale.set(1, 1.25, 1);
+  return m;
+}
+
 const MAKERS: Partial<Record<BuildingType, Maker>> = {
+  markt(_info, level) {
+    const g = new Group();
+    // Gepflasterter Platz
+    g.add(part(box(1.86, 0.05, 1.86), '#B9A88A', 0, 0.025, 0));
+    // Zwei Stände hinten, ein dritter ab Stufe 2 vorne rechts (Blick nach links)
+    const a = stall('#B0413E', 3);
+    a.position.set(-0.47, 0.025, -0.48);
+    g.add(a);
+    const b = stall('#3F6FB0', 4);
+    b.position.set(0.47, 0.025, -0.48);
+    g.add(b);
+    if (level >= 2) {
+      const c = stall('#4F7A26', 2);
+      c.position.set(0.55, 0.025, 0.45);
+      c.rotation.y = -Math.PI / 2;
+      g.add(c);
+    }
+    // Fässer, Säcke und Kisten vorne links
+    g.add(part(cyl(0.11, 0.11, 0.26, 8), '#8B5A35', -0.72, 0.18, 0.42));
+    g.add(part(cyl(0.11, 0.11, 0.26, 8), '#7A4E2E', -0.5, 0.18, 0.62));
+    g.add(sack(-0.72, 0.68));
+    g.add(sack(-0.28, 0.72));
+    g.add(part(box(0.2, 0.18, 0.2), '#C79A5B', -0.3, 0.14, 0.4));
+    g.add(part(ico(0.05), GOODS[0], -0.3, 0.27, 0.4));
+    // Ab Stufe 3: Handelskarren mit Waren
+    if (level >= 3) {
+      const cart = new Group();
+      cart.position.set(0.05, 0.05, 0.55);
+      cart.rotation.y = 0.3;
+      cart.add(part(box(0.42, 0.1, 0.28), '#8B5E3C', 0, 0.2, 0));
+      for (const z of [-0.16, 0.16]) {
+        const wheel = part(cyl(0.12, 0.12, 0.04, 10), '#5B3A22', 0, 0.12, z);
+        wheel.rotation.x = Math.PI / 2;
+        cart.add(wheel);
+      }
+      const shaft = part(box(0.36, 0.03, 0.03), '#6B4A2F', -0.36, 0.17, 0);
+      shaft.rotation.z = 0.25;
+      cart.add(shaft);
+      cart.add(part(box(0.16, 0.12, 0.16), '#C79A5B', 0.08, 0.31, 0));
+      cart.add(part(ico(0.07), GOODS[3], -0.1, 0.3, 0.02));
+      g.add(cart);
+    }
+    // Wimpel in der Lücke zwischen den beiden hinteren Ständen
+    if (level >= 2) g.add(pennant(level, 0, -0.84));
+    return g;
+  },
   haus(_info, level) {
     const g = new Group();
     if (level >= 3) {
@@ -355,7 +437,7 @@ export function makeBuilding(type: BuildingType, level = 1): { model: Group; inf
 }
 
 /** Höhe des Baugerüsts je Gebäude; beim Aufwerten etwas höher, weil das Gebäude wächst */
-const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05 };
+const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95 };
 const SCAFFOLD_UPGRADE_EXTRA: Partial<Record<BuildingType, number>> = { haus: 0.4, feld: 0.15 };
 const scaffoldMat = new LineBasicMaterial({ color: '#4A3524' });
 

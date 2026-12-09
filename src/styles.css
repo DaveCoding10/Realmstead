@@ -714,3 +714,65 @@ body.moding .bottom {
   -webkit-user-select: none;
   user-select: none;
 }
+
+/* ---------- Markt: Handeln im Gebäude-Fenster ---------- */
+#info .body {
+  min-height: 0;
+  overflow: auto;
+}
+.trade {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto auto;
+  align-items: center;
+  gap: 6px 8px;
+  padding-top: 10px;
+  border-top: 1px solid #D8C3A0;
+}
+.trade > small {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.tname {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.tname > span {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+.tname b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.tname small {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.tbtn {
+  min-height: 44px;
+  padding: 0 10px;
+  gap: 3px;
+  font: 700 14px Inter, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.tbtn svg {
+  flex: none;
+}
+.tbtn.held {
+  background: #F3D58A;
+}
+.tbtn:disabled {
+  background: #EADFC8;
+  color: #A8987A;
+  border-color: #D3C2A2;
+}

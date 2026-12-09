@@ -2,10 +2,10 @@
  * Fenster und Leisten: Baumenü, Gebäude-Fenster mit Aufwertung, Menü,
  * Level-Aufstieg und die Leiste für den Bau- oder Wegemodus.
  */
-import { BUILDINGS, BUILD_ORDER, RES_NAMES, effectText, maxLevelOf } from '../game/config';
+import { BUILDINGS, BUILD_ORDER, RES_NAMES, TRADE_GOODS, effectText, maxLevelOf } from '../game/config';
 import { formatClock, formatDuration } from '../game/format';
 import type { Game } from '../game/game';
-import type { BuildingType, Cost, ResKey } from '../game/types';
+import type { BuildingType, Cost, ResKey, TradeKey } from '../game/types';
 import { byId } from './dom';
 import { buildingIcon, icon } from './icons';
 
@@ -80,22 +80,47 @@ export class BuildSheet {
 
 const progressBar = (p: number) => `<div class="pbar"><i style="width:${Math.round(p * 100)}%"></i></div>`;
 
+type TradeSide = 'sell' | 'buy';
+/** So lange gedrückt halten, bis der Markt immer weiter handelt */
+const HOLD_DELAY_MS = 400;
+/** Abstand der ersten Wiederholung; danach wird es schneller */
+const HOLD_REPEAT_MS = 160;
+const GOLD_COLOR = '#B8861C';
+
 /** Fenster zu einem Gebäude: was es kann, Baufortschritt und Aufwertung */
 export class InfoPanel {
   private readonly sheet = byId('info');
   private readonly body = byId('infoBody');
   private id = 0;
   private key = '';
+  /** Gerade gedrückter Handelsknopf */
+  private hold: { side: TradeSide; k: TradeKey; pointerId: number; timer: number; repeated: boolean } | null = null;
 
   constructor(
     private readonly game: Game,
     onMove: (id: number) => void,
     private readonly onClose: () => void = () => {},
   ) {
-    closable(this.sheet, onClose);
+    closable(this.sheet, () => {
+      this.endHold(undefined, false);
+      onClose();
+    });
+    // Handeln: Der Knopf wird beim Neuzeichnen ersetzt, deshalb zählt das Loslassen überall
+    this.body.addEventListener('pointerdown', (e) => {
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-trade]');
+      if (!btn || btn.disabled || e.button > 0) return;
+      this.startHold(btn.dataset.trade as TradeSide, btn.dataset.k as TradeKey, e.pointerId);
+    });
+    window.addEventListener('pointerup', (e) => this.endHold(e.pointerId, true));
+    window.addEventListener('pointercancel', (e) => this.endHold(e.pointerId, false));
+    window.addEventListener('blur', () => this.endHold(undefined, false));
     this.body.addEventListener('click', (e) => {
       const target = e.target as HTMLElement;
-      if (target.closest('#upBtn')) {
+      const tradeBtn = target.closest<HTMLButtonElement>('[data-trade]');
+      if (tradeBtn) {
+        // Mit der Tastatur (Enter, Leertaste) gibt es kein Drücken und Loslassen
+        if (e.detail === 0) this.trade(tradeBtn.dataset.trade as TradeSide, tradeBtn.dataset.k as TradeKey);
+      } else if (target.closest('#upBtn')) {
         this.game.upgradeBuilding(this.id);
         this.render();
       } else if (target.closest('#moveBtn')) {
@@ -127,8 +152,71 @@ export class InfoPanel {
 
   close(): void {
     if (this.sheet.hidden) return;
+    this.endHold(undefined, false);
     this.sheet.hidden = true;
     this.onClose();
+  }
+
+  /** Einmal handeln; false, wenn es gerade nicht geht */
+  private trade(side: TradeSide, k: TradeKey): boolean {
+    const g = this.game;
+    const ok = side === 'sell' ? g.canSell(k) && g.sell(k) : g.canBuy(k) && g.buy(k);
+    if (ok) this.render();
+    return ok;
+  }
+
+  private startHold(side: TradeSide, k: TradeKey, pointerId: number): void {
+    this.endHold(undefined, false);
+    const h = { side, k, pointerId, timer: 0, repeated: false };
+    let delay = HOLD_REPEAT_MS;
+    const tick = () => {
+      if (this.hold !== h) return;
+      if (!this.trade(side, k)) return this.endHold(undefined, false);
+      h.repeated = true;
+      delay = Math.max(40, delay * 0.85);
+      h.timer = window.setTimeout(tick, delay);
+    };
+    h.timer = window.setTimeout(tick, HOLD_DELAY_MS);
+    this.hold = h;
+    this.markHeld();
+  }
+
+  /** Loslassen: Ein kurzes Tippen handelt einmal, nach dem Gedrückthalten nicht noch einmal */
+  private endHold(pointerId: number | undefined, release: boolean): void {
+    const h = this.hold;
+    if (!h || (pointerId !== undefined && pointerId !== h.pointerId)) return;
+    window.clearTimeout(h.timer);
+    this.hold = null;
+    if (release && !h.repeated) this.trade(h.side, h.k);
+    this.markHeld();
+  }
+
+  private markHeld(): void {
+    for (const btn of this.body.querySelectorAll<HTMLButtonElement>('[data-trade]')) {
+      btn.classList.toggle('held', !!this.hold && btn.dataset.trade === this.hold.side && btn.dataset.k === this.hold.k);
+    }
+  }
+
+  /** Handelsknöpfe des Marktes: links verkaufen, rechts kaufen */
+  private tradeHtml(): string {
+    const g = this.game;
+    const s = g.state;
+    const coin = icon('gold', GOLD_COLOR, undefined, 16);
+    const rows = TRADE_GOODS.map((k) => {
+      const ware = icon(k, 'currentColor', undefined, 16);
+      const sell = g.rate(k, 'sell');
+      const buy = g.rate(k, 'buy');
+      const name = RES_NAMES[k];
+      return (
+        `<span class="tname">${ware}<span><b>${name}</b><small>${s.res[k]} / ${g.capacity(k)}</small></span></span>` +
+        `<button type="button" class="btn tbtn" data-trade="sell" data-k="${k}" ${g.canSell(k) ? '' : 'disabled'} aria-label="${sell} ${name} für 1 Gold verkaufen">${sell}${ware}→ 1${coin}</button>` +
+        `<button type="button" class="btn tbtn" data-trade="buy" data-k="${k}" ${g.canBuy(k) ? '' : 'disabled'} aria-label="1 Gold für ${buy} ${name} ausgeben">1${coin}→ ${buy}${ware}</button>`
+      );
+    }).join('');
+    return (
+      `<div class="trade"><small>Ware</small><small>Verkaufen</small><small>Kaufen</small>${rows}</div>` +
+      `<p class="muted">Du hast ${s.res.gold} Gold. Gedrückt halten, um mehrmals zu handeln. Ist das Lager voll, verkauft der Markt den Überschuss von selbst.</p>`
+    );
   }
 
   render(): void {
@@ -139,7 +227,7 @@ export class InfoPanel {
     const d = BUILDINGS[b.type];
     const s = g.state;
     const sec = (ms: number) => Math.ceil(ms / 1000);
-    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), s.res.wood, s.res.food, s.res.stone, s.level, g.activeBuilds()].join();
+    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel()].join();
     if (key === this.key) return;
     this.key = key;
 
@@ -158,6 +246,7 @@ export class InfoPanel {
       const text = p < 1 ? `Reif in ${formatClock(g.fieldRemainingMs(b, now))}` : g.isFieldBusy(b.id) ? 'Wird gerade geerntet.' : 'Reif! Tippe auf das Feld, um zu ernten.';
       parts.push(`<div class="stat">${text}</div>${progressBar(p)}`);
     }
+    if (b.type === 'markt' && b.done) parts.push(this.tradeHtml());
     if (b.type === 'lager') {
       const stock = (['wood', 'food', 'stone'] as ResKey[]).map((k) => `${RES_NAMES[k]} ${s.res[k]}/${g.capacity(k)}`).join(' · ');
       parts.push(`<div class="stock">Im Lager: ${stock}</div>`);
@@ -179,6 +268,7 @@ export class InfoPanel {
         `<button type="button" class="btn" id="rotBtn">${icon('rotate', '#2B1D12')}Drehen</button></div>`,
     );
     this.body.innerHTML = parts.join('');
+    this.markHeld();
   }
 }
 

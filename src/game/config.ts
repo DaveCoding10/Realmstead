@@ -4,7 +4,7 @@
  * ohne den Rest des Codes anzufassen.
  */
 import { formatDuration } from './format';
-import type { BuildingType, Cost, GameState, ResKey, Resources } from './types';
+import type { BuildingType, Cost, GameState, ResKey, Resources, TradeKey } from './types';
 
 /** Größe der Karte in Feldern (quadratisch) */
 export const MAP_SIZE = 28;
@@ -92,6 +92,20 @@ export const EFFECTS = {
   quarryStone: [4, 6],
 };
 
+/**
+ * Markt: Tauschkurse je Stufe (Index 0 = Stufe 1). Gehandelt wird immer um 1 Gold.
+ * Beim Kaufen bekommt man für 1 Gold weniger, als man beim Verkaufen dafür hergibt,
+ * sonst ließe sich Gold durch Hin- und Hertauschen vermehren.
+ */
+export const MARKET: { sell: Record<TradeKey, number[]>; buy: Record<TradeKey, number[]> } = {
+  /** So viel gibt man für 1 Gold her */
+  sell: { wood: [10, 8, 6], food: [10, 8, 6], stone: [5, 4, 3] },
+  /** So viel bekommt man für 1 Gold */
+  buy: { wood: [4, 5, 5], food: [4, 5, 5], stone: [2, 2, 2] },
+};
+/** Reihenfolge der Waren im Markt */
+export const TRADE_GOODS: TradeKey[] = ['wood', 'food', 'stone'];
+
 /** Wert für eine Stufe; über der letzten Stufe gilt der letzte Wert */
 export const atLevel = (values: number[], level: number): number => values[Math.max(0, Math.min(level, values.length) - 1)];
 
@@ -153,14 +167,14 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     name: 'Wohnhaus', w: 1, h: 1, cost: { wood: 30, food: 15 }, time: 45, level: 1, xp: 10, labelHeight: 1.1, labelRise: 0.3,
     upgrades: [
       { cost: { wood: 60, stone: 30, food: 20 }, time: 3 * MIN, level: 4, xp: 25 },
-      { cost: { wood: 150, stone: 100, food: 40 }, time: 10 * MIN, level: 7, xp: 50 },
+      { cost: { wood: 150, stone: 100, food: 40, gold: 15 }, time: 10 * MIN, level: 7, xp: 50 },
     ],
   },
   feld: {
     name: 'Feld', w: 2, h: 2, cost: { wood: 20 }, time: 20, level: 1, xp: 5, labelHeight: 0.55,
     upgrades: [
       { cost: { wood: 40 }, time: MIN, level: 3, xp: 10 },
-      { cost: { wood: 80, stone: 40 }, time: 4 * MIN, level: 6, xp: 25 },
+      { cost: { wood: 80, stone: 40, gold: 10 }, time: 4 * MIN, level: 6, xp: 25 },
     ],
   },
   lager: {
@@ -168,8 +182,8 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     upgrades: [
       { cost: { wood: 60 }, time: MIN, level: 2, xp: 15 },
       { cost: { wood: 120, stone: 40 }, time: 3 * MIN, level: 4, xp: 30 },
-      { cost: { wood: 200, stone: 120 }, time: 8 * MIN, level: 6, xp: 50 },
-      { cost: { wood: 350, stone: 250 }, time: 20 * MIN, level: 9, xp: 80 },
+      { cost: { wood: 200, stone: 120, gold: 20 }, time: 8 * MIN, level: 6, xp: 50 },
+      { cost: { wood: 350, stone: 250, gold: 60 }, time: 20 * MIN, level: 9, xp: 80 },
     ],
   },
   brunnen: {
@@ -182,21 +196,28 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   },
   muehle: {
     name: 'Mühle', w: 1, h: 1, cost: { wood: 60, food: 30 }, time: 2 * MIN, level: 3, xp: 20, labelHeight: 1.4, maxCount: 1,
-    upgrades: [{ cost: { wood: 200, stone: 120, food: 80 }, time: 10 * MIN, level: 8, xp: 45 }],
+    upgrades: [{ cost: { wood: 200, stone: 120, food: 80, gold: 30 }, time: 10 * MIN, level: 8, xp: 45 }],
   },
   steinbruch: {
     name: 'Steinbruch', w: 2, h: 2, cost: { wood: 100 }, time: 3 * MIN, level: 3, xp: 20, labelHeight: 1.0, maxCount: 1,
-    upgrades: [{ cost: { wood: 200, stone: 150 }, time: 10 * MIN, level: 8, xp: 45 }],
+    upgrades: [{ cost: { wood: 200, stone: 150, gold: 30 }, time: 10 * MIN, level: 8, xp: 45 }],
+  },
+  markt: {
+    name: 'Markt', w: 2, h: 2, cost: { wood: 100, stone: 30, food: 20 }, time: 3 * MIN, level: 4, xp: 30, labelHeight: 1.15, maxCount: 1,
+    upgrades: [
+      { cost: { wood: 160, stone: 80 }, time: 6 * MIN, level: 6, xp: 40 },
+      { cost: { wood: 260, stone: 160, gold: 40 }, time: 12 * MIN, level: 8, xp: 60 },
+    ],
   },
   kaserne: {
-    name: 'Kaserne', w: 2, h: 2, cost: { wood: 300, stone: 200 }, time: 45 * MIN, level: 10, xp: 60, labelHeight: 1.2, maxCount: 1,
+    name: 'Kaserne', w: 2, h: 2, cost: { wood: 300, stone: 200, gold: 100 }, time: 45 * MIN, level: 10, xp: 60, labelHeight: 1.2, maxCount: 1,
     upgrades: [],
     comingSoon: true,
   },
 };
 
 /** Reihenfolge im Baumenü */
-export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'kaserne'];
+export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'markt', 'kaserne'];
 
 export const maxLevelOf = (type: BuildingType): number => BUILDINGS[type].upgrades.length + 1;
 
@@ -218,6 +239,10 @@ export function effectText(type: BuildingType, level: number): string {
       return `+${pct(atLevel(EFFECTS.millFood, level))} % Nahrung pro Ernte`;
     case 'steinbruch':
       return `Bewohner bauen an den Felsen ${atLevel(EFFECTS.quarryStone, level)} Stein pro Gang ab`;
+    case 'markt': {
+      const r = (k: TradeKey) => atLevel(MARKET.sell[k], level);
+      return `1 Gold für ${r('wood')} Holz, ${r('food')} Nahrung oder ${r('stone')} Stein`;
+    }
     case 'kaserne':
       return 'Soldaten für Angriffe ausbilden';
   }
@@ -283,6 +308,8 @@ export const QUESTS: QuestDef[] = [
   { title: 'Baue eine Mühle', tip: 'Die Mühle bringt mehr Nahrung pro Ernte.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'muehle') },
   { title: 'Werte ein Feld auf Stufe 2 auf', tip: 'Tippe auf ein Feld, das gerade wächst, und dann auf „Aufwerten“.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'feld', 2) },
   reachLevel(4, 20),
+  { title: 'Baue einen Markt', tip: 'Am Markt tauschst du Holz, Nahrung und Stein gegen Gold. Gold brauchst du für die großen Aufwertungen.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'markt') },
+  { title: 'Verdiene 15 Gold', tip: 'Tippe auf den Markt und verkaufe, was du übrig hast. Ist das Lager voll, verkauft der Markt den Rest von selbst.', goal: 15, xp: 30, progress: (s) => s.stats.gold },
   { title: 'Werte ein Wohnhaus auf Stufe 2 auf', tip: 'Ein größeres Haus bringt einen weiteren Bewohner.', goal: 1, xp: 40, progress: (s) => builtCount(s, 'haus', 2) },
   { title: 'Baue das Lager auf Stufe 3 aus', tip: 'Für größere Bauten brauchst du mehr Platz im Lager.', goal: 3, xp: 40, progress: (s) => bestLevel(s, 'lager') },
   { title: 'Habe 4 Felder', tip: 'Mehr Bewohner brauchen mehr Felder.', goal: 4, xp: 30, progress: (s) => builtCount(s, 'feld') },
@@ -303,3 +330,15 @@ export const QUESTS: QuestDef[] = [
   { title: 'Baue das Lager auf Stufe 5 aus', tip: 'Das größte Lager des Reiches.', goal: 5, xp: 100, progress: (s) => bestLevel(s, 'lager') },
   reachLevel(10, 0, 'Mit Level 10 öffnet sich bald die Weltkarte.'),
 ];
+
+/**
+ * Aufgaben, die nachträglich in die Liste eingefügt wurden: ab welchem Stand der Liste,
+ * an welcher Stelle und wie viele. Gespeichert wird nur die Nummer der aktuellen Aufgabe,
+ * deshalb rechnet normalizeState ältere Spielstände damit um.
+ */
+export const QUEST_INSERTS: { version: number; at: number; count: number }[] = [
+  // Version 0.0.5: Markt bauen, Gold verdienen (direkt nach „Erreiche Level 4“)
+  { version: 2, at: 17, count: 2 },
+];
+/** Aktueller Stand der Aufgabenliste */
+export const QUEST_VERSION = QUEST_INSERTS.reduce((v, ins) => Math.max(v, ins.version), 1);
