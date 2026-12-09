@@ -18,6 +18,11 @@ schaut immer schräg von oben auf das Dorf.
   Werte das Lager auf, um mehr zu horten (bis 1200).
 - **Aufwerten:** Tippe im Dorf auf ein Gebäude. Ein Wohnhaus auf Stufe 2 bringt mehr Bewohner,
   ein besseres Feld wächst schneller, Sägewerk, Brunnen, Mühle und Steinbruch werden stärker.
+- **Markt und Gold:** Ab Level 4 gibt es den Markt. Tippe darauf und tausche Holz, Nahrung und
+  Stein gegen Gold oder Gold gegen Waren. Kurz tippen handelt einmal, gedrückt halten immer
+  weiter. Ist das Lager voll, verkauft der Markt den Überschuss von selbst, statt dass er verloren
+  geht. Gold brauchst du für die großen Aufwertungen ab Level 6 (und später für die Kaserne).
+  Ein ausgebauter Markt zahlt bessere Preise.
 - **Wegfindung:** Bewohner laufen um Häuser, Bäume und Wasser herum und nehmen gern die Wege,
   weil sie dort schneller sind. Wer nichts zu tun hat, spaziert gemütlich über die Wege des
   Dorfes; wer zur Arbeit geht (Baum, Feld, Felsen), läuft zügig.
@@ -105,6 +110,7 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Kosten, Bauzeit und Stufen jedes Gebäudes | `BUILDINGS` |
 | Was eine Stufe bringt (Bewohner, Lagerplatz, Wachstum …) | `EFFECTS` |
 | Arbeits- und Laufzeiten | `TIMING` |
+| Preise am Markt je Stufe | `MARKET` |
 | Ertrag pro Arbeit und Erfahrung pro Arbeit | `YIELD` |
 | Verbrauch an Nahrung, Hunger | `FOOD` |
 | Aufgaben bis Level 10 | `QUESTS` |
@@ -129,6 +135,10 @@ wird nur verbraucht, solange das Spiel offen ist.
 und bekommt das neue Lager dazu; die Erfahrung beginnt am Anfang dieses Levels. Auch ein Stand
 aus dem ersten Browser-Prototyp funktioniert noch.
 
+Gespeichert wird nur die Nummer der aktuellen Aufgabe. Wer neue Aufgaben mitten in die Liste
+einfügt, trägt sie in `QUEST_INSERTS` (`config.ts`) ein, damit alte Spielstände weiter auf die
+richtige Aufgabe zeigen.
+
 ## Fahrplan
 
 - [x] Prototyp im Browser: Startdorf, Holz, Felder, Häuser, Wege, Level, Aufgaben
@@ -137,7 +147,8 @@ aus dem ersten Browser-Prototyp funktioniert noch.
 - [x] Gebäude aufwerten, Wegfindung, Aufgaben bis Level 10, langsameres Leveln
 - [x] Sichtbare Baumeister, Gebäude und Wege verschieben, Markierungen, Spaziergänge
 - [x] Gebäude gedrückt halten zum Verschieben, Gebäude drehen, ruhigeres Gehtempo
-- [ ] Mehr Gebäude: Markt, Schmiede, Bäckerei
+- [x] Markt und Gold: handeln, Überschuss verkaufen, Gold für große Aufwertungen
+- [ ] Mehr Gebäude: Bäckerei und Schmiede
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik
 - [ ] Weltkarte mit computergesteuerten Völkern, Kaserne und Angriffe

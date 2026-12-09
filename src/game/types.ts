@@ -2,8 +2,10 @@
 export type ResKey = 'wood' | 'food' | 'stone' | 'gold';
 export type Resources = Record<ResKey, number>;
 export type Cost = Partial<Resources>;
+/** Waren, die man am Markt gegen Gold handeln kann */
+export type TradeKey = Exclude<ResKey, 'gold'>;
 
-export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'kaserne';
+export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'markt' | 'kaserne';
 
 /** Punkt auf dem Boden (Welt-Koordinaten, 1 Einheit = 1 Feld) */
 export interface Vec2 {
@@ -50,6 +52,8 @@ export interface Stats {
   harvest: number;
   mine: number;
   path: number;
+  /** Am Markt verdientes Gold */
+  gold: number;
   built: Partial<Record<BuildingType, number>>;
 }
 
@@ -64,7 +68,12 @@ export interface GameState {
   paths: [number, number][];
   trees: Record<number, TreeState>;
   stats: Stats;
+  /** Nummer der aktuellen Aufgabe in QUESTS */
   quest: number;
+  /** Stand der Aufgabenliste, zu dem `quest` passt (siehe QUEST_INSERTS) */
+  qv: number;
+  /** Überschuss, den der Markt schon angenommen hat, der aber noch kein ganzes Gold ergibt */
+  surplus: Partial<Record<TradeKey, number>>;
 }
 
 export type Task =

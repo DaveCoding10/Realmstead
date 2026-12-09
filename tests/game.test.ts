@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BUILDINGS, EFFECTS, FOOD, IDLE, LEGACY_SAVE_KEY, QUESTS, SAVE_KEY, START_RESOURCES, TIMING, XP_LEVELS, YIELD } from '../src/game/config';
+import { BUILDINGS, EFFECTS, FOOD, IDLE, LEGACY_SAVE_KEY, MARKET, QUESTS, QUEST_INSERTS, QUEST_VERSION, SAVE_KEY, START_RESOURCES, TIMING, TRADE_GOODS, XP_LEVELS, YIELD } from '../src/game/config';
 import { formatClock, formatDuration } from '../src/game/format';
 import { Game } from '../src/game/game';
 import { mulberry32 } from '../src/game/rng';
@@ -264,7 +264,7 @@ describe('Lager', () => {
     g.state.level = 7;
     const haus = byType(g, 'haus');
     haus.level = 2;
-    Object.assign(g.state.res, { wood: 150, stone: 100, food: 40 });
+    Object.assign(g.state.res, { wood: 150, stone: 100, food: 40, gold: 15 });
     expect(g.upgradeBlocker(haus)).toBeNull();
     g.state.buildings = g.state.buildings.filter((b) => b.type !== 'lager');
     expect(g.upgradeBlocker(haus)?.short).toBe('Lager zu klein');
@@ -400,6 +400,147 @@ describe('Stein', () => {
   });
 });
 
+/** Fertigen Markt aufstellen (ab Level 4) */
+function withMarket(g: Game, level = 1): BuildingData {
+  g.state.level = Math.max(g.state.level, BUILDINGS.markt.level);
+  Object.assign(g.state.res, { wood: 200, stone: 100, food: 100 });
+  expect(g.placeBuilding('markt', ...freeSpot(g, 'markt'))).toBe(true);
+  run(g, BUILDINGS.markt.time + 1);
+  const m = byType(g, 'markt');
+  expect(m.done).toBe(true);
+  m.level = level;
+  return m;
+}
+
+describe('Markt', () => {
+  it('gibt es ab Level 4 und nur einmal', () => {
+    const g = newGame();
+    g.state.level = 3;
+    expect(g.buildBlocker('markt')?.short).toBe('ab Level 4');
+    withMarket(g);
+    expect(g.marketLevel()).toBe(1);
+    expect(g.buildBlocker('markt')?.short).toBe('Schon vorhanden');
+  });
+
+  it('ohne fertigen Markt lässt sich nicht handeln', () => {
+    const g = newGame();
+    g.state.res.wood = 100;
+    expect(g.canSell('wood')).toBe(false);
+    expect(g.sell('wood')).toBe(false);
+    expect(toasts().at(-1)).toContain('Markt');
+    expect(g.state.res.wood).toBe(100);
+  });
+
+  it('verkaufen bringt Gold, kaufen kostet Gold', () => {
+    const g = newGame();
+    withMarket(g);
+    Object.assign(g.state.res, { wood: 25, stone: 0, gold: 0 });
+    expect(g.sell('wood', 2)).toBe(true);
+    expect(g.state.res.wood).toBe(25 - 2 * MARKET.sell.wood[0]);
+    expect(g.state.res.gold).toBe(2);
+    expect(g.state.stats.gold).toBe(2);
+    expect(g.sell('wood')).toBe(false);
+    expect(toasts().at(-1)).toContain('nicht genug Holz');
+    expect(g.buy('stone')).toBe(true);
+    expect(g.state.res.stone).toBe(MARKET.buy.stone[0]);
+    expect(g.state.res.gold).toBe(1);
+    // Gekauftes zählt nicht als verdientes Gold
+    expect(g.state.stats.gold).toBe(2);
+  });
+
+  it('kaufen geht nur mit Gold und wenn die Ware ins Lager passt', () => {
+    const g = newGame();
+    withMarket(g);
+    g.state.res.gold = 0;
+    expect(g.buy('food')).toBe(false);
+    expect(toasts().at(-1)).toContain('nicht genug Gold');
+    g.state.res.gold = 5;
+    g.state.res.food = g.capacity('food') - 1;
+    expect(g.canBuy('food')).toBe(false);
+    expect(g.buy('food')).toBe(false);
+    expect(toasts().at(-1)).toContain('kein Platz');
+    expect(g.state.res.gold).toBe(5);
+  });
+
+  it('eine höhere Stufe hat bessere Kurse', () => {
+    const g = newGame();
+    const m = withMarket(g);
+    const first = TRADE_GOODS.map((k) => g.rate(k, 'sell'));
+    m.level = 3;
+    TRADE_GOODS.forEach((k, i) => expect(g.rate(k, 'sell')).toBeLessThan(first[i]));
+  });
+
+  it('durch Hin- und Hertauschen lässt sich kein Gold vermehren', () => {
+    for (const k of TRADE_GOODS) {
+      MARKET.sell[k].forEach((sell, i) => expect(MARKET.buy[k][i], `${k} Stufe ${i + 1}`).toBeLessThan(sell));
+    }
+  });
+
+  it('bei vollem Lager verkauft der Markt den Überschuss', () => {
+    const g = newGame();
+    withMarket(g);
+    g.state.res.gold = 0;
+    g.state.res.wood = g.capacity('wood');
+    // Mit Markt gehen die Bewohner auch bei vollem Lager los
+    expect(g.tapTree(treeAt(NEAR[0]))).toBe(true);
+    run(g, 8);
+    expect(g.state.res.wood).toBe(g.capacity('wood'));
+    expect(g.state.stats.chop).toBe(1);
+    // 5 Holz ergeben noch kein ganzes Gold, der Markt merkt sich den Rest
+    expect(g.state.res.gold).toBe(0);
+    expect(g.state.surplus.wood).toBe(YIELD.woodPerChop);
+    expect(events.some((e) => e.type === 'float' && e.text === '5 Holz verkauft')).toBe(true);
+    expect(toasts().some((t) => t.includes('verkauft den Überschuss'))).toBe(true);
+    expect(g.tapTree(treeAt(NEAR[0]))).toBe(true);
+    run(g, 8);
+    expect(g.state.res.gold).toBe(1);
+    expect(g.state.stats.gold).toBe(1);
+    expect(g.state.surplus.wood).toBe(0);
+    expect(events.some((e) => e.type === 'float' && e.text === '+1 Gold')).toBe(true);
+  });
+
+  it('ist das Lager fast voll, wird nur der Rest verkauft', () => {
+    const g = newGame();
+    withMarket(g);
+    g.state.res.wood = g.capacity('wood') - 2;
+    g.tapTree(treeAt(NEAR[0]));
+    run(g, 8);
+    expect(g.state.res.wood).toBe(g.capacity('wood'));
+    expect(g.state.surplus.wood).toBe(YIELD.woodPerChop - 2);
+  });
+
+  it('ohne Markt nennt der Hinweis bei vollem Lager den Markt', () => {
+    const g = newGame();
+    g.state.level = BUILDINGS.markt.level;
+    g.state.res.wood = g.capacity('wood');
+    expect(g.tapTree(nearTree())).toBe(false);
+    expect(toasts().at(-1)).toContain('baue einen Markt');
+  });
+
+  it('große Aufwertungen kosten Gold, der Hinweis nennt den Markt', () => {
+    const g = newGame();
+    g.state.level = 6;
+    const lager = byType(g, 'lager');
+    lager.level = 3;
+    const next = g.nextUpgrade(lager)!;
+    expect(next.cost.gold).toBeGreaterThan(0);
+    Object.assign(g.state.res, { wood: next.cost.wood, stone: next.cost.stone, gold: 0 });
+    expect(g.upgradeBlocker(lager)?.long).toContain('Gold bekommst du am Markt');
+    g.state.res.gold = next.cost.gold!;
+    expect(g.upgradeBlocker(lager)).toBeNull();
+  });
+
+  it('die Aufgaben zum Markt kommen direkt nach Level 4', () => {
+    const at = QUEST_INSERTS[0].at;
+    expect(QUESTS[at - 1].title).toBe('Erreiche Level 4');
+    expect(QUESTS[at].title).toBe('Baue einen Markt');
+    expect(QUESTS[at + 1].title).toBe('Verdiene 15 Gold');
+    const g = newGame();
+    g.state.stats.gold = 15;
+    expect(QUESTS[at + 1].progress(g.state)).toBe(15);
+  });
+});
+
 describe('Wege', () => {
   it('kosten 1 Holz und lassen sich wieder entfernen', () => {
     const g = newGame();
@@ -451,7 +592,13 @@ describe('Erfahrung und Aufgaben', () => {
     for (const [type, d] of Object.entries(BUILDINGS)) {
       const items = [{ cost: d.cost, level: d.level, cap: EFFECTS.storage[lagerAt(d.level) - 1] }];
       d.upgrades.forEach((u, i) => items.push({ cost: u.cost, level: u.level, cap: type === 'lager' ? EFFECTS.storage[i] : EFFECTS.storage[lagerAt(u.level) - 1] }));
-      for (const it of items) for (const v of Object.values(it.cost)) expect(v, `${type} ab Level ${it.level}`).toBeLessThanOrEqual(it.cap);
+      for (const it of items) {
+        for (const [k, v] of Object.entries(it.cost)) {
+          // Gold hat keine Obergrenze, kann aber erst mit dem Markt verdient werden
+          if (k === 'gold') expect(it.level, `${type}: Gold vor dem Markt`).toBeGreaterThan(BUILDINGS.markt.level);
+          else expect(v, `${type} ab Level ${it.level}`).toBeLessThanOrEqual(it.cap);
+        }
+      }
     }
   });
 });
@@ -769,6 +916,31 @@ describe('Speichern und Laden', () => {
     expect([lager.x, lager.z, lager.done, lager.level]).toEqual([11, 15, true, 1]);
     expect(g.buildingIdAt(11, 15)).toBe(lager.id);
     expect(g.capacity('wood')).toBe(EFFECTS.storage[0]);
+  });
+
+  it('Spielstände von vor dem Markt zeigen weiter auf die richtige Aufgabe', () => {
+    const at = QUEST_INSERTS[0].at;
+    const load = (quest: number, qv?: number) => {
+      const old: any = { ...newGame().state, quest };
+      delete old.qv;
+      delete old.surplus;
+      delete old.stats.gold;
+      if (qv !== undefined) old.qv = qv;
+      storage.setItem(SAVE_KEY, JSON.stringify(old));
+      return newGame();
+    };
+    // Vor der Einfügestelle ändert sich nichts
+    expect(load(5).state.quest).toBe(5);
+    // Genau an der Stelle: Die neuen Aufgaben kommen als Nächstes
+    expect(load(at).currentQuest()?.title).toBe('Baue einen Markt');
+    // Schon weiter: dieselbe Aufgabe wie vorher
+    const later = load(at + 1);
+    expect(later.currentQuest()?.title).toBe('Baue das Lager auf Stufe 3 aus');
+    expect(later.state.qv).toBe(QUEST_VERSION);
+    expect(later.state.stats.gold).toBe(0);
+    expect(later.state.surplus).toEqual({});
+    // Ein neuer Spielstand wird nicht noch einmal verschoben
+    expect(load(at + 3, QUEST_VERSION).state.quest).toBe(at + 3);
   });
 
   it('übernimmt den Spielstand aus dem ersten Prototyp', () => {

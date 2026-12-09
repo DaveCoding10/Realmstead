@@ -35,6 +35,10 @@ export function buildingIcon(type: BuildingType): string {
     // Kisten und ein Fass
     return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="13" width="10" height="10" fill="#C89B5E" stroke="#6B4A2F" stroke-width="1.5"/><rect x="8" y="5" width="9" height="8" fill="#D9B07A" stroke="#6B4A2F" stroke-width="1.5"/><path d="M3 18h10M12.5 9h4.5" stroke="#6B4A2F" stroke-width="1.2"/><rect x="15" y="13" width="9" height="10" rx="3" fill="#8A5A34" stroke="#6B4A2F" stroke-width="1.5"/><path d="M15 16.5h9M15 19.5h9" stroke="#4A3423" stroke-width="1.2"/></svg>';
   }
+  if (type === 'markt') {
+    // Marktstand mit gestreifter Markise und Waren
+    return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="15" width="18" height="9" fill="#C89B5E" stroke="#6B4A2F" stroke-width="1.5"/><path d="M3 12l3-7h4l-1.5 7z" fill="#B0413E"/><path d="M8.5 12l1.5-7h4v7z" fill="#F1E4C6"/><path d="M14 12V5h4l1.5 7z" fill="#B0413E"/><path d="M19.5 12L18 5h4l3 7z" fill="#F1E4C6"/><path d="M3 12l3-7h16l3 7z" fill="none" stroke="#6B4A2F" stroke-width="1.5" stroke-linejoin="round"/><circle cx="9" cy="14" r="2" fill="#C0392B"/><circle cx="14" cy="14" r="2" fill="#6CA052"/><circle cx="19" cy="14" r="2" fill="#E08A2E"/></svg>';
+  }
   if (type === 'steinbruch') {
     // Steinbrocken
     return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M3 23l3-8 6-3 4 4-1 7z" fill="#A9A49A" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/><path d="M14 23l2-9 5-4 4 5v8z" fill="#8E897F" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/><path d="M9 6l4-2 3 3-2 3h-4z" fill="#C2BDB2" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/></svg>';
