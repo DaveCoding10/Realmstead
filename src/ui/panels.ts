@@ -2,7 +2,7 @@
  * Fenster und Leisten: Baumenü, Gebäude-Fenster mit Aufwertung, Menü,
  * Level-Aufstieg und die Leiste für den Bau- oder Wegemodus.
  */
-import { BAKERY, BUILDINGS, BUILD_ORDER, FOOD, RES_NAMES, TRADE_GOODS, effectText, maxLevelOf } from '../game/config';
+import { BAKERY, BUILDINGS, BUILD_ORDER, FOOD, RES_NAMES, TRADE_GOODS, effectText, limitFor, maxLevelOf } from '../game/config';
 import { formatClock, formatDuration } from '../game/format';
 import type { Game } from '../game/game';
 import type { BuildingType, Cost, ResKey, TradeKey } from '../game/types';
@@ -72,7 +72,8 @@ export class BuildSheet {
       const d = BUILDINGS[type];
       const blocker = g.buildBlocker(type);
       const status = !blocker ? 'Bauen' : blocker.short.startsWith('ab Level') ? `${icon('lock', '#5C4632')}${blocker.short}` : blocker.short;
-      const once = d.maxCount === 1 ? ' · nur einmal' : '';
+      const limit = limitFor(type, s.level);
+      const once = d.maxCount === 1 ? ' · nur einmal' : limit !== undefined ? ` · ${g.countOf(type)} von ${limit}` : '';
       const meta = d.comingSoon ? '' : `<small>${costText(d.cost)} · ${formatDuration(g.buildSeconds(d.time))}${once}</small>`;
       return `<button type="button" class="item" data-type="${type}" ${blocker ? 'disabled' : ''}><span class="ic">${buildingIcon(type)}</span><span class="tx"><b>${d.name}</b><small>${effectText(type, 1)}</small>${meta}</span><span class="st">${status}</span></button>`;
     }).join('');
@@ -94,6 +95,9 @@ export class InfoPanel {
   private readonly body = byId('infoBody');
   private id = 0;
   private key = '';
+  /** Erstes Tippen auf „Abreißen“: Ein zweites Tippen bestätigt */
+  private armed = false;
+  private armTimer = 0;
   /** Gerade gedrückter Handelsknopf */
   private hold: { side: TradeSide; k: TradeKey; pointerId: number; timer: number; repeated: boolean } | null = null;
 
@@ -130,6 +134,8 @@ export class InfoPanel {
         onMove(id);
       } else if (target.closest('#rotBtn')) {
         this.game.rotateBuilding(this.id);
+      } else if (target.closest('#demoBtn')) {
+        this.demolish();
       }
     });
   }
@@ -145,6 +151,7 @@ export class InfoPanel {
 
   open(id: number): void {
     this.id = id;
+    this.disarm();
     this.key = '';
     this.render();
     this.sheet.hidden = false;
@@ -153,9 +160,34 @@ export class InfoPanel {
 
   close(): void {
     if (this.sheet.hidden) return;
+    this.disarm();
     this.endHold(undefined, false);
     this.sheet.hidden = true;
     this.onClose();
+  }
+
+  /** Abreißen: Das erste Tippen fragt nach, das zweite reißt ab */
+  private demolish(): void {
+    if (!this.armed) {
+      this.armed = true;
+      // Nach ein paar Sekunden ohne zweites Tippen wieder entschärfen
+      this.armTimer = window.setTimeout(() => {
+        this.disarm();
+        this.render();
+      }, 4000);
+      this.key = '';
+      this.render();
+      return;
+    }
+    this.disarm();
+    if (this.game.demolish(this.id)) this.close();
+    else this.render();
+  }
+
+  private disarm(): void {
+    window.clearTimeout(this.armTimer);
+    this.armed = false;
+    this.key = '';
   }
 
   /** Einmal handeln; false, wenn es gerade nicht geht */
@@ -220,6 +252,25 @@ export class InfoPanel {
     );
   }
 
+  /** Knopf zum Abreißen; beim ersten Tippen mit Rückfrage und dem, was man zurückbekommt */
+  private demolishHtml(): string {
+    const g = this.game;
+    const b = g.getBuilding(this.id);
+    if (!b) return '';
+    const blocker = g.demolishBlocker(b);
+    const verb = b.done ? 'Abreißen' : 'Bau abbrechen';
+    if (blocker) return `<button type="button" class="btn quiet" id="demoBtn" disabled title="${blocker.long}">${blocker.short}</button>`;
+    if (!this.armed) return `<button type="button" class="btn quiet" id="demoBtn">${icon('close', '#2B1D12')}${verb}</button>`;
+    const refund = g.refundOf(b);
+    const back = Object.keys(refund).length ? `Du bekommst ${costText(refund)} zurück` : 'Du bekommst nichts zurück';
+    const people = b.type === 'haus' && b.done ? g.residentsOf(b) : 0;
+    const extra = people === 1 ? ' Der Bewohner zieht fort.' : people ? ` Die ${people} Bewohner ziehen fort.` : '';
+    return (
+      `<button type="button" class="btn danger" id="demoBtn">${b.done ? 'Wirklich abreißen?' : 'Wirklich abbrechen?'} Nochmal tippen</button>` +
+      `<p class="muted">${back}${b.done ? ' (die Hälfte der Kosten)' : ''}.${extra}</p>`
+    );
+  }
+
   render(): void {
     const g = this.game;
     const b = g.getBuilding(this.id);
@@ -228,7 +279,7 @@ export class InfoPanel {
     const d = BUILDINGS[b.type];
     const s = g.state;
     const sec = (ms: number) => Math.ceil(ms / 1000);
-    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel()].join();
+    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel()].join();
     if (key === this.key) return;
     this.key = key;
 
@@ -261,7 +312,9 @@ export class InfoPanel {
     if (b.done && b.type === 'haus') {
       const away = b.away ?? 0;
       const people = g.residentsOf(b);
+      const home = g.insideCount(b.id);
       let text = `Hier ${people === 1 ? 'wohnt 1 Bewohner' : `wohnen ${people} Bewohner`}.`;
+      if (home) text += home === people ? (people === 1 ? ' Er ist gerade zu Hause.' : ' Alle sind gerade zu Hause.') : ` ${home} ${home === 1 ? 'ist' : 'sind'} gerade zu Hause.`;
       if (away) text += ` ${away === 1 ? 'Einer ist' : `${away} sind`} vor Hunger fortgezogen und ${away === 1 ? 'kommt' : 'kommen'} zurück, sobald ${FOOD.returnFood} Nahrung im Lager sind.`;
       parts.push(`<div class="stat">${text}</div>`);
     }
@@ -286,6 +339,7 @@ export class InfoPanel {
       `<div class="row2"><button type="button" class="btn" id="infoMove">${icon('move', '#2B1D12')}Verschieben</button>` +
         `<button type="button" class="btn" id="rotBtn">${icon('rotate', '#2B1D12')}Drehen</button></div>`,
     );
+    parts.push(this.demolishHtml());
     this.body.innerHTML = parts.join('');
     this.markHeld();
   }
