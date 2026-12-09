@@ -1,0 +1,98 @@
+/*
+ * Gesten auf dem Spielfeld: Tippen, Ziehen zum Verschieben,
+ * zwei Finger oder Mausrad zum Zoomen. Was ein Tippen bedeutet,
+ * entscheidet main.ts über die übergebenen Handler.
+ */
+import type { CameraRig } from '../render/scene';
+
+export interface PointerHandlers {
+  /** Kurzes Antippen ohne Verschieben */
+  tap(clientX: number, clientY: number): void;
+  /** Beginn einer Ziehbewegung; true = die Geste malt (z. B. Wege) statt die Karte zu verschieben */
+  paintStart?(clientX: number, clientY: number): boolean;
+  paintMove?(clientX: number, clientY: number): void;
+  /** Maus bewegt sich ohne gedrückte Taste */
+  hover?(clientX: number, clientY: number): void;
+}
+
+/** Ab so vielen Pixeln Bewegung gilt ein Tippen als Ziehen */
+const TAP_SLOP_PX = 8;
+
+interface Drag {
+  sx: number;
+  sy: number;
+  moved: boolean;
+  painting: boolean;
+  start: { x: number; z: number } | null;
+}
+
+export class Controls {
+  private readonly pointers = new Map<number, { x: number; y: number }>();
+  private drag: Drag | null = null;
+  private pinch: { d0: number; z0: number } | null = null;
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly rig: CameraRig,
+    private readonly handlers: PointerHandlers,
+  ) {
+    canvas.addEventListener('pointerdown', this.onDown);
+    canvas.addEventListener('pointermove', this.onMove);
+    canvas.addEventListener('pointerup', this.onUp);
+    canvas.addEventListener('pointercancel', this.onUp);
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('wheel', this.onWheel, { passive: false });
+  }
+
+  private readonly onDown = (e: PointerEvent): void => {
+    this.canvas.setPointerCapture(e.pointerId);
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.pointers.size === 1) {
+      const painting = this.handlers.paintStart?.(e.clientX, e.clientY) ?? false;
+      const g = painting ? null : this.rig.groundAt(e.clientX, e.clientY);
+      this.drag = { sx: e.clientX, sy: e.clientY, moved: false, painting, start: g ? { x: g.x, z: g.z } : null };
+    } else if (this.pointers.size === 2) {
+      this.drag = null;
+      const [a, b] = [...this.pointers.values()];
+      this.pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, z0: this.rig.zoom };
+    }
+  };
+
+  private readonly onMove = (e: PointerEvent): void => {
+    if (!this.pointers.has(e.pointerId)) {
+      if (e.pointerType === 'mouse') this.handlers.hover?.(e.clientX, e.clientY);
+      return;
+    }
+    this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (this.pinch && this.pointers.size === 2) {
+      const [a, b] = [...this.pointers.values()];
+      this.rig.setZoom((this.pinch.z0 * this.pinch.d0) / (Math.hypot(a.x - b.x, a.y - b.y) || 1));
+      return;
+    }
+    const d = this.drag;
+    if (!d) return;
+    if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > TAP_SLOP_PX) d.moved = true;
+    if (d.painting) {
+      this.handlers.paintMove?.(e.clientX, e.clientY);
+      return;
+    }
+    if (d.moved && d.start) {
+      const cur = this.rig.groundAt(e.clientX, e.clientY);
+      if (cur) this.rig.pan(d.start.x - cur.x, d.start.z - cur.z);
+    }
+  };
+
+  private readonly onUp = (e: PointerEvent): void => {
+    if (!this.pointers.has(e.pointerId)) return;
+    this.pointers.delete(e.pointerId);
+    const d = this.drag;
+    if (e.type === 'pointerup' && d && !d.moved && !d.painting && this.pointers.size === 0) this.handlers.tap(e.clientX, e.clientY);
+    if (this.pointers.size < 2) this.pinch = null;
+    if (this.pointers.size === 0) this.drag = null;
+  };
+
+  private readonly onWheel = (e: WheelEvent): void => {
+    e.preventDefault();
+    this.rig.setZoom(this.rig.zoom * (1 + e.deltaY * 0.0012));
+  };
+}
