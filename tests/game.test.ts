@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BUILDINGS, EFFECTS, FOOD, LEGACY_SAVE_KEY, QUESTS, SAVE_KEY, START_RESOURCES, TIMING, XP_LEVELS, YIELD } from '../src/game/config';
+import { BUILDINGS, EFFECTS, FOOD, IDLE, LEGACY_SAVE_KEY, QUESTS, SAVE_KEY, START_RESOURCES, TIMING, XP_LEVELS, YIELD } from '../src/game/config';
 import { formatClock, formatDuration } from '../src/game/format';
 import { Game } from '../src/game/game';
-import type { BuildingData, BuildingType, GameEvent } from '../src/game/types';
+import { mulberry32 } from '../src/game/rng';
+import type { BuildingData, BuildingType, GameEvent, Vec2 } from '../src/game/types';
 import { createWorld, worldToTile, type World } from '../src/game/world';
 
 /** Speicher im Arbeitsspeicher statt localStorage */
@@ -60,6 +61,16 @@ const nearRock = (): number => {
     if (Math.hypot(r.x - 14, r.z - 14) < Math.hypot(b.x - 14, b.z - 14)) best = i;
   });
   return best;
+};
+
+/** Rasterfeld einer Figur */
+const cellAt = (p: Vec2) => worldToTile(p, world.size);
+/** Steht das Feld direkt neben dem Gebäude (nicht darauf)? */
+const besides = (b: BuildingData, p: Vec2): boolean => {
+  const d = BUILDINGS[b.type];
+  const c = cellAt(p);
+  const inside = c.x >= b.x && c.x < b.x + d.w && c.z >= b.z && c.z < b.z + d.h;
+  return !inside && c.x >= b.x - 1 && c.x <= b.x + d.w && c.z >= b.z - 1 && c.z <= b.z + d.h;
 };
 
 beforeEach(() => {
@@ -445,6 +456,261 @@ describe('Erfahrung und Aufgaben', () => {
   });
 });
 
+describe('Baumeister', () => {
+  it('ein Baumeister wartet am Lager und gehört nicht zu den Bewohnern', () => {
+    const g = newGame();
+    expect(g.builders).toHaveLength(1);
+    expect(g.builders[0].role).toBe('builder');
+    expect(g.villagers.every((v) => v.role === 'worker')).toBe(true);
+    expect(besides(byType(g, 'lager'), g.builders[0].pos)).toBe(true);
+    expect(g.foodPerMinute()).toBe(g.villagers.length * FOOD.perVillagerPerMin);
+  });
+
+  it('geht zur Baustelle, hämmert dort und kehrt danach zurück', () => {
+    const g = newGame();
+    const [x, z] = freeSpot(g, 'haus');
+    expect(g.placeBuilding('haus', x, z)).toBe(true);
+    const b = g.state.buildings.at(-1)!;
+    const builder = g.builders[0];
+    expect(builder.task).toEqual({ type: 'build', building: b.id });
+    expect(g.freeVillagers()).toBe(g.villagers.length);
+    run(g, 10);
+    expect(g.isWorking(builder)).toBe(true);
+    expect(besides(b, builder.pos)).toBe(true);
+    run(g, BUILDINGS.haus.time);
+    expect(b.done).toBe(true);
+    expect(builder.task).toBeNull();
+    run(g, 15);
+    expect(besides(byType(g, 'lager'), builder.pos)).toBe(true);
+  });
+
+  it('läuft um Hindernisse herum', () => {
+    const g = newGame();
+    const [x, z] = freeSpot(g, 'haus');
+    g.placeBuilding('haus', x, z);
+    run(g, 12, () => {
+      const c = cellAt(g.builders[0].pos);
+      expect(g.walkable(c.x, c.z)).toBe(true);
+    });
+  });
+
+  it('kommt auch zum Aufwerten', () => {
+    const g = newGame();
+    g.state.level = 2;
+    g.state.res.wood = 100;
+    const lager = byType(g, 'lager');
+    expect(g.upgradeBuilding(lager.id)).toBe(true);
+    expect(g.builders[0].task).toEqual({ type: 'build', building: lager.id });
+  });
+
+  it('steht nach dem Laden gleich wieder an der Baustelle', () => {
+    const g = newGame();
+    g.placeBuilding('haus', ...freeSpot(g, 'haus'));
+    g.save();
+    const again = newGame();
+    const b = again.state.buildings.at(-1)!;
+    expect(again.isWorking(again.builders[0])).toBe(true);
+    expect(besides(b, again.builders[0].pos)).toBe(true);
+  });
+
+  it('ab Level 3 kommt ein zweiter Baumeister dazu', () => {
+    const g = newGame();
+    g.state.level = 2;
+    g.state.xp = XP_LEVELS[2] - YIELD.xpChop;
+    g.tapTree(nearTree());
+    run(g, 15);
+    expect(g.state.level).toBeGreaterThanOrEqual(3);
+    expect(g.builders).toHaveLength(2);
+    expect(events.some((e) => e.type === 'villagerAdded' && e.villager.role === 'builder')).toBe(true);
+  });
+});
+
+describe('Spazieren', () => {
+  it('freie Bewohner laufen über die Wege', () => {
+    const g = new Game(world, { now: () => clock, random: mulberry32(7), storage });
+    const visited = new Set<string>();
+    run(g, 60, () => {
+      for (const v of g.villagers) {
+        const c = cellAt(v.pos);
+        if (g.hasPath(c.x, c.z)) visited.add(`${c.x},${c.z}`);
+      }
+    });
+    // Sie kommen über (fast) alle Wegfelder des Startdorfs
+    expect(visited.size).toBeGreaterThanOrEqual(g.state.paths.length - 2);
+    expect(IDLE.strollChance).toBeGreaterThan(0);
+  });
+
+  it('ohne Wege bleiben sie vor ihrem Haus', () => {
+    const g = newGame();
+    for (const [x, z] of [...g.state.paths]) g.removePath(x, z);
+    run(g, 30);
+    for (const v of g.villagers) expect(besides(g.getBuilding(v.house)!, v.pos)).toBe(true);
+  });
+});
+
+describe('Verschieben', () => {
+  it('ein Wohnhaus zieht um, seine Bewohner gehen mit', () => {
+    const g = newGame();
+    const house = byType(g, 'haus');
+    const [ox, oz] = [house.x, house.z];
+    const [x, z] = freeSpot(g, 'haus');
+    expect(g.moveBuilding(house.id, x, z)).toBe(true);
+    expect([house.x, house.z]).toEqual([x, z]);
+    expect(g.buildingIdAt(ox, oz)).toBe(0);
+    expect(g.buildingIdAt(x, z)).toBe(house.id);
+    expect(events.some((e) => e.type === 'buildingMoved')).toBe(true);
+    // Ohne Wege, damit niemand spazieren geht
+    for (const [px, pz] of [...g.state.paths]) g.removePath(px, pz);
+    run(g, 30);
+    for (const v of g.villagers.filter((v) => v.house === house.id)) expect(besides(house, v.pos)).toBe(true);
+  });
+
+  it('nicht auf belegte Felder, aber auf die eigenen', () => {
+    const g = newGame();
+    const field = byType(g, 'feld');
+    const house = byType(g, 'haus');
+    expect(g.moveBuilding(field.id, house.x, house.z)).toBe(false);
+    expect(toasts().at(-1)).toBe('Hier ist kein Platz.');
+    // Ein Feld weiter: überlappt nur mit sich selbst
+    const free = [[1, 0], [-1, 0], [0, 1], [0, -1]].find(([dx, dz]) => g.canMove(field.id, field.x + dx, field.z + dz));
+    expect(free).toBeDefined();
+    expect(g.moveBuilding(field.id, field.x + free![0], field.z + free![1])).toBe(true);
+  });
+
+  it('eine Baustelle verschieben: Bauzeit läuft weiter, der Baumeister folgt', () => {
+    const g = newGame();
+    g.placeBuilding('haus', ...freeSpot(g, 'haus'));
+    const b = g.state.buildings.at(-1)!;
+    const end = b.start + b.dur * 1000;
+    run(g, 10);
+    const [x, z] = freeSpot(g, 'haus');
+    expect(g.moveBuilding(b.id, x, z)).toBe(true);
+    expect(g.builders[0].route.length).toBeGreaterThan(0);
+    run(g, 10);
+    expect(besides(b, g.builders[0].pos)).toBe(true);
+    expect(g.isWorking(g.builders[0])).toBe(true);
+    run(g, (end - clock) / 1000 + 0.1);
+    expect(b.done).toBe(true);
+  });
+
+  it('wer beim Ernten ist, geht zum neuen Platz des Feldes', () => {
+    const g = newGame();
+    const field = byType(g, 'feld');
+    run(g, 9);
+    expect(g.tapBuilding(field.id)).toBe(true);
+    const worker = g.villagers.find((v) => v.task)!;
+    run(g, 1);
+    const [x, z] = freeSpot(g, 'feld');
+    g.moveBuilding(field.id, x, z);
+    run(g, 20);
+    expect(worker.task).toBeNull();
+    expect(g.state.stats.harvest).toBe(1);
+  });
+
+  it('ein Weg lässt sich verlegen, ohne Holz zu kosten', () => {
+    const g = newGame();
+    const [fx, fz] = g.state.paths[0];
+    const [tx, tz] = freeSpot(g, 'haus');
+    const wood = g.state.res.wood;
+    const n = g.state.paths.length;
+    const house = byType(g, 'haus');
+    expect(g.movePath(fx, fz, house.x, house.z)).toBe(false);
+    expect(g.movePath(fx, fz, tx, tz)).toBe(true);
+    expect(g.hasPath(fx, fz)).toBe(false);
+    expect(g.hasPath(tx, tz)).toBe(true);
+    expect(g.state.paths).toHaveLength(n);
+    expect(g.state.res.wood).toBe(wood);
+  });
+});
+
+describe('Drehen', () => {
+  it('ein Lager (2 × 1) wird gedreht zu 1 × 2', () => {
+    const g = newGame();
+    const lager = byType(g, 'lager');
+    const [x, z] = [lager.x, lager.z];
+    expect(g.rotateBuilding(lager.id)).toBe(true);
+    expect(lager.rot).toBe(1);
+    expect(g.dims(lager)).toEqual({ w: 1, h: 2 });
+    // Belegt jetzt zwei Felder übereinander statt nebeneinander
+    expect(g.buildingIdAt(lager.x, lager.z)).toBe(lager.id);
+    expect(g.buildingIdAt(lager.x, lager.z + 1)).toBe(lager.id);
+    expect(g.buildingIdAt(lager.x + 1, lager.z)).toBe(0);
+    expect(events.some((e) => e.type === 'buildingMoved')).toBe(true);
+    for (let i = 0; i < 3; i++) g.rotateBuilding(lager.id);
+    expect(lager.rot).toBe(0);
+    expect(g.dims(lager)).toEqual({ w: 2, h: 1 });
+    expect(Math.hypot(lager.x - x, lager.z - z)).toBeLessThanOrEqual(Math.SQRT2);
+  });
+
+  it('ein Wohnhaus dreht sich auf der Stelle, die Bewohner warten vor der neuen Tür', () => {
+    const g = newGame();
+    for (const [x, z] of [...g.state.paths]) g.removePath(x, z);
+    const house = byType(g, 'haus');
+    const [x, z] = [house.x, house.z];
+    // Drei Vierteldrehungen: Tür nach Osten
+    for (let i = 0; i < 3; i++) g.rotateBuilding(house.id);
+    expect([house.x, house.z, house.rot]).toEqual([x, z, 3]);
+    run(g, 20);
+    for (const v of g.villagers.filter((v) => v.house === house.id)) expect(cellAt(v.pos)).toEqual({ x: x + 1, z });
+  });
+
+  it('ohne Platz wird nicht gedreht', () => {
+    const g = newGame();
+    const lager = byType(g, 'lager');
+    // Rundherum zubauen: alle Nachbarfelder sind belegt oder Wege
+    g.state.res.wood = 150;
+    for (let i = lager.x - 1; i <= lager.x + 2; i++) for (let j = lager.z - 1; j <= lager.z + 1; j++) g.addPath(i, j);
+    expect(g.rotateBuilding(lager.id)).toBe(false);
+    expect(lager.rot).toBe(0);
+    expect(toasts().at(-1)).toBe('Zum Drehen ist hier zu wenig Platz.');
+  });
+
+  it('beim Bauen zählt die gedrehte Grundfläche', () => {
+    const g = newGame();
+    // Ein Platz, an dem ein Lager nur gedreht (1 × 2) passt
+    let spot: [number, number] | null = null;
+    for (let x = 6; x < 22 && !spot; x++) for (let z = 6; z < 22 && !spot; z++) if (g.canPlace('lager', x, z, 1) && !g.canPlace('lager', x, z, 0)) spot = [x, z];
+    expect(spot).not.toBeNull();
+    const [x, z] = spot!;
+    expect(g.tileFree(x, z + 1)).toBe(true);
+    expect(g.tileFree(x + 1, z)).toBe(false);
+  });
+
+  it('die Drehung wird gespeichert', () => {
+    const g = newGame();
+    g.state.level = BUILDINGS.saege.level;
+    g.state.res.wood = 150;
+    expect(g.placeBuilding('saege', ...freeSpot(g, 'saege'), 3)).toBe(true);
+    g.save();
+    expect(newGame().state.buildings.at(-1)!.rot).toBe(3);
+  });
+});
+
+describe('Gehtempo', () => {
+  it('zur Arbeit zügig, ohne Auftrag gemütlich', () => {
+    expect(TIMING.walkWork).toBeGreaterThan(TIMING.walkIdle);
+    const g = new Game(world, { now: () => clock, random: mulberry32(3), storage });
+    const last = new Map<number, { x: number; z: number }>();
+    let fastestIdle = 0;
+    let fastestWork = 0;
+    g.tapTree(nearTree());
+    run(g, 12, () => {
+      for (const v of g.villagers) {
+        const p = last.get(v.id);
+        if (p) {
+          const speed = Math.hypot(v.pos.x - p.x, v.pos.z - p.z) / 0.05;
+          if (v.task) fastestWork = Math.max(fastestWork, speed);
+          else fastestIdle = Math.max(fastestIdle, speed);
+        }
+        last.set(v.id, { ...v.pos });
+      }
+    });
+    expect(fastestWork).toBeGreaterThanOrEqual(TIMING.walkWork * 0.99);
+    expect(fastestIdle).toBeGreaterThan(0);
+    expect(fastestIdle).toBeLessThanOrEqual(TIMING.walkIdle * TIMING.pathBonus + 0.01);
+  });
+});
+
 describe('Speichern und Laden', () => {
   it('ein gespeicherter Spielstand wird wieder geladen', () => {
     const g = newGame();
@@ -494,6 +760,7 @@ describe('Speichern und Laden', () => {
     expect(g.state.level).toBe(4);
     expect(g.state.xp).toBe(XP_LEVELS[3]);
     expect(g.state.buildings.every((b) => b.level === 1)).toBe(true);
+    expect(g.state.buildings.every((b) => b.rot === 0)).toBe(true);
     expect(g.state.stats.mine).toBe(0);
     // Erledigte Aufgaben werden übersprungen, die nächste offene ist dran
     expect(g.currentQuest()?.title).toBe('Baue das Lager auf Stufe 2 aus');

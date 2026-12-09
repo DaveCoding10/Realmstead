@@ -42,8 +42,12 @@ export const TIMING = {
   growMs: 45000,
   /** Bis aus einem Stumpf wieder ein Baum wird */
   regrowMs: 90000,
-  walkSpeed: 1.6,
-  walkSpeedPath: 2.8,
+  /** Gehtempo in Feldern pro Sekunde ohne Auftrag: spazieren, heimgehen */
+  walkIdle: 0.9,
+  /** Gehtempo auf dem Weg zur Arbeit (Bäume, Felder, Felsen, Baustellen) */
+  walkWork: 2.0,
+  /** Auf Wegen ist man so viel schneller */
+  pathBonus: 1.75,
 };
 
 export const YIELD = {
@@ -92,7 +96,23 @@ export const EFFECTS = {
 export const atLevel = (values: number[], level: number): number => values[Math.max(0, Math.min(level, values.length) - 1)];
 
 /** Wie viele Gebäude gleichzeitig gebaut oder aufgewertet werden dürfen */
+/** Grundfläche eines Gebäudes; bei einer Vierteldrehung (rot 1 oder 3) sind Breite und Tiefe getauscht */
+export function footprint(type: BuildingType, rot = 0): { w: number; h: number } {
+  const d = BUILDINGS[type];
+  return rot % 2 ? { w: d.h, h: d.w } : { w: d.w, h: d.h };
+}
+
+/** Anzahl der Baumeister = Bauten gleichzeitig */
 export const slotsFor = (level: number): number => (level >= 7 ? 3 : level >= 3 ? 2 : 1);
+
+/** Was freie Bewohner tun */
+export const IDLE = {
+  /** Wahrscheinlichkeit, über die Wege zu spazieren statt vor dem Haus zu bleiben */
+  strollChance: 0.75,
+  /** Pause an jedem Ziel */
+  pauseMinMs: 1500,
+  pauseMaxMs: 5000,
+};
 
 export const RES_NAMES: Record<ResKey, string> = { wood: 'Holz', food: 'Nahrung', stone: 'Stein', gold: 'Gold' };
 

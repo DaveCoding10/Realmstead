@@ -13,6 +13,8 @@ const PATHS = {
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   path: '<path d="M4 20c4-2 4-6 8-8s4-6 8-8" stroke-dasharray="3 3"/>',
   build: '<path d="M3 21l9-9"/><path d="M12 4l6 6-3 3-6-6z"/>',
+  move: '<path d="M12 3v18M3 12h18"/><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
+  rotate: '<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/>',
 };
 export type IconName = keyof typeof PATHS;
 

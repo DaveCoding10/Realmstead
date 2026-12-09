@@ -562,10 +562,14 @@ body.moding .bottom {
   font: 700 20px Cinzel, Georgia, serif;
 }
 
-@media (max-width: 640px) {
+/* Namen der Rohstoffe nur, wenn genug Platz ist; die Symbole bleiben */
+@media (max-width: 960px) {
   .pill .nm {
     display: none;
   }
+}
+
+@media (max-width: 640px) {
   .pill {
     padding: 5px 8px;
     font-size: 13px;
@@ -693,4 +697,20 @@ body.moding .bottom {
   .pill.warn {
     animation: none;
   }
+}
+
+/* ---------- Zwei Knöpfe nebeneinander im Gebäude-Fenster ---------- */
+.row2 {
+  display: flex;
+  gap: 8px;
+}
+.row2 .btn {
+  flex: 1;
+}
+
+/* Langes Drücken auf dem Spielfeld soll kein Menü und keine Textauswahl öffnen */
+#c {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }

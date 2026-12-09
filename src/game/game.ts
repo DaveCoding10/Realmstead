@@ -10,6 +10,8 @@ import {
   EFFECTS,
   EXTRA_UNLOCKS,
   FOOD,
+  IDLE,
+  footprint,
   LEGACY_SAVE_KEY,
   QUESTS,
   RES_NAMES,
@@ -72,7 +74,7 @@ export function freshState(now: number): GameState {
   const s = emptyState();
   s.paths = START_LAYOUT.paths.map(([x, z]) => [x, z]);
   for (const b of START_LAYOUT.buildings) {
-    const d: BuildingData = { id: s.nextId++, type: b.type, x: b.x, z: b.z, start: now - 1e7, dur: BUILDINGS[b.type].time, done: true, level: 1 };
+    const d: BuildingData = { id: s.nextId++, type: b.type, x: b.x, z: b.z, start: now - 1e7, dur: BUILDINGS[b.type].time, done: true, level: 1, rot: 0 };
     if (b.type === 'feld') d.planted = now - TIMING.growMs + (b.ripeInSec ?? 0) * 1000;
     s.buildings.push(d);
   }
@@ -92,7 +94,7 @@ export function normalizeState(o: any): GameState | null {
     stats: { ...base.stats, ...(o.stats ?? {}), built: { ...(o.stats?.built ?? {}) } },
     buildings: o.buildings
       .filter((b: BuildingData) => b && b.type in BUILDINGS)
-      .map((b: BuildingData) => ({ ...b, level: b.level ?? 1 })),
+      .map((b: BuildingData) => ({ ...b, level: b.level ?? 1, rot: (((b.rot ?? 0) % 4) + 4) % 4 })),
   };
   if (o.v === 1) migrateFromV1(s);
   return s;
@@ -117,7 +119,10 @@ function fromPrototype(o: any): GameState | null {
 
 export class Game {
   state: GameState;
+  /** Bewohner, die Rohstoffe holen */
   readonly villagers: Villager[] = [];
+  /** Baumeister: so viele, wie gleichzeitig gebaut werden darf */
+  readonly builders: Villager[] = [];
   readonly now: () => number;
   private readonly random: () => number;
   private readonly storage: KeyValueStore | null;
@@ -144,9 +149,9 @@ export class Game {
     this.storage = opts.storage === undefined ? defaultStorage() : opts.storage;
     this.grid = {
       size: world.size,
-      minCost: 1 / TIMING.walkSpeedPath,
+      minCost: 1 / TIMING.pathBonus,
       walkable: (x, z) => this.walkable(x, z),
-      cost: (x, z) => (this.path[x][z] ? 1 / TIMING.walkSpeedPath : 1 / TIMING.walkSpeed),
+      cost: (x, z) => (this.path[x][z] ? 1 / TIMING.pathBonus : 1),
     };
     const loaded = this.load();
     this.state = loaded ?? freshState(this.now());
@@ -219,9 +224,23 @@ export class Game {
     const t = this.world.tiles[x][z];
     return !t.water && !t.rock && !this.bid[x][z] && !(t.tree >= 0 && this.treeAlive(t.tree));
   }
-  canPlace(type: BuildingType, x: number, z: number): boolean {
-    const d = BUILDINGS[type];
+  canPlace(type: BuildingType, x: number, z: number, rot = 0): boolean {
+    const d = footprint(type, rot);
     for (let i = 0; i < d.w; i++) for (let j = 0; j < d.h; j++) if (!this.tileFree(x + i, z + j)) return false;
+    return true;
+  }
+  /** Kann ein Gebäude hierhin verschoben (und gedreht) werden? Seine eigenen Felder zählen als frei. */
+  canMove(id: number, x: number, z: number, rot?: number): boolean {
+    const b = this.getBuilding(id);
+    if (!b) return false;
+    const d = footprint(b.type, rot ?? b.rot);
+    for (let i = 0; i < d.w; i++) {
+      for (let j = 0; j < d.h; j++) {
+        const tx = x + i;
+        const tz = z + j;
+        if (!(this.inBounds(tx, tz) && this.bid[tx][tz] === id) && !this.tileFree(tx, tz)) return false;
+      }
+    }
     return true;
   }
 
@@ -267,6 +286,11 @@ export class Game {
   activeBuilds(): number {
     return this.state.buildings.filter((b) => !b.done || b.up).length;
   }
+  /** Wird an diesem Gebäude gerade gebaut oder ausgebaut? */
+  isConstructing(id: number): boolean {
+    const b = this.getBuilding(id);
+    return !!b && (!b.done || !!b.up);
+  }
   countOf(type: BuildingType): number {
     return this.state.buildings.filter((b) => b.type === type).length;
   }
@@ -305,10 +329,19 @@ export class Game {
     const lvl = bestLevel(this.state, 'steinbruch');
     return lvl ? atLevel(EFFECTS.quarryStone, lvl) : 0;
   }
+  /** Grundfläche eines gebauten Gebäudes, mit Drehung */
+  dims(b: BuildingData): { w: number; h: number } {
+    return footprint(b.type, b.rot);
+  }
+  /** Mitte eines Gebäudes in Welt-Koordinaten */
+  centerOf(b: BuildingData): Vec2 {
+    const { w, h } = this.dims(b);
+    return footprintCenter(b.x, b.z, w, h, this.size);
+  }
   /** Punkt über einem Gebäude für Beschriftungen */
   labelAnchor(b: BuildingData): Vec3 {
     const d = BUILDINGS[b.type];
-    const c = footprintCenter(b.x, b.z, d.w, d.h, this.size);
+    const c = this.centerOf(b);
     return { x: c.x, y: d.labelHeight + (d.labelRise ?? 0) * (b.level - 1), z: c.z };
   }
   /** Warum ein Gebäude gerade nicht gebaut werden kann, oder null */
@@ -420,20 +453,22 @@ export class Game {
     return false;
   }
 
-  placeBuilding(type: BuildingType, x: number, z: number): boolean {
+  placeBuilding(type: BuildingType, x: number, z: number, rot = 0): boolean {
     const def = BUILDINGS[type];
     const blocker = this.buildBlocker(type);
     if (blocker) return this.toast(blocker.long);
-    if (!this.canPlace(type, x, z)) return this.toast('Hier ist kein Platz.');
+    rot = ((rot % 4) + 4) % 4;
+    if (!this.canPlace(type, x, z, rot)) return this.toast('Hier ist kein Platz.');
     this.pay(def.cost);
-    this.forFootprint(type, x, z, (tx, tz) => this.clearStump(tx, tz));
-    const b: BuildingData = { id: this.state.nextId++, type, x, z, start: this.now(), dur: def.time, done: false, level: 1 };
+    const b: BuildingData = { id: this.state.nextId++, type, x, z, start: this.now(), dur: def.time, done: false, level: 1, rot };
+    this.forFootprint(b, (tx, tz) => this.clearStump(tx, tz));
     this.state.buildings.push(b);
-    this.forFootprint(type, x, z, (tx, tz) => {
+    this.forFootprint(b, (tx, tz) => {
       this.bid[tx][tz] = b.id;
     });
     this.emit({ type: 'buildingAdded', building: b });
     this.toast(`${def.name} wird gebaut · ${formatDuration(def.time)}`);
+    this.dispatchBuilders();
     this.save();
     return true;
   }
@@ -449,7 +484,77 @@ export class Game {
     b.up = { start: this.now(), dur: next.time };
     this.emit({ type: 'upgradeStarted', building: b });
     this.toast(`${BUILDINGS[b.type].name} wird auf Stufe ${b.level + 1} ausgebaut · ${formatDuration(next.time)}`);
+    this.dispatchBuilders();
     this.save();
+    return true;
+  }
+
+  /** Gebäude an eine neue Stelle setzen und/oder drehen; kostet nichts, Bauzeit und Felder laufen weiter */
+  moveBuilding(id: number, x: number, z: number, rot?: number): boolean {
+    const b = this.getBuilding(id);
+    if (!b) return false;
+    const r = (((rot ?? b.rot) % 4) + 4) % 4;
+    if (b.x === x && b.z === z && b.rot === r) return true;
+    if (!this.canMove(id, x, z, r)) return this.toast('Hier ist kein Platz.');
+    this.forFootprint(b, (tx, tz) => {
+      this.bid[tx][tz] = 0;
+    });
+    b.x = x;
+    b.z = z;
+    b.rot = r;
+    this.forFootprint(b, (tx, tz) => {
+      this.clearStump(tx, tz);
+      this.bid[tx][tz] = id;
+    });
+    this.emit({ type: 'buildingMoved', building: b });
+    const now = this.now();
+    const builderBase = this.builderBase();
+    for (const v of this.walkers()) {
+      if (v.task && 'building' in v.task && v.task.building === id) {
+        // Wer dort arbeitet, geht zum neuen Platz
+        this.reroute(v, now);
+      } else if (!v.task && (v.house === id || (v.role === 'builder' && builderBase === b))) {
+        // Das Zuhause ist umgezogen
+        this.goHome(v, now);
+      } else if (this.blockedOnRoute(v) || !this.walkableAt(v.pos)) {
+        // Weg verbaut oder steht jetzt mitten im Gebäude: neu losgehen
+        this.reroute(v, now);
+      }
+    }
+    this.dispatchBuilders();
+    this.save();
+    return true;
+  }
+
+  /**
+   * Eine Vierteldrehung im Uhrzeigersinn (von oben gesehen). Ist ein längliches Gebäude gedreht
+   * zu breit für seinen Platz, rückt es ein Feld zur Seite, wenn dort Platz ist.
+   */
+  rotateBuilding(id: number): boolean {
+    const b = this.getBuilding(id);
+    if (!b) return false;
+    const rot = (b.rot + 1) % 4;
+    const tries: [number, number][] = [[0, 0], [0, -1], [-1, 0], [1, -1], [-1, 1], [0, 1], [1, 0], [-1, -1], [1, 1]];
+    for (const [dx, dz] of tries) {
+      if (this.canMove(id, b.x + dx, b.z + dz, rot)) return this.moveBuilding(id, b.x + dx, b.z + dz, rot);
+    }
+    return this.toast('Zum Drehen ist hier zu wenig Platz.');
+  }
+
+  /** Ein Wegfeld auf ein freies Feld verlegen; kostet nichts */
+  movePath(fx: number, fz: number, tx: number, tz: number): boolean {
+    if (!this.hasPath(fx, fz)) return false;
+    if (fx === tx && fz === tz) return true;
+    if (!this.tileFree(tx, tz)) return false;
+    const p = this.state.paths.find(([a, b]) => a === fx && b === fz);
+    if (!p) return false;
+    p[0] = tx;
+    p[1] = tz;
+    this.path[fx][fz] = false;
+    this.path[tx][tz] = true;
+    this.clearStump(tx, tz);
+    this.emit({ type: 'pathRemoved', x: fx, z: fz });
+    this.emit({ type: 'pathAdded', x: tx, z: tz });
     return true;
   }
 
@@ -498,6 +603,7 @@ export class Game {
       this.slowAcc = 0;
       this.regrow(now);
       this.checkQuest();
+      this.dispatchBuilders();
     }
     this.saveAcc += dt;
     if (this.saveAcc >= 4) {
@@ -557,9 +663,18 @@ export class Game {
   }
 
   private spawnVillager(b: BuildingData, silent: boolean): void {
-    const v: Villager = {
+    const v = this.newWalker('worker', b.id);
+    const home = this.homeCell(v);
+    v.pos = home ? this.homeSpot(v, home) : this.centerOf(b);
+    this.villagers.push(v);
+    if (!silent) this.emit({ type: 'villagerAdded', villager: v });
+  }
+
+  private newWalker(role: Villager['role'], house: number): Villager {
+    return {
       id: this.villagerSeq++,
-      house: b.id,
+      role,
+      house,
       jitter: { x: (this.random() - 0.5) * 0.5, z: (this.random() - 0.5) * 0.3 },
       pos: { x: 0, z: 0 },
       route: [],
@@ -570,11 +685,65 @@ export class Game {
       heading: 0,
       walking: false,
     };
-    const home = this.homeCell(v);
-    const d = BUILDINGS[b.type];
-    v.pos = home ? this.homeSpot(v, home) : footprintCenter(b.x, b.z, d.w, d.h, this.size);
-    this.villagers.push(v);
-    if (!silent) this.emit({ type: 'villagerAdded', villager: v });
+  }
+
+  /** Alle Figuren, die herumlaufen */
+  private walkers(): Villager[] {
+    return [...this.villagers, ...this.builders];
+  }
+
+  /* ---------------- Baumeister ---------------- */
+
+  /** Wo die Baumeister wohnen: am Lager, sonst am ersten Wohnhaus */
+  private builderBase(): BuildingData | undefined {
+    const list = this.state.buildings;
+    return list.find((b) => b.type === 'lager' && b.done) ?? list.find((b) => b.type === 'haus' && b.done) ?? list[0];
+  }
+
+  /** So viele Baumeister, wie gleichzeitig gebaut werden darf */
+  private syncBuilders(silent: boolean): void {
+    while (this.builders.length < this.slots()) {
+      const v = this.newWalker('builder', 0);
+      this.builders.push(v);
+      const home = this.homeCell(v);
+      const base = this.builderBase();
+      if (home) v.pos = this.homeSpot(v, home);
+      else if (base) v.pos = this.centerOf(base);
+      if (!silent) this.emit({ type: 'villagerAdded', villager: v });
+    }
+  }
+
+  /** Freie Baumeister zu Baustellen ohne Baumeister schicken; instant = gleich dort hinstellen (beim Laden) */
+  private dispatchBuilders(instant = false): void {
+    const now = this.now();
+    for (const b of this.state.buildings) {
+      if (b.done && !b.up) continue;
+      if (this.builders.some((v) => v.task?.type === 'build' && v.task.building === b.id)) continue;
+      const free = this.builders.filter((v) => !v.task);
+      if (!free.length) return;
+      const task: Task = { type: 'build', building: b.id };
+      const target = this.taskTarget(task);
+      if (!target || !target.goals.length) continue;
+      let best: { v: Villager; cells: Cell[]; cost: number } | null = null;
+      for (const v of free) {
+        const r = findPath(this.grid, this.cellOf(v.pos), target.goals);
+        if (r && (!best || r.cost < best.cost)) best = { v, cells: r.cells, cost: r.cost };
+      }
+      if (!best && instant) best = { v: free[0], cells: [target.goals[0]], cost: 0 };
+      if (!best) continue;
+      const { v, cells } = best;
+      v.task = task;
+      v.face = target.face;
+      const spot = this.workSpot(cells[cells.length - 1], target.face);
+      if (instant) {
+        v.pos = spot;
+        v.route = [];
+        v.workStart = now;
+        v.heading = Math.atan2(target.face.x - spot.x, target.face.z - spot.z);
+      } else {
+        v.route = this.routeFrom(cells, spot);
+      }
+    }
   }
 
   private cellOf(p: Vec2): Cell {
@@ -606,23 +775,42 @@ export class Game {
     }
     const b = this.getBuilding(task.building);
     if (!b) return null;
-    const d = BUILDINGS[b.type];
-    return { goals: this.ring(b.x, b.z, d.w, d.h), face: footprintCenter(b.x, b.z, d.w, d.h, this.size) };
+    const d = this.dims(b);
+    return { goals: this.ring(b.x, b.z, d.w, d.h), face: this.centerOf(b) };
   }
 
-  /** Feld vor dem eigenen Haus, auf dem ein Bewohner wartet */
+  /** Gebäude, vor dem eine Figur zu Hause ist (Baumeister: das Lager) */
+  private homeOf(v: Villager): BuildingData | undefined {
+    return v.role === 'builder' ? this.builderBase() : this.getBuilding(v.house);
+  }
+
+  /** Feld vor der Tür des eigenen Hauses (Baumeister: vor dem Lager), auf dem eine Figur wartet */
   private homeCell(v: Villager): Cell | null {
-    const b = this.getBuilding(v.house);
+    const b = this.homeOf(v);
     if (!b) return null;
-    const d = BUILDINGS[b.type];
-    const front = { x: b.x, z: b.z + d.h };
+    const { w, h } = this.dims(b);
+    // Baumeister verteilen sich auf die Felder vor dem Lager
+    const n = b.rot % 2 ? h : w;
+    const i = v.role === 'builder' ? Math.max(0, this.builders.indexOf(v)) % n : 0;
+    const front =
+      b.rot === 0 ? { x: b.x + i, z: b.z + h } : b.rot === 1 ? { x: b.x - 1, z: b.z + i } : b.rot === 2 ? { x: b.x + i, z: b.z - 1 } : { x: b.x + w, z: b.z + i };
     if (this.walkable(front.x, front.z)) return front;
-    return this.ring(b.x, b.z, d.w, d.h)[0] ?? null;
+    return this.ring(b.x, b.z, w, h)[0] ?? null;
   }
 
+  /** Standpunkt im Feld vor dem Haus, etwas zum Haus hin */
   private homeSpot(v: Villager, cell: Cell): Vec2 {
     const c = tileCenter(cell.x, cell.z, this.size);
-    return { x: c.x + v.jitter.x, z: c.z - 0.15 + v.jitter.z };
+    const b = this.homeOf(v);
+    let ox = 0;
+    let oz = -0.15;
+    if (b) {
+      const m = this.centerOf(b);
+      const len = Math.hypot(m.x - c.x, m.z - c.z) || 1;
+      ox = ((m.x - c.x) / len) * 0.15;
+      oz = ((m.z - c.z) / len) * 0.15;
+    }
+    return { x: c.x + ox + v.jitter.x, z: c.z + oz + v.jitter.z };
   }
 
   /** Wegpunkte aus einer Feldfolge; das letzte Feld endet am gewünschten Punkt */
@@ -694,7 +882,7 @@ export class Game {
   private release(task: Task): void {
     if (task.type === 'chop') this.busyTrees.delete(task.tree);
     else if (task.type === 'mine') this.busyRocks.delete(task.rock);
-    else this.busyFields.delete(task.building);
+    else if (task.type === 'harvest') this.busyFields.delete(task.building);
   }
 
   private onPathAt(p: Vec2): boolean {
@@ -702,48 +890,75 @@ export class Game {
     return this.path[c.x][c.z];
   }
 
-  private updateVillagers(dt: number, now: number): void {
-    const slow = this.isHungry() ? FOOD.hungerWalk : 1;
-    for (const v of this.villagers) {
-      if (v.route.length) {
-        const target = v.route[0];
-        const dx = target.x - v.pos.x;
-        const dz = target.z - v.pos.z;
-        const dist = Math.hypot(dx, dz);
-        const step = (this.onPathAt(v.pos) ? TIMING.walkSpeedPath : TIMING.walkSpeed) * slow * dt;
-        if (dist <= step) {
-          v.pos = { x: target.x, z: target.z };
-          v.route.shift();
-          if (v.route.length) {
-            const next = this.cellOf(v.route[0]);
-            if (!this.walkable(next.x, next.z)) this.reroute(v, now);
-          } else if (v.task) {
-            v.workStart = now;
-            if (v.face) v.heading = Math.atan2(v.face.x - v.pos.x, v.face.z - v.pos.z);
-          } else {
-            v.idleUntil = now + 2000 + this.random() * 4000;
-          }
-        } else {
-          v.pos = { x: v.pos.x + (dx / dist) * step, z: v.pos.z + (dz / dist) * step };
-          v.heading = Math.atan2(dx, dz);
-        }
-      } else if (v.task) {
-        if (now - v.workStart >= this.workDurationMs(v.task)) {
-          const task = v.task;
-          v.task = null;
-          v.face = null;
-          this.complete(task, now);
-          this.goHome(v, now);
-        }
-      } else if (now > v.idleUntil) {
-        this.wander(v, now);
-      }
-      v.walking = v.route.length > 0;
-    }
+  private walkableAt(p: Vec2): boolean {
+    const c = this.cellOf(p);
+    return this.walkable(c.x, c.z);
   }
 
-  /** Ein paar Schritte vor dem Haus schlendern */
+  /** Liegt auf dem restlichen Weg ein Feld, das nicht mehr begehbar ist? */
+  private blockedOnRoute(v: Villager): boolean {
+    return v.route.some((p) => {
+      const c = this.cellOf(p);
+      return !this.walkable(c.x, c.z);
+    });
+  }
+
+  private updateVillagers(dt: number, now: number): void {
+    const slow = this.isHungry() ? FOOD.hungerWalk : 1;
+    for (const v of this.villagers) this.updateWalker(v, dt, now, slow);
+    // Baumeister essen nicht mit und werden deshalb auch nicht langsamer
+    for (const v of this.builders) this.updateWalker(v, dt, now, 1);
+  }
+
+  private updateWalker(v: Villager, dt: number, now: number, slow: number): void {
+    // Baustelle fertig, während der Baumeister noch unterwegs war oder dort arbeitete
+    if (v.task?.type === 'build' && !this.isConstructing(v.task.building)) {
+      v.task = null;
+      v.face = null;
+      this.goHome(v, now);
+    }
+    if (v.route.length) {
+      const target = v.route[0];
+      const dx = target.x - v.pos.x;
+      const dz = target.z - v.pos.z;
+      const dist = Math.hypot(dx, dz);
+      // Zur Arbeit zügig, sonst gemütlich; auf Wegen geht es schneller
+      const speed = (v.task ? TIMING.walkWork : TIMING.walkIdle) * (this.onPathAt(v.pos) ? TIMING.pathBonus : 1);
+      const step = speed * slow * dt;
+      if (dist <= step) {
+        v.pos = { x: target.x, z: target.z };
+        v.route.shift();
+        if (v.route.length) {
+          const next = this.cellOf(v.route[0]);
+          if (!this.walkable(next.x, next.z)) this.reroute(v, now);
+        } else if (v.task) {
+          v.workStart = now;
+          if (v.face) v.heading = Math.atan2(v.face.x - v.pos.x, v.face.z - v.pos.z);
+        } else {
+          v.idleUntil = now + IDLE.pauseMinMs + this.random() * (IDLE.pauseMaxMs - IDLE.pauseMinMs);
+        }
+      } else {
+        v.pos = { x: v.pos.x + (dx / dist) * step, z: v.pos.z + (dz / dist) * step };
+        v.heading = Math.atan2(dx, dz);
+      }
+    } else if (v.task) {
+      // Baumeister arbeiten, bis der Bau fertig ist (siehe oben)
+      if (v.task.type !== 'build' && now - v.workStart >= this.workDurationMs(v.task)) {
+        const task = v.task;
+        v.task = null;
+        v.face = null;
+        this.complete(task, now);
+        this.goHome(v, now);
+      }
+    } else if (now > v.idleUntil) {
+      this.wander(v, now);
+    }
+    v.walking = v.route.length > 0;
+  }
+
+  /** Freie Bewohner spazieren über die Wege oder schlendern vor dem Haus */
   private wander(v: Villager, now: number): void {
+    if (v.role === 'worker' && this.state.paths.length && this.random() < IDLE.strollChance && this.stroll(v)) return;
     const home = this.homeCell(v);
     if (!home) {
       v.idleUntil = now + 5000;
@@ -757,6 +972,23 @@ export class Game {
     const c = tileCenter(home.x, home.z, this.size);
     v.route = [{ x: c.x + (this.random() - 0.5) * 0.6, z: c.z + (this.random() - 0.5) * 0.6 }];
     v.idleUntil = Infinity;
+  }
+
+  /** Zu einem zufälligen erreichbaren Wegfeld gehen */
+  private stroll(v: Villager): boolean {
+    const here = this.cellOf(v.pos);
+    const paths = this.state.paths;
+    for (let tries = 0; tries < 4; tries++) {
+      const [x, z] = paths[Math.floor(this.random() * paths.length)];
+      if ((x === here.x && z === here.z) || !this.walkable(x, z)) continue;
+      const r = findPath(this.grid, here, [{ x, z }]);
+      if (!r) continue;
+      const c = tileCenter(x, z, this.size);
+      v.route = this.routeFrom(r.cells, { x: c.x + (this.random() - 0.5) * 0.5, z: c.z + (this.random() - 0.5) * 0.5 });
+      v.idleUntil = Infinity;
+      return true;
+    }
+    return false;
   }
 
   /** Rohstoff einlagern, so weit Platz ist; gibt die eingelagerte Menge zurück */
@@ -860,6 +1092,7 @@ export class Game {
       this.state.level++;
       this.emit({ type: 'levelUp', level: this.state.level, unlocks: this.unlocksFor(this.state.level) });
     }
+    this.syncBuilders(false);
   }
 
   private checkQuest(): void {
@@ -873,9 +1106,10 @@ export class Game {
 
   /* ---------------- Laden und Speichern ---------------- */
 
-  private forFootprint(type: BuildingType, x: number, z: number, fn: (x: number, z: number) => void): void {
-    const d = BUILDINGS[type];
-    for (let i = 0; i < d.w; i++) for (let j = 0; j < d.h; j++) if (this.inBounds(x + i, z + j)) fn(x + i, z + j);
+  /** Alle Felder unter einem Gebäude (mit Drehung) */
+  private forFootprint(b: BuildingData, fn: (x: number, z: number) => void): void {
+    const d = this.dims(b);
+    for (let i = 0; i < d.w; i++) for (let j = 0; j < d.h; j++) if (this.inBounds(b.x + i, b.z + j)) fn(b.x + i, b.z + j);
   }
 
   /** Fertiges Lager möglichst nah am Startplatz aufstellen (für übernommene Spielstände) */
@@ -889,8 +1123,8 @@ export class Game {
           const x = home.x + dx;
           const z = home.z + dz;
           if (!this.canPlace('lager', x, z)) continue;
-          const b: BuildingData = { id: this.state.nextId++, type: 'lager', x, z, start: this.now() - 1e7, dur: BUILDINGS.lager.time, done: true, level: 1 };
-          this.forFootprint('lager', x, z, (tx, tz) => {
+          const b: BuildingData = { id: this.state.nextId++, type: 'lager', x, z, start: this.now() - 1e7, dur: BUILDINGS.lager.time, done: true, level: 1, rot: 0 };
+          this.forFootprint(b, (tx, tz) => {
             this.clearStump(tx, tz);
             this.bid[tx][tz] = b.id;
           });
@@ -909,11 +1143,12 @@ export class Game {
     this.path = Array.from({ length: n }, () => new Array<boolean>(n).fill(false));
     for (const [x, z] of this.state.paths) if (this.inBounds(x, z)) this.path[x][z] = true;
     for (const b of this.state.buildings) {
-      this.forFootprint(b.type, b.x, b.z, (x, z) => {
+      this.forFootprint(b, (x, z) => {
         this.bid[x][z] = b.id;
       });
     }
     this.villagers.length = 0;
+    this.builders.length = 0;
     this.busyTrees.clear();
     this.busyFields.clear();
     this.busyRocks.clear();
@@ -924,6 +1159,8 @@ export class Game {
       const count = atLevel(EFFECTS.houseVillagers, b.level);
       for (let i = 0; i < count; i++) this.spawnVillager(b, true);
     }
+    this.syncBuilders(true);
+    this.dispatchBuilders(true);
   }
 
   save(): void {
