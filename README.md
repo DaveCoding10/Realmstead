@@ -36,6 +36,22 @@ schaut immer schräg von oben auf das Dorf.
 - **Wegfindung:** Bewohner laufen um Häuser, Bäume und Wasser herum und nehmen gern die Wege,
   weil sie dort schneller sind. Wer nichts zu tun hat, spaziert gemütlich über die Wege des
   Dorfes; wer zur Arbeit geht (Baum, Feld, Felsen), läuft zügig.
+- **Zu Hause:** Freie Bewohner gehen oft für 20 bis 60 Sekunden in ihr Haus; dann raucht der
+  Schornstein. Ein Auftrag holt sie sofort wieder heraus, niemand muss warten.
+- **Höchstzahl:** Wohnhäuser und Felder darf man nur bis zu einer Grenze bauen, die mit dem
+  Level wächst (Baustellen zählen mit):
+
+  | Level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | Wohnhäuser | 3 | 4 | 4 | 5 | 6 | 6 | 7 | 7 | 8 | 8 |
+  | Felder | 2 | 3 | 3 | 4 | 4 | 5 | 5 | 6 | 6 | 7 |
+
+  Ein Test prüft, dass jede Aufgabe damit machbar bleibt. Ältere Spielstände behalten alle
+  Gebäude, auch wenn es mehr sind.
+- **Abreißen:** Im Gebäude-Fenster „Abreißen“ und zur Bestätigung noch einmal tippen. Es gibt
+  die Hälfte aller Kosten zurück (auch der Aufwertungen); eine Baustelle oder laufende
+  Aufwertung gibt ihre Kosten ganz zurück. Die Bewohner eines abgerissenen Hauses ziehen fort.
+  Das Lager, das letzte Wohnhaus und das letzte Feld kann man nicht abreißen.
 - **Baumeister:** Die Baumeister (orangefarbener Kittel, gelber Hut) wohnen am Lager. Bei jedem
   Bau und jeder Aufwertung läuft einer zur Baustelle und hämmert, bis das Gebäude fertig ist;
   man sieht es dabei von unten nach oben wachsen. Ab Level 3 gibt es zwei, ab Level 7 drei.
@@ -123,6 +139,9 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Kosten, Bauzeit und Stufen jedes Gebäudes | `BUILDINGS` |
 | Was eine Stufe bringt (Bewohner, Lagerplatz, Wachstum …) | `EFFECTS` |
 | Arbeits- und Laufzeiten | `TIMING` |
+| Höchstzahl an Häusern und Feldern je Level | `LIMITS` |
+| Zeit zu Hause, Spaziergänge | `IDLE` |
+| Rückgabe beim Abreißen | `DEMOLISH` |
 | Preise am Markt je Stufe | `MARKET` |
 | Backen: Getreide, Brot, Backzeit | `BAKERY` |
 | Ertrag pro Arbeit und Erfahrung pro Arbeit | `YIELD` |
@@ -163,6 +182,7 @@ richtige Aufgabe zeigen.
 - [x] Gebäude gedrückt halten zum Verschieben, Gebäude drehen, ruhigeres Gehtempo
 - [x] Markt und Gold: handeln, Überschuss verkaufen, Gold für große Aufwertungen
 - [x] Bäckerei und Schmiede, Felsen abbauen, Hunger vertreibt Bewohner, Verschieben mit Abstellen
+- [x] Höchstzahl an Häusern und Feldern je Level, Bewohner zu Hause, Abreißen
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik
 - [ ] Weltkarte mit computergesteuerten Völkern, Kaserne und Angriffe

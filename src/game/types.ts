@@ -109,8 +109,12 @@ export type Role = 'worker' | 'builder';
 export interface Villager {
   id: number;
   role: Role;
-  /** Zieht wegen Hunger aus dem Dorf fort und geht zum Kartenrand */
+  /** Zieht aus dem Dorf fort und geht zum Kartenrand */
   leaving?: boolean;
+  /** Ist gerade drinnen im Wohnhaus (unsichtbar, aber frei für Aufträge) */
+  inside?: boolean;
+  /** Ist auf dem Weg zur eigenen Haustür, um hineinzugehen */
+  entering?: boolean;
   /** Id des Wohnhauses (Baumeister wohnen am Lager, hier 0) */
   house: number;
   /** Kleine Verschiebung, damit nicht alle Bewohner auf demselben Punkt stehen */
@@ -134,6 +138,7 @@ export type GameEvent =
   | { type: 'float'; text: string; at: Vec3; delay?: number }
   | { type: 'levelUp'; level: number; unlocks: string[] }
   | { type: 'buildingAdded'; building: BuildingData }
+  | { type: 'buildingRemoved'; building: BuildingData }
   | { type: 'buildingDone'; building: BuildingData }
   | { type: 'upgradeStarted'; building: BuildingData }
   | { type: 'buildingUpgraded'; building: BuildingData }

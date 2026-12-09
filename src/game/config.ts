@@ -149,12 +149,43 @@ export const slotsFor = (level: number): number => (level >= 7 ? 3 : level >= 3 
 
 /** Was freie Bewohner tun */
 export const IDLE = {
+  /** Wahrscheinlichkeit, eine Weile ins Haus zu gehen */
+  homeChance: 0.4,
+  /** So lange bleibt ein Bewohner dann drinnen (ein Auftrag holt ihn sofort heraus) */
+  homeMinMs: 20000,
+  homeMaxMs: 60000,
   /** Wahrscheinlichkeit, über die Wege zu spazieren statt vor dem Haus zu bleiben */
   strollChance: 0.75,
   /** Pause an jedem Ziel */
   pauseMinMs: 1500,
   pauseMaxMs: 5000,
 };
+
+/**
+ * Höchstzahl je Level (Eintrag 0 = Level 1). Die Zahlen sind so gewählt, dass alle Aufgaben
+ * machbar bleiben, zum Beispiel „Habe 8 Bewohner“ auf Level 2 mit 4 Häusern.
+ */
+export const LIMITS: Partial<Record<BuildingType, number[]>> = {
+  haus: [3, 4, 4, 5, 6, 6, 7, 7, 8, 8],
+  feld: [2, 3, 3, 4, 4, 5, 5, 6, 6, 7],
+};
+
+/** Wie viele Gebäude dieser Art auf einem Level erlaubt sind; undefined = keine Grenze je Level */
+export function limitFor(type: BuildingType, level: number): number | undefined {
+  const values = LIMITS[type];
+  return values ? atLevel(values, level) : undefined;
+}
+
+/** Nächstes Level, ab dem mehr Gebäude dieser Art erlaubt sind, oder null */
+export function nextLimitLevel(type: BuildingType, level: number): number | null {
+  const now = limitFor(type, level);
+  if (now === undefined) return null;
+  for (let l = level + 1; l < XP_LEVELS.length; l++) if ((limitFor(type, l) ?? 0) > now) return l;
+  return null;
+}
+
+/** Abreißen: Anteil der Kosten, den man zurückbekommt (eine Baustelle gibt alles zurück) */
+export const DEMOLISH = { refund: 0.5 };
 
 export const RES_NAMES: Record<ResKey, string> = { wood: 'Holz', food: 'Nahrung', stone: 'Stein', gold: 'Gold' };
 
@@ -183,6 +214,10 @@ export interface BuildingDef {
   labelRise?: number;
   /** Höchstens so viele davon im Dorf */
   maxCount?: number;
+  /** Mehrzahl, für die Höchstzahl je Level (siehe LIMITS) */
+  plural?: string;
+  /** Tipp, wenn die Höchstzahl erreicht ist */
+  limitTip?: string;
   /** Aufwertungen: Eintrag 0 führt auf Stufe 2, Eintrag 1 auf Stufe 3 … */
   upgrades: UpgradeDef[];
   /** Dieses Gebäude muss schon (fertig) stehen */
@@ -195,6 +230,8 @@ const MIN = 60;
 export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   haus: {
     name: 'Wohnhaus', w: 1, h: 1, cost: { wood: 30, food: 15 }, time: 45, level: 1, xp: 10, labelHeight: 1.1, labelRise: 0.3,
+    plural: 'Wohnhäuser',
+    limitTip: 'Werte deine Wohnhäuser auf, dann passen mehr Bewohner hinein.',
     upgrades: [
       { cost: { wood: 60, stone: 30, food: 20 }, time: 3 * MIN, level: 4, xp: 25 },
       { cost: { wood: 150, stone: 100, food: 40, gold: 15 }, time: 10 * MIN, level: 7, xp: 50 },
@@ -202,6 +239,8 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
   },
   feld: {
     name: 'Feld', w: 2, h: 2, cost: { wood: 20 }, time: 20, level: 1, xp: 5, labelHeight: 0.55,
+    plural: 'Felder',
+    limitTip: 'Werte deine Felder auf, dann wächst das Getreide schneller.',
     upgrades: [
       { cost: { wood: 40 }, time: MIN, level: 3, xp: 10 },
       { cost: { wood: 80, stone: 40, gold: 10 }, time: 4 * MIN, level: 6, xp: 25 },

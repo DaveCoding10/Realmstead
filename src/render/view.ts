@@ -38,6 +38,9 @@ import {
   makeVillager,
   makeWaterTile,
   mat,
+  dustMaterial,
+  smokeGeometry,
+  smokeMaterial,
   type ModelInfo,
 } from './models';
 
@@ -77,6 +80,10 @@ interface Chip {
   mesh: Mesh;
   vel: Vector3;
   age: number;
+  /** Lebensdauer in Sekunden; ohne Angabe CHIP_LIFE */
+  life?: number;
+  /** Wölkchen: wachsen und steigen ohne Schwerkraft */
+  puff?: boolean;
 }
 
 const CROP_GREEN = new Color(COLORS.cropGreen);
@@ -84,6 +91,9 @@ const CROP_GOLD = new Color(COLORS.cropGold);
 /** Dauer eines Hammerschlags */
 const HAMMER_MS = 720;
 const CHIP_LIFE = 0.45;
+/** Alle so viele Sekunden ein Rauchwölkchen, wenn jemand zu Hause ist */
+const SMOKE_EVERY = 0.7;
+const SMOKE_LIFE = 2.4;
 
 const same = (a: MarkTarget | null, b: MarkTarget | null): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -112,6 +122,8 @@ export class GameView {
   private readonly chips: Chip[] = [];
   private readonly chipMat = mat(COLORS.chip);
   private readonly tmp = new Vector3();
+  /** Zeit seit dem letzten Rauchwölkchen, je Wohnhaus */
+  private readonly smokeTimers = new Map<number, number>();
 
   constructor(
     private readonly game: Game,
@@ -218,6 +230,9 @@ export class GameView {
     switch (e.type) {
       case 'buildingAdded':
         this.addBuilding(e.building);
+        break;
+      case 'buildingRemoved':
+        this.removeBuilding(e.building);
         break;
       case 'buildingDone':
       case 'upgradeStarted':
@@ -343,6 +358,28 @@ export class GameView {
     if (this.marks(id)) this.applyMarks();
   }
 
+  /** Abgerissen: Modell weg, eine Staubwolke bleibt kurz stehen */
+  private removeBuilding(b: BuildingData): void {
+    const v = this.buildings.get(b.id);
+    if (!v) return;
+    this.unpick(v.root);
+    this.disposeOwn(v);
+    this.dynamic.remove(v.root);
+    this.buildings.delete(b.id);
+    this.smokeTimers.delete(b.id);
+    const c = this.game.centerOf(b);
+    const { w, h } = this.game.dims(b);
+    for (let i = 0; i < 6 + 4 * w * h; i++) {
+      const mesh = new Mesh(smokeGeometry(), dustMaterial);
+      mesh.position.set(c.x + (Math.random() - 0.5) * w * 0.8, 0.1 + Math.random() * 0.3, c.z + (Math.random() - 0.5) * h * 0.8);
+      this.scene.add(mesh);
+      this.chips.push({ mesh, vel: new Vector3((Math.random() - 0.5) * 0.6, 0.25 + Math.random() * 0.3, (Math.random() - 0.5) * 0.6), age: 0, life: 1.2 + Math.random() * 0.6, puff: true });
+    }
+    if (this.hover?.kind === 'building' && this.hover.id === b.id) this.hover = null;
+    if (this.selected?.kind === 'building' && this.selected.id === b.id) this.selected = null;
+    this.applyMarks();
+  }
+
   private disposeOwn(v: BuildingView): void {
     for (const m of v.ownMats) m.dispose();
     v.ownMats = [];
@@ -395,6 +432,7 @@ export class GameView {
         if (v.info.glow) v.info.glow.visible = b.baking !== undefined && !ready;
       }
       if (v.info.glow?.visible) v.info.glow.scale.y = 0.8 + 0.25 * Math.sin(now / 110 + b.id);
+      if (v.info.chimney && v.root.visible) this.smoke(b.id, v.info.chimney, dt);
       if (v.info.crops && v.info.cropMaterial) {
         const p = this.game.fieldProgress(b, now);
         if (Math.abs(p - v.lastGrowth) > 0.01 || (p === 1 && v.lastGrowth !== 1)) {
@@ -416,6 +454,7 @@ export class GameView {
   private updateWalker(v: Villager, now: number): void {
     const view = this.walkers.get(v.id);
     if (!view) return;
+    view.root.visible = !v.inside;
     view.root.position.set(v.pos.x, 0, v.pos.z);
     view.root.rotation.y = v.heading;
     view.body.position.y = v.walking ? Math.abs(Math.sin(now / 90)) * 0.05 : 0;
@@ -440,6 +479,24 @@ export class GameView {
     }
   }
 
+  /** Rauch aus dem Schornstein, solange jemand zu Hause ist */
+  private smoke(id: number, chimney: Object3D, dt: number): void {
+    if (!this.game.insideCount(id)) {
+      this.smokeTimers.delete(id);
+      return;
+    }
+    const t = (this.smokeTimers.get(id) ?? SMOKE_EVERY) + dt;
+    if (t < SMOKE_EVERY) {
+      this.smokeTimers.set(id, t);
+      return;
+    }
+    this.smokeTimers.set(id, 0);
+    const mesh = new Mesh(smokeGeometry(), smokeMaterial);
+    chimney.getWorldPosition(mesh.position);
+    this.scene.add(mesh);
+    this.chips.push({ mesh, vel: new Vector3(0.06 + Math.random() * 0.05, 0.32, -0.03 + Math.random() * 0.06), age: 0, life: SMOKE_LIFE, puff: true });
+  }
+
   /** Ein paar Späne fliegen, wenn der Hammer auftrifft */
   private spawnChips(arm: Group): void {
     const at = arm.localToWorld(this.tmp.set(0, -0.3, 0));
@@ -455,11 +512,18 @@ export class GameView {
   private updateChips(dt: number): void {
     for (let i = this.chips.length - 1; i >= 0; i--) {
       const c = this.chips[i];
+      const life = c.life ?? CHIP_LIFE;
       c.age += dt;
-      c.vel.y -= 6 * dt;
+      if (c.puff) {
+        // Wölkchen werden größer und verschwinden zum Schluss
+        const k = c.age / life;
+        c.mesh.scale.setScalar(Math.max(0.01, (0.7 + 1.3 * k) * (k > 0.7 ? (1 - k) / 0.3 : 1)));
+      } else {
+        c.vel.y -= 6 * dt;
+        c.mesh.scale.setScalar(Math.max(0.01, 1 - c.age / life));
+      }
       c.mesh.position.addScaledVector(c.vel, dt);
-      c.mesh.scale.setScalar(Math.max(0.01, 1 - c.age / CHIP_LIFE));
-      if (c.age >= CHIP_LIFE) {
+      if (c.age >= life) {
         this.scene.remove(c.mesh);
         this.chips.splice(i, 1);
       }

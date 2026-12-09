@@ -8,6 +8,7 @@ import {
   BAKERY,
   BUILDINGS,
   BUILD_ORDER,
+  DEMOLISH,
   EFFECTS,
   EXTRA_UNLOCKS,
   FOOD,
@@ -29,6 +30,8 @@ import {
   atLevel,
   bestLevel,
   builtCount,
+  limitFor,
+  nextLimitLevel,
   slotsFor,
   type QuestDef,
   type UpgradeDef,
@@ -366,6 +369,42 @@ export class Game {
   countOf(type: BuildingType): number {
     return this.state.buildings.filter((b) => b.type === type).length;
   }
+  /** Wie viele Bewohner gerade drinnen in diesem Haus sind */
+  insideCount(id: number): number {
+    return this.villagers.filter((v) => v.house === id && v.inside).length;
+  }
+  /** Was man beim Abreißen zurückbekommt: von einer Baustelle alles, sonst die Hälfte */
+  refundOf(b: BuildingData): Cost {
+    const d = BUILDINGS[b.type];
+    const sum: Cost = {};
+    const add = (c: Cost, share: number) => {
+      for (const k of Object.keys(c) as ResKey[]) sum[k] = (sum[k] ?? 0) + (c[k] ?? 0) * share;
+    };
+    if (!b.done) add(d.cost, 1);
+    else {
+      add(d.cost, DEMOLISH.refund);
+      for (const u of d.upgrades.slice(0, b.level - 1)) add(u.cost, DEMOLISH.refund);
+      // Eine laufende Aufwertung wird abgebrochen: Ihre Kosten gibt es ganz zurück
+      if (b.up && d.upgrades[b.level - 1]) add(d.upgrades[b.level - 1].cost, 1);
+    }
+    const out: Cost = {};
+    for (const k of Object.keys(sum) as ResKey[]) {
+      const n = Math.floor(sum[k] ?? 0);
+      if (n > 0) out[k] = n;
+    }
+    return out;
+  }
+  /** Warum ein Gebäude nicht abgerissen werden kann, oder null */
+  demolishBlocker(b: BuildingData): Blocker | null {
+    if (b.type === 'lager') {
+      return { short: 'Lager kann nicht abgerissen werden', long: 'Das Lager kann man nicht abreißen: Dort liegen deine Vorräte, und die Baumeister wohnen dort.' };
+    }
+    if (b.done && (b.type === 'haus' || b.type === 'feld') && !this.state.buildings.some((o) => o !== b && o.type === b.type && o.done)) {
+      const what = b.type === 'haus' ? 'Wohnhaus' : 'Feld';
+      return { short: `Letztes ${what}`, long: `Das ist dein letztes ${what}. Dein Dorf braucht mindestens eins.` };
+    }
+    return null;
+  }
   buildProgress(b: BuildingData, now = this.now()): number {
     return Math.max(0, Math.min(1, (now - b.start) / (b.dur * 1000)));
   }
@@ -454,6 +493,14 @@ export class Game {
     if (d.maxCount !== undefined && this.countOf(type) >= d.maxCount) {
       return { short: 'Schon vorhanden', long: `${d.name}: Davon kannst du nur ${d.maxCount === 1 ? 'eins' : d.maxCount} bauen. Werte es stattdessen auf.` };
     }
+    const limit = limitFor(type, this.state.level);
+    if (limit !== undefined && this.countOf(type) >= limit) {
+      const more = nextLimitLevel(type, this.state.level);
+      return {
+        short: more ? `Mehr ab Level ${more}` : 'Höchstzahl erreicht',
+        long: `Auf Level ${this.state.level} kannst du höchstens ${limit} ${d.plural ?? d.name} haben.${more ? ` Ab Level ${more} darfst du mehr bauen.` : ''} ${d.limitTip ?? ''}`.trim(),
+      };
+    }
     return this.costBlocker(d.cost);
   }
   /** Warum ein Gebäude gerade nicht aufgewertet werden kann, oder null */
@@ -513,6 +560,11 @@ export class Game {
       d.upgrades.forEach((u, i) => {
         if (u.level === level) list.push(`Aufwertung: ${d.name} Stufe ${i + 2}`);
       });
+    }
+    for (const type of BUILD_ORDER) {
+      const now = limitFor(type, level);
+      const before = limitFor(type, level - 1);
+      if (now !== undefined && before !== undefined && now > before) list.push(`Jetzt bis zu ${now} ${BUILDINGS[type].plural ?? BUILDINGS[type].name}`);
     }
     list.push(...(EXTRA_UNLOCKS[level] ?? []));
     if (!list.length) list.push('Dein Dorf wird bekannter. Bau weiter!');
@@ -647,14 +699,64 @@ export class Game {
       if (v.task && 'building' in v.task && v.task.building === id) {
         // Wer dort arbeitet, geht zum neuen Platz
         this.reroute(v, now);
+      } else if (v.inside && v.house === id) {
+        // Wer drinnen ist, zieht mit dem Haus um
+        const home = this.homeCell(v);
+        if (home) v.pos = this.homeSpot(v, home);
       } else if (!v.task && (v.house === id || (v.role === 'builder' && builderBase === b))) {
         // Das Zuhause ist umgezogen
+        v.entering = false;
         this.goHome(v, now);
       } else if (this.blockedOnRoute(v) || !this.walkableAt(v.pos)) {
         // Weg verbaut oder steht jetzt mitten im Gebäude: neu losgehen
         this.reroute(v, now);
       }
     }
+    this.dispatchBuilders();
+    this.save();
+    return true;
+  }
+
+  /**
+   * Gebäude abreißen. Eine Baustelle gibt alle Kosten zurück, ein fertiges Gebäude die Hälfte.
+   * Wer dort arbeitet, hört auf; die Bewohner eines Wohnhauses ziehen fort.
+   */
+  demolish(id: number): boolean {
+    const b = this.getBuilding(id);
+    if (!b) return false;
+    const blocker = this.demolishBlocker(b);
+    if (blocker) return this.toast(blocker.long);
+    const d = BUILDINGS[b.type];
+    const refund = this.refundOf(b);
+    const at = this.labelAnchor(b);
+    const now = this.now();
+    this.forFootprint(b, (tx, tz) => {
+      this.bid[tx][tz] = 0;
+    });
+    this.state.buildings.splice(this.state.buildings.indexOf(b), 1);
+    this.busyFields.delete(id);
+    this.emit({ type: 'buildingRemoved', building: b });
+    for (const v of this.walkers()) {
+      if (v.task && 'building' in v.task && v.task.building === id) {
+        this.release(v.task);
+        v.task = null;
+        v.face = null;
+        this.goHome(v, now);
+      }
+    }
+    const residents = this.villagers.filter((v) => v.house === id);
+    for (const v of residents) this.sendAway(v);
+    if (residents.length) this.emit({ type: 'float', text: `−${residents.length} Bewohner`, at });
+    // Kosten zurück ins Lager; was nicht hineinpasst, verkauft ein Markt
+    let delay = residents.length ? 250 : 0;
+    for (const k of Object.keys(refund) as ResKey[]) {
+      const n = refund[k] ?? 0;
+      const got = k === 'gold' ? ((this.state.res.gold += n), n) : this.store(k, n).stored;
+      if (got) this.emit({ type: 'float', text: `+${got} ${RES_NAMES[k]}`, at, delay });
+      delay += 200;
+    }
+    const back = Object.keys(refund).length ? ` Zurück: ${costText(refund)}.` : '';
+    this.toast(b.done ? `${d.name} abgerissen.${back}${residents.length ? ' Die Bewohner sind fortgezogen.' : ''}` : `Bau abgebrochen: ${d.name}.${back}`);
     this.dispatchBuilders();
     this.save();
     return true;
@@ -832,21 +934,29 @@ export class Game {
   private leaveVillage(): void {
     const v = this.villagers.find((w) => !w.task) ?? this.villagers[this.villagers.length - 1];
     if (!v) return;
-    if (v.task) this.release(v.task);
-    v.task = null;
-    v.face = null;
-    this.villagers.splice(this.villagers.indexOf(v), 1);
-    v.leaving = true;
     const house = this.getBuilding(v.house);
     if (house) {
       house.away = (house.away ?? 0) + 1;
       this.emit({ type: 'float', text: '−1 Bewohner', at: this.labelAnchor(house) });
     }
     this.state.stats.left++;
-    if (this.exitRoute(v)) this.leavers.push(v);
-    else this.emit({ type: 'villagerRemoved', id: v.id });
+    this.sendAway(v);
     this.toast('Ein Bewohner hat das Dorf verlassen, weil es nichts zu essen gab.');
     this.save();
+  }
+
+  /** Bewohner verlässt das Dorf und läuft zum Kartenrand */
+  private sendAway(v: Villager): void {
+    if (v.task) this.release(v.task);
+    v.task = null;
+    v.face = null;
+    v.inside = false;
+    v.entering = false;
+    const i = this.villagers.indexOf(v);
+    if (i >= 0) this.villagers.splice(i, 1);
+    v.leaving = true;
+    if (this.exitRoute(v)) this.leavers.push(v);
+    else this.emit({ type: 'villagerRemoved', id: v.id });
   }
 
   /** Ein Fortgezogener kommt vom Kartenrand zurück nach Hause */
@@ -1091,6 +1201,8 @@ export class Game {
     }
     if (!best) return this.toast('Dorthin führt kein Weg. Vielleicht stehen Bäume oder Wasser im Weg.');
     const { v, cells } = best;
+    v.inside = false;
+    v.entering = false;
     v.task = task;
     v.face = target.face;
     v.route = this.routeFrom(cells, this.workSpot(cells[cells.length - 1], target.face));
@@ -1177,6 +1289,8 @@ export class Game {
       v.face = null;
       this.goHome(v, now);
     }
+    // Wer losgeht, kommt aus dem Haus
+    if (v.inside && v.route.length) v.inside = false;
     if (v.route.length) {
       const target = v.route[0];
       const dx = target.x - v.pos.x;
@@ -1194,6 +1308,11 @@ export class Game {
         } else if (v.task) {
           v.workStart = now;
           if (v.face) v.heading = Math.atan2(v.face.x - v.pos.x, v.face.z - v.pos.z);
+        } else if (v.entering) {
+          // An der Haustür angekommen: eine Weile drinnen bleiben
+          v.entering = false;
+          v.inside = true;
+          v.idleUntil = now + IDLE.homeMinMs + this.random() * (IDLE.homeMaxMs - IDLE.homeMinMs);
         } else {
           v.idleUntil = now + IDLE.pauseMinMs + this.random() * (IDLE.pauseMaxMs - IDLE.pauseMinMs);
         }
@@ -1211,13 +1330,19 @@ export class Game {
         this.goHome(v, now);
       }
     } else if (now > v.idleUntil) {
-      this.wander(v, now);
+      if (v.inside) {
+        // Wieder heraus: kurz vor der Tür stehen, dann weiter
+        v.inside = false;
+        v.idleUntil = now + IDLE.pauseMinMs + this.random() * (IDLE.pauseMaxMs - IDLE.pauseMinMs);
+      } else this.wander(v, now);
     }
     v.walking = v.route.length > 0;
   }
 
-  /** Freie Bewohner spazieren über die Wege oder schlendern vor dem Haus */
+  /** Freie Bewohner gehen eine Weile ins Haus, spazieren über die Wege oder schlendern vor dem Haus */
   private wander(v: Villager, now: number): void {
+    v.entering = false;
+    if (v.role === 'worker' && this.random() < IDLE.homeChance && this.goInside(v, now)) return;
     if (v.role === 'worker' && this.state.paths.length && this.random() < IDLE.strollChance && this.stroll(v)) return;
     const home = this.homeCell(v);
     if (!home) {
@@ -1232,6 +1357,24 @@ export class Game {
     const c = tileCenter(home.x, home.z, this.size);
     v.route = [{ x: c.x + (this.random() - 0.5) * 0.6, z: c.z + (this.random() - 0.5) * 0.6 }];
     v.idleUntil = Infinity;
+  }
+
+  /** Zur Haustür gehen und hinein; false, wenn kein Weg nach Hause führt */
+  private goInside(v: Villager, now: number): boolean {
+    const b = this.homeOf(v);
+    if (!b?.done) return false;
+    const home = this.homeCell(v);
+    if (!home) return false;
+    this.goHome(v, now);
+    if (!v.route.length) {
+      // Kein Weg nach Hause; steht er schon im Feld vor der Tür, sind es nur noch ein paar Schritte
+      const here = this.cellOf(v.pos);
+      if (here.x !== home.x || here.z !== home.z) return false;
+      v.route = [this.homeSpot(v, home)];
+      v.idleUntil = Infinity;
+    }
+    v.entering = true;
+    return true;
   }
 
   /** Zu einem zufälligen erreichbaren Wegfeld gehen */
@@ -1518,4 +1661,9 @@ export class Game {
     }
     return null;
   }
+}
+
+/** Kosten als Text, zum Beispiel „15 Holz · 7 Nahrung“ */
+function costText(c: Cost): string {
+  return (Object.keys(c) as ResKey[]).map((k) => `${c[k]} ${RES_NAMES[k]}`).join(' · ');
 }

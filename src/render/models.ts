@@ -155,7 +155,22 @@ export interface ModelInfo {
   bread?: Object3D;
   /** Glut im Ofen, leuchtet beim Backen */
   glow?: Object3D;
+  /** Oberkante des Schornsteins: Hier steigt Rauch auf, wenn jemand zu Hause ist */
+  chimney?: Object3D;
 }
+
+/** Punkt am oberen Ende eines Schornsteins */
+function chimneyTop(info: ModelInfo, x: number, y: number, z: number): Object3D {
+  const o = new Object3D();
+  o.position.set(x, y, z);
+  info.chimney = o;
+  return o;
+}
+
+/** Rauchwölkchen und Staub beim Abreißen */
+export const smokeGeometry = (): BufferGeometry => ico(0.07);
+export const smokeMaterial = new MeshLambertMaterial({ color: '#D9D4CC', flatShading: true, transparent: true, opacity: 0.7, depthWrite: false });
+export const dustMaterial = new MeshLambertMaterial({ color: '#B8A88E', flatShading: true, transparent: true, opacity: 0.8, depthWrite: false });
 
 /** Leuchtende Glut: ohne Licht berechnet, damit sie auch im Schatten hell bleibt */
 const glowMat = new MeshBasicMaterial({ color: '#FF8A3D' });
@@ -355,7 +370,7 @@ const MAKERS: Partial<Record<BuildingType, Maker>> = {
     if (level >= 2) g.add(pennant(level, 0, -0.84));
     return g;
   },
-  haus(_info, level) {
+  haus(info, level) {
     const g = new Group();
     if (level >= 3) {
       // Steinernes Erdgeschoss, Fachwerk oben, größeres Dach
@@ -364,6 +379,7 @@ const MAKERS: Partial<Record<BuildingType, Maker>> = {
       for (const x of [-0.41, 0.41]) g.add(part(box(0.04, 0.42, 0.72), '#6B4A2F', x, 0.61, 0));
       g.add(part(roof(1.0, 0.46, 0.86), '#8E3F24', 0, 0.82, 0));
       g.add(part(box(0.11, 0.3, 0.11), '#7A746C', 0.25, 1.12, -0.14));
+      g.add(chimneyTop(info, 0.25, 1.29, -0.14));
       g.add(part(box(0.16, 0.28, 0.03), '#5B3A22', -0.16, 0.14, 0.375));
       g.add(part(box(0.15, 0.13, 0.03), '#F3D58A', 0.2, 0.24, 0.375));
       g.add(part(box(0.15, 0.13, 0.03), '#F3D58A', -0.18, 0.64, 0.355));
@@ -376,6 +392,7 @@ const MAKERS: Partial<Record<BuildingType, Maker>> = {
       g.add(part(box(0.82, 0.04, 0.7), '#6B4A2F', 0, 0.4, 0));
       g.add(part(roof(0.96, 0.44, 0.82), '#A4532E', 0, 0.78, 0));
       g.add(part(box(0.1, 0.26, 0.1), '#7A746C', 0.23, 1.04, -0.12));
+      g.add(chimneyTop(info, 0.23, 1.19, -0.12));
       g.add(part(box(0.16, 0.28, 0.03), '#5B3A22', -0.14, 0.14, 0.34));
       g.add(part(box(0.15, 0.13, 0.03), '#F3D58A', 0.18, 0.24, 0.34));
       g.add(part(box(0.15, 0.13, 0.03), '#F3D58A', -0.16, 0.6, 0.34));
@@ -385,6 +402,7 @@ const MAKERS: Partial<Record<BuildingType, Maker>> = {
     g.add(part(box(0.78, 0.5, 0.66), '#EBD9B4', 0, 0.25, 0));
     g.add(part(roof(0.94, 0.42, 0.8), '#A4532E', 0, 0.5, 0));
     g.add(part(box(0.1, 0.24, 0.1), '#7A746C', 0.22, 0.74, -0.12));
+    g.add(chimneyTop(info, 0.22, 0.88, -0.12));
     g.add(part(box(0.16, 0.28, 0.03), '#5B3A22', -0.14, 0.14, 0.33));
     g.add(part(box(0.15, 0.13, 0.03), '#F3D58A', 0.18, 0.3, 0.33));
     return g;

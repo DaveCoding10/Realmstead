@@ -250,6 +250,24 @@ body.moding .bottom {
   background: #F3D58A;
 }
 
+/* Zurückhaltender Knopf, zum Beispiel „Abreißen“ */
+.btn.quiet {
+  width: 100%;
+  min-height: 40px;
+  margin-top: 8px;
+  font-size: 14px;
+  background: transparent;
+}
+
+/* Rückfrage vor etwas, das sich nicht rückgängig machen lässt */
+.btn.danger {
+  width: 100%;
+  margin-top: 8px;
+  background: #B0413E;
+  border-color: #7A2A28;
+  color: #FFF4E6;
+}
+
 .btn:disabled {
   background: rgba(43,29,18,.88);
   color: #D9C8A6;

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BAKERY, BUILDINGS, EFFECTS, FOOD, IDLE, LEGACY_SAVE_KEY, MARKET, QUESTS, QUEST_INSERTS, QUEST_VERSION, SAVE_KEY, START_RESOURCES, TIMING, TRADE_GOODS, XP_LEVELS, YIELD, villagerTotal } from '../src/game/config';
+import { BAKERY, BUILDINGS, DEMOLISH, EFFECTS, FOOD, IDLE, LEGACY_SAVE_KEY, LIMITS, MARKET, QUESTS, QUEST_INSERTS, QUEST_VERSION, SAVE_KEY, START_RESOURCES, TIMING, TRADE_GOODS, XP_LEVELS, YIELD, limitFor, villagerTotal } from '../src/game/config';
 import { formatClock, formatDuration } from '../src/game/format';
 import { Game } from '../src/game/game';
 import { mulberry32 } from '../src/game/rng';
@@ -22,8 +22,8 @@ let clock: number;
 let storage: MemoryStorage;
 let events: GameEvent[];
 
-function newGame(): Game {
-  const g = new Game(world, { now: () => clock, random: () => 0.5, storage });
+function newGame(random = () => 0.5): Game {
+  const g = new Game(world, { now: () => clock, random, storage });
   g.on((e) => events.push(e));
   return g;
 }
@@ -287,9 +287,11 @@ describe('Bauen', () => {
     expect(g.state.xp).toBe(BUILDINGS.feld.xp);
   });
 
-  it('nur ein Bau gleichzeitig auf Level 1', () => {
+  it('nur ein Bau gleichzeitig bis Level 2', () => {
     const g = newGame();
     g.state.res.wood = 140;
+    // Auf Level 2 sind 3 Felder erlaubt, das Startdorf hat eins
+    g.state.level = 2;
     expect(g.placeBuilding('feld', ...freeSpot(g, 'feld'))).toBe(true);
     expect(g.placeBuilding('feld', ...freeSpot(g, 'feld'))).toBe(false);
     expect(toasts().at(-1)).toBe('Dein Baumeister ist noch beschäftigt.');
@@ -1221,5 +1223,215 @@ describe('Zeitangaben', () => {
     expect(formatDuration(300)).toBe('5 Min.');
     expect(formatDuration(2700)).toBe('45 Min.');
     expect(formatDuration(5400)).toBe('1,5 Std.');
+  });
+});
+
+/** Baustelle sofort fertig */
+function finish(g: Game, b: BuildingData): void {
+  b.start -= 1e9;
+  run(g, 0.1);
+  expect(b.done).toBe(true);
+}
+
+describe('Höchstzahl je Level', () => {
+  it('auf Level 1 höchstens 3 Wohnhäuser und 2 Felder', () => {
+    const g = newGame();
+    Object.assign(g.state.res, { wood: 140, food: 100 });
+    expect(g.placeBuilding('haus', ...freeSpot(g, 'haus'))).toBe(true);
+    finish(g, g.state.buildings[g.state.buildings.length - 1]);
+    expect(g.buildBlocker('haus')?.short).toBe('Mehr ab Level 2');
+    expect(g.placeBuilding('haus', ...freeSpot(g, 'haus'))).toBe(false);
+    expect(toasts().at(-1)).toBe('Auf Level 1 kannst du höchstens 3 Wohnhäuser haben. Ab Level 2 darfst du mehr bauen. Werte deine Wohnhäuser auf, dann passen mehr Bewohner hinein.');
+    expect(g.placeBuilding('feld', ...freeSpot(g, 'feld'))).toBe(true);
+    expect(g.buildBlocker('feld')?.short).toBe('Mehr ab Level 2');
+  });
+
+  it('Baustellen zählen mit', () => {
+    const g = newGame();
+    g.state.level = 3;
+    Object.assign(g.state.res, { wood: 140, food: 100 });
+    expect(limitFor('haus', 3)).toBe(4);
+    expect(g.placeBuilding('haus', ...freeSpot(g, 'haus'))).toBe(true);
+    expect(g.placeBuilding('haus', ...freeSpot(g, 'haus'))).toBe(true);
+    expect(g.buildBlocker('haus')?.short).toBe('Mehr ab Level 4');
+  });
+
+  it('auf Level 10 ist Schluss', () => {
+    const g = newGame();
+    g.state.level = 10;
+    for (let i = g.countOf('feld'); i < (limitFor('feld', 10) ?? 0); i++) g.state.buildings.push({ ...byType(g, 'feld'), id: 900 + i });
+    expect(g.buildBlocker('feld')?.short).toBe('Höchstzahl erreicht');
+  });
+
+  it('der Level-Aufstieg nennt die neue Höchstzahl', () => {
+    const g = newGame();
+    expect(g.unlocksFor(2)).toEqual(expect.arrayContaining(['Jetzt bis zu 4 Wohnhäuser', 'Jetzt bis zu 3 Felder']));
+    expect(g.unlocksFor(3).some((t) => t.startsWith('Jetzt bis zu'))).toBe(false);
+  });
+
+  it('alte Spielstände behalten alle Gebäude, auch über der Höchstzahl', () => {
+    const g = newGame();
+    for (let i = 0; i < 4; i++) g.state.buildings.push({ ...byType(g, 'haus'), id: 900 + i, x: 2 + i, z: 2 });
+    g.save();
+    const loaded = newGame();
+    expect(loaded.countOf('haus')).toBe(6);
+    expect(loaded.buildBlocker('haus')).not.toBeNull();
+  });
+
+  it('jede Aufgabe bleibt mit der Höchstzahl machbar', () => {
+    // Level, auf dem eine Aufgabe gestellt wird
+    let level = 1;
+    for (const q of QUESTS) {
+      const reach = /^Erreiche Level (\d+)$/.exec(q.title);
+      if (reach) {
+        level = Number(reach[1]);
+        continue;
+      }
+      const people = /^Habe (\d+) Bewohner$/.exec(q.title);
+      if (people) {
+        // Beste Hausstufe, die es auf diesem Level schon gibt
+        const stufe = 1 + BUILDINGS.haus.upgrades.filter((u) => u.level <= level).length;
+        const most = (limitFor('haus', level) ?? 0) * EFFECTS.houseVillagers[stufe - 1];
+        expect(most, q.title).toBeGreaterThanOrEqual(Number(people[1]));
+      }
+      const fields = /^Habe (\d+) Felder$/.exec(q.title);
+      if (fields) expect(limitFor('feld', level) ?? 0, q.title).toBeGreaterThanOrEqual(Number(fields[1]));
+    }
+    // Die Höchstzahl wächst nie rückwärts
+    for (const values of Object.values(LIMITS)) for (let i = 1; i < values!.length; i++) expect(values![i]).toBeGreaterThanOrEqual(values![i - 1]);
+  });
+});
+
+describe('Abreißen', () => {
+  it('eine Baustelle gibt alle Kosten zurück', () => {
+    const g = newGame();
+    Object.assign(g.state.res, { wood: 100, food: 100 });
+    expect(g.placeBuilding('haus', ...freeSpot(g, 'haus'))).toBe(true);
+    const b = g.state.buildings[g.state.buildings.length - 1];
+    expect(g.refundOf(b)).toEqual(BUILDINGS.haus.cost);
+    expect(g.demolish(b.id)).toBe(true);
+    expect(g.getBuilding(b.id)).toBeUndefined();
+    expect(g.state.res).toMatchObject({ wood: 100, food: 100 });
+    expect(toasts().at(-1)).toBe('Bau abgebrochen: Wohnhaus. Zurück: 30 Holz · 15 Nahrung.');
+    // Der Baumeister ist wieder frei, der Platz auch
+    run(g, 1);
+    expect(g.activeBuilds()).toBe(0);
+    expect(g.tileFree(b.x, b.z)).toBe(true);
+    expect(events.some((e) => e.type === 'buildingRemoved' && e.building.id === b.id)).toBe(true);
+  });
+
+  it('ein fertiges Gebäude gibt die Hälfte zurück, mit Aufwertungen', () => {
+    const g = newGame();
+    const saw = addDone(g, 'saege');
+    saw.level = 2;
+    const spent = BUILDINGS.saege.cost.wood! + BUILDINGS.saege.upgrades[0].cost.wood!;
+    expect(g.refundOf(saw).wood).toBe(Math.floor(spent * DEMOLISH.refund));
+    const wood = g.state.res.wood;
+    expect(g.demolish(saw.id)).toBe(true);
+    expect(g.state.res.wood).toBe(wood + Math.floor(spent * DEMOLISH.refund));
+  });
+
+  it('eine laufende Aufwertung gibt es ganz zurück', () => {
+    const g = newGame();
+    const saw = addDone(g, 'saege');
+    expect(g.upgradeBuilding(saw.id)).toBe(true);
+    const up = BUILDINGS.saege.upgrades[0].cost;
+    expect(g.refundOf(saw).wood).toBe(Math.floor(BUILDINGS.saege.cost.wood! * DEMOLISH.refund) + up.wood!);
+  });
+
+  it('Lager, letztes Wohnhaus und letztes Feld bleiben stehen', () => {
+    const g = newGame();
+    expect(g.demolish(byType(g, 'lager').id)).toBe(false);
+    expect(g.demolishBlocker(byType(g, 'feld'))?.short).toBe('Letztes Feld');
+    const houses = g.state.buildings.filter((b) => b.type === 'haus');
+    expect(g.demolishBlocker(houses[0])).toBeNull();
+    expect(g.demolish(houses[0].id)).toBe(true);
+    expect(g.demolishBlocker(houses[1])?.short).toBe('Letztes Wohnhaus');
+    expect(g.countOf('lager')).toBe(1);
+  });
+
+  it('die Bewohner eines abgerissenen Hauses ziehen fort', () => {
+    const g = newGame();
+    const house = g.state.buildings.filter((b) => b.type === 'haus')[0];
+    const residents = g.villagers.filter((v) => v.house === house.id).length;
+    expect(residents).toBeGreaterThan(0);
+    const before = g.villagers.length;
+    expect(g.demolish(house.id)).toBe(true);
+    expect(g.villagers).toHaveLength(before - residents);
+    expect(g.leavers).toHaveLength(residents);
+    expect(toasts().at(-1)).toContain('Die Bewohner sind fortgezogen.');
+    run(g, 60);
+    expect(g.leavers).toHaveLength(0);
+    // Nach dem Laden kommen sie nicht wieder
+    g.save();
+    expect(newGame().villagers).toHaveLength(before - residents);
+  });
+
+  it('wer an einem abgerissenen Feld erntet, hört auf', () => {
+    const g = newGame();
+    const field = byType(g, 'feld');
+    const other = addDone(g, 'feld');
+    other.planted = clock - 1e9;
+    run(g, 0.1);
+    expect(g.tapBuilding(other.id)).toBe(true);
+    const worker = g.villagers.find((v) => v.task?.type === 'harvest');
+    expect(worker).toBeDefined();
+    expect(g.demolish(other.id)).toBe(true);
+    expect(worker!.task).toBeNull();
+    expect(g.isFieldBusy(other.id)).toBe(false);
+    expect(g.getBuilding(field.id)).toBeDefined();
+  });
+});
+
+describe('Zu Hause', () => {
+  it('freie Bewohner gehen eine Weile ins Haus und kommen wieder heraus', () => {
+    // Zufall klein: Der Bewohner entscheidet sich fürs Haus
+    const g = newGame(() => 0.1);
+    let seenInside = false;
+    let seenOutAgain = false;
+    run(g, 40, () => {
+      const v = g.villagers[0];
+      if (v.inside) seenInside = true;
+      else if (seenInside) seenOutAgain = true;
+    });
+    expect(seenInside).toBe(true);
+    const v = g.villagers[0];
+    expect(g.insideCount(v.house)).toBeGreaterThanOrEqual(v.inside ? 1 : 0);
+    run(g, IDLE.homeMaxMs / 1000);
+    expect(seenOutAgain || !g.villagers[0].inside).toBe(true);
+  });
+
+  it('ein Auftrag holt einen Bewohner sofort aus dem Haus', () => {
+    const g = newGame(() => 0.1);
+    run(g, 30);
+    const inside = g.villagers.filter((v) => v.inside);
+    expect(inside.length).toBeGreaterThan(0);
+    // Alle anderen beschäftigen, damit einer von drinnen los muss
+    for (const v of g.villagers) if (!v.inside) v.task = { type: 'chop', tree: -1 };
+    const tree = nearTree();
+    expect(g.tapTree(tree), toasts().at(-1)).toBe(true);
+    const worker = g.villagers.find((v) => v.task?.type === 'chop' && v.task.tree === tree)!;
+    expect(worker.inside).toBe(false);
+    run(g, 0.1);
+    expect(worker.walking).toBe(true);
+  });
+
+  it('wer drinnen ist, zieht beim Verschieben mit um', () => {
+    const g = newGame(() => 0.1);
+    run(g, 30);
+    const v = g.villagers.find((w) => w.inside)!;
+    expect(v).toBeDefined();
+    const house = g.getBuilding(v.house)!;
+    let moved = false;
+    for (const [dx, dz] of [[2, 0], [-2, 0], [0, 2], [0, -2], [3, 0], [0, 3]]) {
+      if (g.canMove(house.id, house.x + dx, house.z + dz)) {
+        moved = g.moveBuilding(house.id, house.x + dx, house.z + dz);
+        break;
+      }
+    }
+    expect(moved).toBe(true);
+    expect(v.inside).toBe(true);
+    const door = g.centerOf(house);
+    expect(Math.hypot(v.pos.x - door.x, v.pos.z - door.z)).toBeLessThan(1.6);
   });
 });
