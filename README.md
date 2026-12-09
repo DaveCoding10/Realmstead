@@ -12,8 +12,18 @@ schaut immer schräg von oben auf das Dorf.
 
 - **Rohstoffe:** Tippe auf einen Baum (Holz), auf ein goldenes Feld (Nahrung) oder auf einen
   Felsen im Südosten (Stein, sobald ein Steinbruch steht). Ein freier Bewohner geht hin.
+- **Felsen:** Ein Felsen reicht für 5 Gänge und wird dabei kleiner. Danach bleibt Geröll liegen,
+  über das man laufen kann. Wer darauf baut oder einen Weg legt, räumt den Platz für immer frei;
+  sonst wächst nach 4 Minuten ein neuer Felsen nach.
 - **Essen:** Jeder Bewohner isst 1,5 Nahrung pro Minute, solange das Spiel offen ist. Ist keine
-  Nahrung mehr da, arbeiten alle langsamer. Felder sind deshalb wichtig.
+  Nahrung mehr da, arbeiten alle langsamer. Hält der Hunger eine Minute an, verlässt alle
+  30 Sekunden ein Bewohner das Dorf (2 bleiben immer). Sind wieder 20 Nahrung im Lager, kehren
+  die Fortgezogenen nach und nach in ihre Häuser zurück. Felder sind deshalb wichtig.
+- **Bäckerei** (ab Level 5, braucht eine Mühle): Sie nimmt 10 Nahrung aus dem Lager und backt
+  daraus Brot für 24 Nahrung (Stufe 2: 32). Ist das Brot fertig, tippe auf die Bäckerei; ein
+  Bewohner holt es ab. Gebacken wird nur, wenn danach noch 10 Nahrung im Lager bleiben.
+- **Schmiede** (ab Level 6): Werkzeuge lassen Bewohner 15 % schneller arbeiten und Baumeister
+  15 % schneller bauen (Stufe 2: 30 %).
 - **Lager:** Von jedem Rohstoff passt nur so viel hinein, wie das Lager fasst (Stufe 1: 150).
   Werte das Lager auf, um mehr zu horten (bis 1200).
 - **Aufwerten:** Tippe im Dorf auf ein Gebäude. Ein Wohnhaus auf Stufe 2 bringt mehr Bewohner,
@@ -31,13 +41,16 @@ schaut immer schräg von oben auf das Dorf.
   man sieht es dabei von unten nach oben wachsen. Ab Level 3 gibt es zwei, ab Level 7 drei.
 - **Bauen:** Im Baumenü ein Gebäude wählen, auf einen freien Platz tippen (oder die Vorschau
   dorthin ziehen) und noch einmal auf die Vorschau tippen, um zu bauen.
-- **Verschieben:** Ein Gebäude kurz gedrückt halten und an einen neuen Platz ziehen. Wege
-  verschiebt man mit „Verschieben“. Das kostet nichts; Bauzeiten und Felder laufen weiter.
+- **Verschieben:** Ein Gebäude kurz gedrückt halten oder „Verschieben“ nutzen. Das Gebäude wird
+  angehoben: auf einen neuen Platz tippen oder es dorthin ziehen und dann auf das Gebäude selbst
+  tippen, um es abzustellen (oder „Hier abstellen“). „Abbrechen“ lässt es, wo es war. Wege zieht
+  man im Verschiebemodus einfach an eine neue Stelle. Das kostet nichts; Bauzeiten und Felder
+  laufen weiter.
 - **Drehen:** „Drehen“ im Gebäude-Fenster, beim Bauen oder beim Verschieben (am Computer auch
   die Taste R) dreht ein Gebäude um eine Vierteldrehung. Die Tür zeigt dann in eine andere
   Richtung, und die Bewohner stehen vor der neuen Tür.
 - **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
-- **Level und Aufgaben:** 36 Aufgaben führen bis Level 10. Erfahrung gibt es vor allem für
+- **Level und Aufgaben:** 41 Aufgaben führen bis Level 10. Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
 
 Ziel ist eine App für iPhone (und Android). Bis dahin läuft das Spiel im Browser.
@@ -111,8 +124,9 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Was eine Stufe bringt (Bewohner, Lagerplatz, Wachstum …) | `EFFECTS` |
 | Arbeits- und Laufzeiten | `TIMING` |
 | Preise am Markt je Stufe | `MARKET` |
+| Backen: Getreide, Brot, Backzeit | `BAKERY` |
 | Ertrag pro Arbeit und Erfahrung pro Arbeit | `YIELD` |
-| Verbrauch an Nahrung, Hunger | `FOOD` |
+| Verbrauch an Nahrung, Hunger, Fortziehen und Rückkehr | `FOOD` |
 | Aufgaben bis Level 10 | `QUESTS` |
 
 Nach einer Änderung `npm test` laufen lassen. Ein Test prüft zum Beispiel, dass jede Aufgabe
@@ -148,7 +162,7 @@ richtige Aufgabe zeigen.
 - [x] Sichtbare Baumeister, Gebäude und Wege verschieben, Markierungen, Spaziergänge
 - [x] Gebäude gedrückt halten zum Verschieben, Gebäude drehen, ruhigeres Gehtempo
 - [x] Markt und Gold: handeln, Überschuss verkaufen, Gold für große Aufwertungen
-- [ ] Mehr Gebäude: Bäckerei und Schmiede
+- [x] Bäckerei und Schmiede, Felsen abbauen, Hunger vertreibt Bewohner, Verschieben mit Abstellen
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik
 - [ ] Weltkarte mit computergesteuerten Völkern, Kaserne und Angriffe

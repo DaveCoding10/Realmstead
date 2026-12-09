@@ -42,6 +42,8 @@ export const TIMING = {
   growMs: 45000,
   /** Bis aus einem Stumpf wieder ein Baum wird */
   regrowMs: 90000,
+  /** Bis aus Geröll wieder ein Felsen wird (wenn nichts darauf gebaut wurde) */
+  rockRegrowMs: 240000,
   /** Gehtempo in Feldern pro Sekunde ohne Auftrag: spazieren, heimgehen */
   walkIdle: 0.9,
   /** Gehtempo auf dem Weg zur Arbeit (Bäume, Felder, Felsen, Baustellen) */
@@ -54,6 +56,8 @@ export const YIELD = {
   woodPerChop: 5,
   /** So oft lässt sich ein Baum hacken, bevor ein Stumpf bleibt */
   woodPerTree: 3,
+  /** So oft lässt sich an einem Felsen Stein abbauen, bevor nur Geröll bleibt */
+  tripsPerRock: 5,
   foodPerHarvest: 12,
   xpChop: 1,
   xpHarvest: 2,
@@ -69,6 +73,28 @@ export const FOOD = {
   hungerWork: 1.5,
   /** … und die Bewohner laufen langsamer */
   hungerWalk: 0.7,
+  /** So lange ohne Nahrung, bis der erste Bewohner das Dorf verlässt */
+  leaveAfterMs: 60000,
+  /** Danach verlässt alle so viele Millisekunden ein weiterer das Dorf */
+  leaveEveryMs: 30000,
+  /** So viele Bewohner bleiben immer, damit jemand die Felder ernten kann */
+  minVillagers: 2,
+  /** Ab so viel Nahrung im Lager kehren Fortgezogene zurück … */
+  returnFood: 20,
+  /** … einer alle so viele Millisekunden */
+  returnEveryMs: 30000,
+};
+
+/** Bäckerei: backt aus Getreide (Nahrung) Brot, das mehr satt macht */
+export const BAKERY = {
+  /** So viel Nahrung braucht ein Blech Brot */
+  grain: 10,
+  /** Die Bäckerei nimmt sich nur Getreide, wenn danach noch so viel für die Bewohner übrig bleibt */
+  reserve: 10,
+  /** So viel Nahrung bringt das fertige Brot, je Stufe */
+  bread: [24, 32],
+  /** Backzeit je Stufe */
+  bakeMs: [50000, 40000],
 };
 
 /** Platz je Rohstoff, solange es kein Lager gibt */
@@ -90,6 +116,8 @@ export const EFFECTS = {
   wellWork: [0.8, 0.65],
   /** Steinbruch: Stein pro Abbau an einem Felsen */
   quarryStone: [4, 6],
+  /** Schmiede: Faktor auf die Arbeitszeit der Bewohner und die Bauzeit (Werkzeuge) */
+  smithTools: [0.85, 0.7],
 };
 
 /**
@@ -157,6 +185,8 @@ export interface BuildingDef {
   maxCount?: number;
   /** Aufwertungen: Eintrag 0 führt auf Stufe 2, Eintrag 1 auf Stufe 3 … */
   upgrades: UpgradeDef[];
+  /** Dieses Gebäude muss schon (fertig) stehen */
+  requires?: BuildingType;
   comingSoon?: boolean;
 }
 
@@ -209,6 +239,14 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
       { cost: { wood: 260, stone: 160, gold: 40 }, time: 12 * MIN, level: 8, xp: 60 },
     ],
   },
+  baeckerei: {
+    name: 'Bäckerei', w: 1, h: 1, cost: { wood: 120, stone: 60, food: 30 }, time: 4 * MIN, level: 5, xp: 35, labelHeight: 1.25, maxCount: 1, requires: 'muehle',
+    upgrades: [{ cost: { wood: 160, stone: 90, gold: 20 }, time: 8 * MIN, level: 7, xp: 45 }],
+  },
+  schmiede: {
+    name: 'Schmiede', w: 2, h: 1, cost: { wood: 140, stone: 80, gold: 15 }, time: 5 * MIN, level: 6, xp: 40, labelHeight: 1.2, maxCount: 1,
+    upgrades: [{ cost: { wood: 220, stone: 160, gold: 40 }, time: 12 * MIN, level: 8, xp: 55 }],
+  },
   kaserne: {
     name: 'Kaserne', w: 2, h: 2, cost: { wood: 300, stone: 200, gold: 100 }, time: 45 * MIN, level: 10, xp: 60, labelHeight: 1.2, maxCount: 1,
     upgrades: [],
@@ -217,7 +255,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
 };
 
 /** Reihenfolge im Baumenü */
-export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'markt', 'kaserne'];
+export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'markt', 'baeckerei', 'schmiede', 'kaserne'];
 
 export const maxLevelOf = (type: BuildingType): number => BUILDINGS[type].upgrades.length + 1;
 
@@ -243,6 +281,10 @@ export function effectText(type: BuildingType, level: number): string {
       const r = (k: TradeKey) => atLevel(MARKET.sell[k], level);
       return `1 Gold für ${r('wood')} Holz, ${r('food')} Nahrung oder ${r('stone')} Stein`;
     }
+    case 'baeckerei':
+      return `Backt aus ${BAKERY.grain} Nahrung in ${formatDuration(atLevel(BAKERY.bakeMs, level) / 1000)} Brot für ${atLevel(BAKERY.bread, level)} Nahrung`;
+    case 'schmiede':
+      return `Werkzeuge: Bewohner arbeiten und Baumeister bauen ${pct(atLevel(EFFECTS.smithTools, level))} % schneller`;
     case 'kaserne':
       return 'Soldaten für Angriffe ausbilden';
   }
@@ -267,9 +309,9 @@ export function bestLevel(s: GameState, type: BuildingType): number {
   return s.buildings.reduce((m, b) => (b.type === type && b.done ? Math.max(m, b.level) : m), 0);
 }
 
-/** Wie viele Bewohner die fertigen Wohnhäuser zusammen haben */
+/** Wie viele Bewohner in den fertigen Wohnhäusern leben (ohne die Fortgezogenen) */
 export function villagerTotal(s: GameState): number {
-  return s.buildings.reduce((n, b) => (b.type === 'haus' && b.done ? n + atLevel(EFFECTS.houseVillagers, b.level) : n), 0);
+  return s.buildings.reduce((n, b) => (b.type === 'haus' && b.done ? n + atLevel(EFFECTS.houseVillagers, b.level) - (b.away ?? 0) : n), 0);
 }
 
 /* ---------- Aufgaben ---------- */
@@ -304,7 +346,7 @@ export const QUESTS: QuestDef[] = [
   { title: 'Habe 8 Bewohner', tip: 'Baue weitere Wohnhäuser, aber sorge für genug Nahrung.', goal: 8, xp: 25, progress: villagerTotal },
   reachLevel(3, 15),
   { title: 'Baue einen Steinbruch', tip: 'Danach können deine Bewohner an den Felsen im Südosten Stein abbauen.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'steinbruch') },
-  { title: 'Baue 10 Mal Stein ab', tip: 'Tippe auf einen Felsen. Stein brauchst du für Aufwertungen.', goal: 10, xp: 25, progress: (s) => s.stats.mine },
+  { title: 'Baue 10 Mal Stein ab', tip: 'Tippe auf einen Felsen. Nach ein paar Gängen ist er abgebaut und der Platz frei.', goal: 10, xp: 25, progress: (s) => s.stats.mine },
   { title: 'Baue eine Mühle', tip: 'Die Mühle bringt mehr Nahrung pro Ernte.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'muehle') },
   { title: 'Werte ein Feld auf Stufe 2 auf', tip: 'Tippe auf ein Feld, das gerade wächst, und dann auf „Aufwerten“.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'feld', 2) },
   reachLevel(4, 20),
@@ -314,10 +356,13 @@ export const QUESTS: QuestDef[] = [
   { title: 'Baue das Lager auf Stufe 3 aus', tip: 'Für größere Bauten brauchst du mehr Platz im Lager.', goal: 3, xp: 40, progress: (s) => bestLevel(s, 'lager') },
   { title: 'Habe 4 Felder', tip: 'Mehr Bewohner brauchen mehr Felder.', goal: 4, xp: 30, progress: (s) => builtCount(s, 'feld') },
   reachLevel(5, 30),
+  { title: 'Baue eine Bäckerei', tip: 'Die Bäckerei backt aus Getreide Brot, das mehr satt macht. Sie braucht eine Mühle.', goal: 1, xp: 35, progress: (s) => builtCount(s, 'baeckerei') },
+  { title: 'Hole 3 Mal frisches Brot', tip: 'Ist das Brot fertig, tippe auf die Bäckerei. Ein Bewohner holt es ab.', goal: 3, xp: 30, progress: (s) => s.stats.bread },
   { title: 'Werte das Sägewerk auf Stufe 2 auf', tip: 'Doppelt so viel Holz pro Hieb.', goal: 2, xp: 50, progress: (s) => bestLevel(s, 'saege') },
   { title: 'Werte den Brunnen auf Stufe 2 auf', tip: 'Deine Bewohner arbeiten noch schneller.', goal: 2, xp: 40, progress: (s) => bestLevel(s, 'brunnen') },
   { title: 'Habe 16 Bewohner', tip: 'Neue Häuser und Aufwertungen bringen Bewohner.', goal: 16, xp: 50, progress: villagerTotal },
   reachLevel(6, 40),
+  { title: 'Baue eine Schmiede', tip: 'Mit Werkzeugen aus der Schmiede arbeiten und bauen alle schneller.', goal: 1, xp: 40, progress: (s) => builtCount(s, 'schmiede') },
   { title: 'Werte ein Feld auf Stufe 3 auf', tip: 'Das Getreide wächst fast doppelt so schnell.', goal: 1, xp: 60, progress: (s) => builtCount(s, 'feld', 3) },
   { title: 'Baue das Lager auf Stufe 4 aus', tip: 'Die großen Aufwertungen kosten viel Holz und Stein.', goal: 4, xp: 60, progress: (s) => bestLevel(s, 'lager') },
   reachLevel(7, 50),
@@ -339,6 +384,10 @@ export const QUESTS: QuestDef[] = [
 export const QUEST_INSERTS: { version: number; at: number; count: number }[] = [
   // Version 0.0.5: Markt bauen, Gold verdienen (direkt nach „Erreiche Level 4“)
   { version: 2, at: 17, count: 2 },
+  // Version 0.0.6: Bäckerei und Brot (nach „Erreiche Level 5“), Schmiede (nach „Erreiche Level 6“).
+  // Jede Stelle zählt in der Liste, in der die Einträge davor schon eingefügt sind.
+  { version: 3, at: 23, count: 2 },
+  { version: 3, at: 29, count: 1 },
 ];
 /** Aktueller Stand der Aufgabenliste */
 export const QUEST_VERSION = QUEST_INSERTS.reduce((v, ins) => Math.max(v, ins.version), 1);

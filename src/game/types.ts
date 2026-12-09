@@ -5,7 +5,7 @@ export type Cost = Partial<Resources>;
 /** Waren, die man am Markt gegen Gold handeln kann */
 export type TradeKey = Exclude<ResKey, 'gold'>;
 
-export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'markt' | 'kaserne';
+export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'markt' | 'baeckerei' | 'schmiede' | 'kaserne';
 
 /** Punkt auf dem Boden (Welt-Koordinaten, 1 Einheit = 1 Feld) */
 export interface Vec2 {
@@ -35,6 +35,20 @@ export interface BuildingData {
   up?: { start: number; dur: number };
   /** Nur Felder: Zeitpunkt der Aussaat */
   planted?: number;
+  /** Nur Bäckerei: Beginn des aktuellen Backens; fehlt = wartet auf Getreide */
+  baking?: number;
+  /** Nur Wohnhäuser: so viele Bewohner sind wegen Hunger fortgezogen */
+  away?: number;
+}
+
+/** Zustand eines Felsens, nur gespeichert, wenn schon an ihm gearbeitet wurde */
+export interface RockState {
+  /** Wie oft man noch Stein abbauen kann; 0 = nur noch Geröll */
+  s: number;
+  /** Zeitpunkt, an dem aus dem Geröll wieder ein Felsen wird */
+  re: number;
+  /** Dauerhaft entfernt (überbaut oder ein Weg darauf) */
+  gone: boolean;
 }
 
 /** Zustand eines Baumes, nur gespeichert, wenn er schon angehackt wurde */
@@ -54,6 +68,10 @@ export interface Stats {
   path: number;
   /** Am Markt verdientes Gold */
   gold: number;
+  /** Abgeholte Bleche Brot */
+  bread: number;
+  /** Bewohner, die wegen Hunger fortgezogen sind */
+  left: number;
   built: Partial<Record<BuildingType, number>>;
 }
 
@@ -67,6 +85,7 @@ export interface GameState {
   buildings: BuildingData[];
   paths: [number, number][];
   trees: Record<number, TreeState>;
+  rocks: Record<number, RockState>;
   stats: Stats;
   /** Nummer der aktuellen Aufgabe in QUESTS */
   quest: number;
@@ -90,6 +109,8 @@ export type Role = 'worker' | 'builder';
 export interface Villager {
   id: number;
   role: Role;
+  /** Zieht wegen Hunger aus dem Dorf fort und geht zum Kartenrand */
+  leaving?: boolean;
   /** Id des Wohnhauses (Baumeister wohnen am Lager, hier 0) */
   house: number;
   /** Kleine Verschiebung, damit nicht alle Bewohner auf demselben Punkt stehen */
@@ -120,7 +141,10 @@ export type GameEvent =
   /** Der Spieler möchte sich ein Gebäude genauer ansehen */
   | { type: 'inspect'; building: BuildingData }
   | { type: 'treeChanged'; index: number }
+  | { type: 'rockChanged'; index: number }
   | { type: 'pathAdded'; x: number; z: number }
   | { type: 'pathRemoved'; x: number; z: number }
   | { type: 'villagerAdded'; villager: Villager }
+  /** Ein Bewohner hat das Dorf verlassen (die Figur ist schon vom Spielfeld gegangen) */
+  | { type: 'villagerRemoved'; id: number }
   | { type: 'reset' };

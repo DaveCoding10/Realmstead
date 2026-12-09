@@ -10,7 +10,8 @@ export interface Tile {
   water: boolean;
   /** Index in World.trees oder -1 */
   tree: number;
-  rock: boolean;
+  /** Index in World.rocks oder -1 */
+  rock: number;
 }
 export interface TreeDef {
   x: number;
@@ -44,7 +45,7 @@ export function createWorld(seed = MAP_SEED, size = MAP_SIZE): World {
   const tiles: Tile[][] = [];
   for (let x = 0; x < size; x++) {
     const col: Tile[] = [];
-    for (let z = 0; z < size; z++) col.push({ water: false, tree: -1, rock: false });
+    for (let z = 0; z < size; z++) col.push({ water: false, tree: -1, rock: -1 });
     tiles.push(col);
   }
 
@@ -95,8 +96,8 @@ export function createWorld(seed = MAP_SEED, size = MAP_SIZE): World {
     const scale = 0.7 + rnd() * 0.5;
     const rot = rnd() * 6;
     const t = tiles[x]?.[z];
-    if (t && !t.water && t.tree < 0 && !t.rock) {
-      t.rock = true;
+    if (t && !t.water && t.tree < 0 && t.rock < 0) {
+      t.rock = rocks.length;
       rocks.push({ x, z, scale, rot });
     }
   }

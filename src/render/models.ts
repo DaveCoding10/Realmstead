@@ -20,6 +20,7 @@ import {
   MeshLambertMaterial,
   Object3D,
   Shape,
+  MeshBasicMaterial,
   ShapeGeometry,
   SphereGeometry,
 } from 'three';
@@ -116,6 +117,18 @@ export function makeRock(scale: number, rot: number): Mesh {
   return m;
 }
 
+/** Geröll eines abgebauten Felsens: ein paar flache Steine */
+export function makeRubble(rot: number): Group {
+  const g = new Group();
+  g.rotation.y = rot;
+  for (const [x, z, r] of [[-0.14, -0.08, 0.1], [0.12, -0.12, 0.08], [0.02, 0.13, 0.09], [0.2, 0.1, 0.06]]) {
+    const m = part(ico(r), COLORS.rock, x, r * 0.35, z);
+    m.scale.y = 0.55;
+    g.add(m);
+  }
+  return g;
+}
+
 export function makeWaterTile(): Mesh {
   const m = part(box(1, 0.03, 1), COLORS.water, 0, 0.005, 0);
   m.castShadow = false;
@@ -138,7 +151,14 @@ export interface ModelInfo {
   /** Getreidehalme eines Feldes */
   crops?: Mesh[];
   cropMaterial?: MeshLambertMaterial;
+  /** Brote, die nur zu sehen sind, wenn sie fertig gebacken sind */
+  bread?: Object3D;
+  /** Glut im Ofen, leuchtet beim Backen */
+  glow?: Object3D;
 }
+
+/** Leuchtende Glut: ohne Licht berechnet, damit sie auch im Schatten hell bleibt */
+const glowMat = new MeshBasicMaterial({ color: '#FF8A3D' });
 
 const cropGeo = geo('crop', () => {
   const g = new ConeGeometry(0.12, 0.42, 5);
@@ -208,7 +228,87 @@ function sack(x: number, z: number): Mesh {
   return m;
 }
 
+/** Laib Brot */
+function loaf(x: number, y: number, z: number): Mesh {
+  const m = part(ico(0.06), '#C98A45', x, y, z);
+  m.scale.set(1.4, 0.7, 1);
+  return m;
+}
+
 const MAKERS: Partial<Record<BuildingType, Maker>> = {
+  baeckerei(info, level) {
+    const g = new Group();
+    // Haus mit Fachwerk, Tür nach vorne (+z)
+    g.add(part(box(0.62, 0.5, 0.6), level >= 2 ? '#E8D2A8' : '#EBD9B4', -0.08, 0.25, -0.04));
+    for (const x of [-0.39, 0.23]) g.add(part(box(0.04, 0.5, 0.62), '#6B4A2F', x, 0.25, -0.04));
+    g.add(part(roof(0.78, 0.36, 0.74), '#A4532E', -0.08, 0.5, -0.04));
+    g.add(part(box(0.15, 0.27, 0.03), '#5B3A22', -0.16, 0.135, 0.27));
+    g.add(part(box(0.13, 0.12, 0.03), '#F3D58A', 0.06, 0.3, 0.27));
+    // Backofen aus Stein an der Seite, mit Glut in der Öffnung
+    const oven = part(new SphereGeometry(0.17, 9, 6, 0, Math.PI * 2, 0, Math.PI / 2), '#A39C90', 0.31, 0.02, 0.12);
+    oven.scale.y = 1.1;
+    g.add(oven);
+    g.add(part(box(0.38, 0.04, 0.38), '#8E887E', 0.31, 0.02, 0.12));
+    const ember = part(box(0.1, 0.07, 0.02), glowMat, 0.31, 0.07, 0.29);
+    ember.castShadow = false;
+    ember.visible = false;
+    g.add(ember);
+    info.glow = ember;
+    // Schornstein
+    g.add(part(box(0.11, 0.42, 0.11), '#7A746C', 0.12, 0.72, -0.2));
+    // Ablage vor dem Haus, darauf das fertige Brot
+    g.add(part(box(0.3, 0.04, 0.14), '#8B5E3C', -0.12, 0.24, 0.38));
+    for (const x of [-0.25, 0.01]) g.add(part(box(0.03, 0.22, 0.03), '#6B4A2F', x, 0.11, 0.38));
+    const bread = new Group();
+    bread.add(loaf(-0.2, 0.29, 0.38), loaf(-0.05, 0.29, 0.38), loaf(-0.12, 0.33, 0.37));
+    bread.visible = false;
+    g.add(bread);
+    info.bread = bread;
+    // Ab Stufe 2: Mehlsäcke und Wimpel
+    if (level >= 2) {
+      g.add(sack(0.36, -0.3));
+      g.add(pennant(level, -0.4, -0.4));
+    }
+    return g;
+  },
+  schmiede(info, level) {
+    const g = new Group();
+    // Boden aus gestampfter Erde
+    g.add(part(box(1.86, 0.04, 0.9), '#9C8A70', 0, 0.02, 0));
+    // Rückwand aus Stein, davor eine offene Werkstatt unter einem Pultdach
+    g.add(part(box(1.24, 0.6, 0.1), '#A39C90', -0.3, 0.3, -0.38));
+    for (const x of [-0.88, 0.28]) g.add(part(box(0.06, 0.44, 0.06), '#6B4A2F', x, 0.24, 0.02));
+    const rf = part(box(1.34, 0.05, 0.5), level >= 2 ? '#5E5A7A' : '#8A4A2A', -0.3, 0.55, -0.2);
+    rf.rotation.x = 0.3;
+    g.add(rf);
+    // Werkbank unter dem Dach, Kamin an der Rückwand
+    g.add(part(box(0.5, 0.05, 0.16), '#8B5E3C', 0, 0.26, -0.26));
+    g.add(part(box(0.15, 0.85, 0.15), '#7A746C', -0.74, 0.62, -0.34));
+    // Esse vorne links mit Glut, offen nach oben
+    g.add(part(box(0.42, 0.28, 0.3), '#8E887E', -0.62, 0.16, 0.22));
+    const coals = part(box(0.3, 0.04, 0.2), glowMat, -0.62, 0.31, 0.22);
+    coals.castShadow = false;
+    g.add(coals);
+    info.glow = coals;
+    // Amboss auf einem Holzklotz
+    g.add(part(cyl(0.08, 0.09, 0.16, 8), '#7A5233', -0.1, 0.12, 0.24));
+    g.add(part(box(0.24, 0.08, 0.11), '#4B4B50', -0.1, 0.24, 0.24));
+    g.add(part(box(0.08, 0.05, 0.08), '#4B4B50', 0.04, 0.25, 0.24));
+    // Wassertrog zum Abschrecken
+    g.add(part(box(0.24, 0.12, 0.14), '#7A5233', 0.2, 0.1, 0.3));
+    g.add(part(box(0.2, 0.02, 0.1), COLORS.water, 0.2, 0.16, 0.3));
+    // Rechts: Holzstapel und ein Ständer mit fertigen Werkzeugen
+    for (const [y, z] of [[0.1, 0.12], [0.1, 0.26], [0.22, 0.19]]) {
+      const log = part(cyl(0.06, 0.06, 0.34, 6), '#9A6A3E', 0.66, y, z);
+      log.rotation.z = Math.PI / 2;
+      g.add(log);
+    }
+    g.add(part(box(0.36, 0.04, 0.04), '#6B4A2F', 0.62, 0.46, -0.26));
+    for (const x of [0.46, 0.78]) g.add(part(box(0.04, 0.46, 0.04), '#6B4A2F', x, 0.23, -0.26));
+    for (const x of [0.52, 0.62, 0.72]) g.add(part(box(0.03, 0.22, 0.02), '#4B4B50', x, 0.33, -0.24));
+    if (level >= 2) g.add(pennant(level, 0.85, 0.34));
+    return g;
+  },
   markt(_info, level) {
     const g = new Group();
     // Gepflasterter Platz
@@ -437,7 +537,7 @@ export function makeBuilding(type: BuildingType, level = 1): { model: Group; inf
 }
 
 /** Höhe des Baugerüsts je Gebäude; beim Aufwerten etwas höher, weil das Gebäude wächst */
-const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95 };
+const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0 };
 const SCAFFOLD_UPGRADE_EXTRA: Partial<Record<BuildingType, number>> = { haus: 0.4, feld: 0.15 };
 const scaffoldMat = new LineBasicMaterial({ color: '#4A3524' });
 
