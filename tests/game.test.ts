@@ -1862,8 +1862,8 @@ describe('Weltkarte', () => {
     expect(g.state.res.gold).toBe(gold);
     jump(g, t.out);
     expect(g.isLooted(ruin.id)).toBe(true);
-    expect(g.state.res.gold).toBe(gold + ruin.loot!.gold!);
-    expect(g.state.stats.gold).toBe(ruin.loot!.gold!);
+    expect(g.state.res.gold).toBe(gold + ruin.treasure!.gold!);
+    expect(g.state.stats.gold).toBe(ruin.treasure!.gold!);
     expect(toasts().at(-1)).toBe('Dein Kundschafter ist zurück und bringt 40 Gold mit!');
     expect(g.state.map.looted).toEqual([ruin.id]);
   });
@@ -1882,7 +1882,7 @@ describe('Weltkarte', () => {
     expect(g.isCarried(ruin.id)).toBe(true);
     jump(g, t.out + SCOUT.lookMs + 10);
     expect(g.isLooted(ruin.id)).toBe(true);
-    expect(g.state.res.gold).toBe(gold + ruin.loot!.gold!);
+    expect(g.state.res.gold).toBe(gold + ruin.treasure!.gold!);
   });
 
   it('reist weiter, während das Spiel geschlossen ist', () => {
@@ -1907,13 +1907,13 @@ describe('Weltkarte', () => {
     delete old.stats.scouts;
     storage.setItem(SAVE_KEY, JSON.stringify(old));
     const a = newGame();
-    expect(a.state.map).toEqual({ opened: false, seen: [], known: [], looted: [], scout: null });
+    expect(a.state.map).toEqual({ opened: false, seen: [], known: [], looted: [], viewed: [], scout: null });
     expect(a.state.stats.scouts).toBe(0);
 
-    old.map = { opened: 1, seen: [[0, 0, 5, 5, 2], [1, 2], 'x', [0, 0, 0, 0, NaN]], known: ['wolfsbau', 'gibtsnicht', 'eichenau', 'wolfsbau'], looted: [3], scout: { x: 1 } };
+    old.map = { opened: 1, seen: [[0, 0, 5, 5, 2], [1, 2], 'x', [0, 0, 0, 0, NaN]], known: ['wolfsbau', 'gibtsnicht', 'eichenau', 'wolfsbau'], looted: [3], viewed: ['wolfsbau', 7, 'wolfsbau'], scout: { x: 1 } };
     storage.setItem(SAVE_KEY, JSON.stringify(old));
     const b = newGame();
-    expect(b.state.map).toEqual({ opened: true, seen: [[0, 0, 5, 5, 2]], known: ['wolfsbau'], looted: [], scout: null });
+    expect(b.state.map).toEqual({ opened: true, seen: [[0, 0, 5, 5, 2]], known: ['wolfsbau'], looted: [], viewed: ['wolfsbau'], scout: null });
   });
 
   it('neue Aufgaben nach „Erreiche Level 10“, auch für Spielstände, die schon alles erfüllt hatten', () => {
@@ -1940,11 +1940,70 @@ describe('Weltkarte', () => {
       expect(Math.abs(p.x)).toBeLessThan(WORLD_MAP.size / 2 - SCOUT.margin);
       expect(Math.abs(p.z)).toBeLessThan(WORLD_MAP.size / 2 - SCOUT.margin);
       expect(Math.hypot(p.x, p.z)).toBeGreaterThan(WORLD_MAP.homeSight);
-      if (p.kind === 'fundort') expect(p.loot).toBeDefined();
+      if (p.kind === 'fundort') expect(p.treasure).toBeDefined();
       else expect(p.power).toBeGreaterThan(0);
     }
     expect(PLACES.filter((p) => p.kind === 'volk')).toHaveLength(4);
     expect(PLACES.filter((p) => p.kind === 'raeuber')).toHaveLength(3);
+  });
+
+  /** Soldaten mit so vielen Übungen dazustellen */
+  function enlist(g: Game, ...drills: number[]): void {
+    for (const d of drills) g.state.army.push({ id: g.state.army.length + 1, house: 0, drills: d });
+  }
+
+  it('fremde Orte ansehen: nur entdeckte Dörfer, Lager und Höhlen', () => {
+    const g = mapGame();
+    expect(g.canViewSite('weidenfurt')).toBe(false);
+    expect(g.viewSite('weidenfurt')).toBe(false);
+    g.state.map.known.push('weidenfurt', 'ruine');
+    expect(g.canViewSite('weidenfurt')).toBe(true);
+    expect(g.canViewSite('ruine')).toBe(false);
+    expect(g.canViewSite('eichenau')).toBe(false);
+    expect(g.viewSite('weidenfurt')).toBe(true);
+    expect(g.viewSite('weidenfurt')).toBe(true);
+    expect(g.state.map.viewed).toEqual(['weidenfurt']);
+    expect(newGame().state.map.viewed).toEqual(['weidenfurt']);
+    g.state.level = WORLD_MAP.level - 1;
+    expect(g.canViewSite('weidenfurt')).toBe(false);
+  });
+
+  it('Siegchance aus der Kampfkraft der Armee', () => {
+    const g = mapGame();
+    const furt = placeById('weidenfurt')!;
+    expect(furt.power).toBe(15);
+    expect(g.winPercent('weidenfurt')).toBe(0);
+    expect(g.winPercent('ruine')).toBe(0);
+    enlist(g, 0, 0, 0, 0, 0);
+    expect(g.armyPower()).toBe(5);
+    expect(g.winPercent('weidenfurt')).toBe(4);
+    enlist(g, RANKS[2].drills, RANKS[2].drills, RANKS[2].drills, RANKS[1].drills);
+    expect(g.armyPower()).toBe(5 + 3 * RANKS[2].power + RANKS[1].power);
+    // 16 gegen 15
+    expect(g.winPercent('weidenfurt')).toBe(55);
+    expect(g.winPercent('felsenheim')).toBeLessThan(g.winPercent('weidenfurt'));
+  });
+
+  it('neue Aufgaben: ein Dorf ansehen und eine Siegchance von 80 % erreichen', () => {
+    const view = QUESTS.findIndex((q) => q.title === 'Sieh dir ein fremdes Dorf an');
+    expect(QUESTS[view - 1].title).toBe('Stelle eine Armee mit Kampfkraft 15 auf');
+    expect(QUESTS[view + 1].title).toBe('Erreiche eine Siegchance von 80 %');
+    const g = mapGame();
+    g.state.quest = view;
+    g.state.map.known.push('wolfsbau', 'weidenfurt');
+    g.viewSite('wolfsbau');
+    run(g, 0.6);
+    expect(g.currentQuest()?.title).toBe('Sieh dir ein fremdes Dorf an');
+    g.viewSite('weidenfurt');
+    run(g, 0.6);
+    expect(g.currentQuest()?.title).toBe('Erreiche eine Siegchance von 80 %');
+    enlist(g, 0, 0, 0, 0, 0, 0);
+    expect(QUESTS[view + 1].progress(g.state)).toBe(77);
+    run(g, 0.6);
+    expect(g.currentQuest()?.title).toBe('Erreiche eine Siegchance von 80 %');
+    enlist(g, 0);
+    run(g, 0.6);
+    expect(g.currentQuest()?.title).not.toBe('Erreiche eine Siegchance von 80 %');
   });
 });
 

@@ -1,0 +1,360 @@
+/*
+ * Modelle für fremde Orte aus der Nähe: Langhaus des Jarls, Wachtürme, Palisaden und Mauern,
+ * Zelte, Höhlen und die Verteidiger. Maßstab wie im eigenen Dorf: 1 = ein Rasterfeld.
+ * Jede Funktion liefert eine Gruppe, deren Ursprung unten in der Mitte liegt; vorne ist +z.
+ */
+import { Group, Mesh, MeshBasicMaterial, SphereGeometry, TorusGeometry, type Material, type Object3D } from 'three';
+import type { DefenderKind } from '../game/config';
+import type { SiteThing } from '../game/sites';
+import { LOOKS, bear, campfire, cave, tent, treasure, wolf } from './mapModels';
+import { box, cone, cyl, makeBuilding, makeSoldier, mat, part, roof, showRank } from './models';
+
+/** Teile, die sich bewegen: Fahnen wehen, Feuer flackern, Schätze glitzern */
+export interface SiteAnim {
+  flags: Object3D[];
+  fires: Mesh[];
+  glints: Object3D[];
+}
+
+/** Farben eines Ortes: Wände, Dächer, Banner (Räuber und Tiere haben eigene) */
+export function siteLook(placeId: string): { wall: string; roof: string; banner: string } {
+  return LOOKS[placeId] ?? { wall: '#6B5A3A', roof: '#7A3B2A', banner: '#222222' };
+}
+
+/** Höhe der Plattform eines Wachturms: Dort steht der Bogenschütze */
+export const TOWER_TOP = { holz: 1.34, stein: 1.58 };
+
+const WOOD = '#7A5233';
+const DARK = '#3B2A1C';
+const STONE = '#8A847A';
+const glintMat = new MeshBasicMaterial({ color: '#FFD84A' });
+const bowGeo = new TorusGeometry(0.17, 0.014, 4, 12, Math.PI);
+
+/** Materialien austauschen (Farben aus dem eigenen Dorf → Farben des fremden Volkes) */
+function recolor(root: Object3D, swaps: [string, string][]): void {
+  const pairs: [Material, Material][] = swaps.map(([from, to]) => [mat(from), mat(to)]);
+  root.traverse((o) => {
+    if (!(o instanceof Mesh)) return;
+    for (const [from, to] of pairs) if (o.material === from) o.material = to;
+  });
+}
+
+/** Wand- und Dachfarben der Wohnhäuser aus models.ts */
+const HOUSE_WALL = '#EBD9B4';
+const HOUSE_ROOFS = ['#A4532E', '#8E3F24'];
+
+/** Fahnenmast mit großem Banner */
+function banner(g: Group, anim: SiteAnim, x: number, z: number, color: string, h = 1.9, y0 = 0): void {
+  g.add(part(cyl(0.035, 0.045, h, 6), '#6B4A2F', x, y0 + h / 2, z));
+  const flag = new Group();
+  flag.position.set(x, y0 + h - 0.24, z);
+  flag.add(part(box(0.6, 0.38, 0.02), color, 0.32, 0, 0));
+  g.add(flag);
+  anim.flags.push(flag);
+}
+
+/** Langhaus des Jarls: Steinsockel, dunkle Balken, ein mächtiges Dach mit gekreuzten Giebelbrettern */
+function hall(look: { wall: string; roof: string; banner: string }, anim: SiteAnim): Group {
+  const g = new Group();
+  g.add(part(box(3.8, 0.16, 1.8), STONE, 0, 0.08, 0));
+  g.add(part(box(3.56, 0.74, 1.5), look.wall, 0, 0.53, 0));
+  for (const x of [-1.74, -0.9, 0.9, 1.74]) g.add(part(box(0.1, 0.74, 1.56), '#4A3524', x, 0.53, 0));
+  const r = part(roof(1.96, 1.05, 3.96), look.roof, 0, 0.9, 0);
+  r.rotation.y = Math.PI / 2;
+  g.add(r);
+  for (const x of [-1.98, 1.98]) {
+    for (const a of [-0.55, 0.55]) {
+      const board = part(box(0.06, 0.5, 0.07), '#4A3524', x, 2.02, 0);
+      board.rotation.x = a;
+      g.add(board);
+    }
+  }
+  // Tor mit Rahmen, daneben Schilde in den Farben des Dorfes
+  g.add(part(box(0.5, 0.6, 0.05), DARK, 0, 0.46, 0.77));
+  for (const x of [-0.29, 0.29]) g.add(part(box(0.08, 0.66, 0.08), '#4A3524', x, 0.49, 0.78));
+  g.add(part(box(0.66, 0.08, 0.08), '#4A3524', 0, 0.82, 0.78));
+  [-1.32, -0.62, 0.62, 1.32].forEach((x, i) => {
+    const s = part(cyl(0.15, 0.15, 0.04, 10), i % 2 ? '#C9A63A' : look.banner, x, 0.56, 0.78);
+    s.rotation.x = Math.PI / 2;
+    g.add(s);
+  });
+  banner(g, anim, 1.55, 1.05, look.banner);
+  return g;
+}
+
+/** Wachturm aus Holz (Plattform mit Dach) oder aus Stein (mit Zinnen) */
+function watchtower(stone: boolean): Group {
+  const g = new Group();
+  if (stone) {
+    g.add(part(box(0.9, 1.5, 0.9), STONE, 0, 0.75, 0));
+    g.add(part(box(1.04, 0.1, 1.04), '#9A948A', 0, 1.53, 0));
+    for (const x of [-0.42, 0, 0.42]) {
+      for (const z of [-0.42, 0, 0.42]) if (x || z) g.add(part(box(0.18, 0.22, 0.18), '#9A948A', x, 1.69, z));
+    }
+    g.add(part(box(0.26, 0.4, 0.04), DARK, 0, 0.2, 0.46));
+    return g;
+  }
+  for (const [x, z] of [[-0.34, -0.34], [0.34, -0.34], [-0.34, 0.34], [0.34, 0.34]]) g.add(part(box(0.09, 1.3, 0.09), WOOD, x, 0.65, z));
+  for (const z of [-0.34, 0.34]) {
+    const brace = part(box(0.05, 0.9, 0.05), '#6B4A2F', 0, 0.6, z);
+    brace.rotation.z = 0.75;
+    g.add(brace);
+  }
+  g.add(part(box(0.96, 0.08, 0.96), '#8B5E3C', 0, TOWER_TOP.holz - 0.04, 0));
+  for (const [x, z, w, d] of [[0, -0.46, 0.96, 0.05], [0, 0.46, 0.96, 0.05], [-0.46, 0, 0.05, 0.96], [0.46, 0, 0.05, 0.96]]) {
+    g.add(part(box(w, 0.2, d), WOOD, x, TOWER_TOP.holz + 0.1, z));
+  }
+  for (const [x, z] of [[-0.44, -0.44], [0.44, -0.44], [-0.44, 0.44], [0.44, 0.44]]) g.add(part(box(0.05, 0.6, 0.05), WOOD, x, TOWER_TOP.holz + 0.3, z));
+  const top = part(cone(0.72, 0.5, 4), '#6E3B32', 0, TOWER_TOP.holz + 0.85, 0);
+  top.rotation.y = Math.PI / 4;
+  g.add(top);
+  return g;
+}
+
+/** Ein Feld Palisade oder Mauer; along = in welche Richtungen sie verläuft */
+export function makeWallPiece(stone: boolean, alongX: boolean, alongZ: boolean): Group {
+  const g = new Group();
+  const dirs: boolean[] = [];
+  if (alongX) dirs.push(false);
+  if (alongZ) dirs.push(true);
+  for (const turn of dirs) {
+    const piece = new Group();
+    if (turn) piece.rotation.y = Math.PI / 2;
+    if (stone) {
+      piece.add(part(box(1.0, 0.82, 0.42), STONE, 0, 0.41, 0));
+      for (const x of [-0.26, 0.26]) piece.add(part(box(0.3, 0.2, 0.42), '#9A948A', x, 0.92, 0));
+    } else {
+      for (const x of [-0.33, 0, 0.33]) {
+        const h = x ? 0.76 : 0.84;
+        piece.add(part(cyl(0.1, 0.11, h, 6), WOOD, x, h / 2, 0));
+        piece.add(part(cone(0.11, 0.2, 6), '#6B4A2F', x, h + 0.1, 0));
+      }
+      piece.add(part(box(1.0, 0.08, 0.06), '#5B3A22', 0, 0.52, -0.11));
+    }
+    g.add(piece);
+  }
+  return g;
+}
+
+/** Tor (zwei Felder breit), die Flügel stehen nach innen offen */
+export function makeGate(stone: boolean): Group {
+  const g = new Group();
+  if (stone) {
+    for (const x of [-1.12, 1.12]) g.add(part(box(0.36, 1.5, 0.52), STONE, x, 0.75, 0));
+    g.add(part(box(2.6, 0.36, 0.52), STONE, 0, 1.5, 0));
+    for (const x of [-1.1, -0.36, 0.36, 1.1]) g.add(part(box(0.26, 0.2, 0.52), '#9A948A', x, 1.78, 0));
+  } else {
+    for (const x of [-1.06, 1.06]) {
+      g.add(part(box(0.2, 1.3, 0.2), WOOD, x, 0.65, 0));
+      g.add(part(cone(0.15, 0.24, 4), '#6B4A2F', x, 1.42, 0));
+    }
+    g.add(part(box(2.3, 0.16, 0.18), '#5B3A22', 0, 1.18, 0));
+  }
+  // Torflügel, an den Pfosten angeschlagen und nach innen (−z) aufgeschwungen
+  for (const side of [-1, 1]) {
+    const pivot = new Group();
+    pivot.position.set(side * 0.94, 0, -0.05);
+    pivot.rotation.y = side * -1.25;
+    pivot.add(part(box(0.9, 0.9, 0.08), '#6B4A2F', -side * 0.46, 0.5, 0));
+    pivot.add(part(box(0.9, 0.08, 0.1), DARK, -side * 0.46, 0.72, 0));
+    g.add(pivot);
+  }
+  return g;
+}
+
+/** Pfahlhütte des Moorvolks */
+function stiltHut(look: { wall: string; roof: string }): Group {
+  const g = new Group();
+  for (const [x, z] of [[-0.3, -0.26], [0.3, -0.26], [-0.3, 0.26], [0.3, 0.26]]) g.add(part(cyl(0.035, 0.035, 0.42, 5), '#5B3A22', x, 0.21, z));
+  g.add(part(box(0.86, 0.06, 0.74), WOOD, 0, 0.42, 0));
+  g.add(part(cyl(0.3, 0.34, 0.46, 8), look.wall, 0, 0.68, 0));
+  g.add(part(cone(0.52, 0.5, 8), look.roof, 0, 1.16, 0));
+  g.add(part(box(0.16, 0.26, 0.03), DARK, 0, 0.6, 0.33));
+  return g;
+}
+
+/** Holzstapel */
+function woodpile(): Group {
+  const g = new Group();
+  for (const [x, y] of [[-0.18, 0.09], [0, 0.09], [0.18, 0.09], [-0.09, 0.25], [0.09, 0.25], [0, 0.41]]) {
+    const log = part(cyl(0.09, 0.09, 0.78, 7), '#9A6A3E', x, y, 0);
+    log.rotation.x = Math.PI / 2;
+    g.add(log);
+  }
+  return g;
+}
+
+/** Bergfried der Räuberburg */
+function castleKeep(anim: SiteAnim): Group {
+  const g = new Group();
+  const c = '#55504A';
+  g.add(part(box(1.7, 2.0, 1.7), c, 0, 1.0, 0));
+  g.add(part(box(1.86, 0.14, 1.86), '#5E5852', 0, 2.03, 0));
+  for (const x of [-0.8, 0, 0.8]) for (const z of [-0.8, 0, 0.8]) if (x || z) g.add(part(box(0.28, 0.26, 0.28), '#5E5852', x, 2.22, z));
+  g.add(part(box(0.44, 0.66, 0.05), '#2A2420', 0, 0.33, 0.86));
+  for (const x of [-0.5, 0.5]) g.add(part(box(0.14, 0.24, 0.04), '#2A2420', x, 1.4, 0.86));
+  banner(g, anim, 0.55, -0.55, '#222222', 1.5, 2.1);
+  return g;
+}
+
+/** Ein Modell aus den Weltkarten-Modellen, vergrößert auf den Maßstab des Dorfes */
+function scaled(s: number, fill: (g: Group) => void): Group {
+  const outer = new Group();
+  const inner = new Group();
+  inner.scale.setScalar(s);
+  fill(inner);
+  outer.add(inner);
+  return outer;
+}
+
+/**
+ * Gebäude eines fremden Ortes. level = Stufe der Wohnhäuser (größere Dörfer haben größere Häuser),
+ * variant = laufende Nummer, damit nicht alle Zelte gleich aussehen.
+ */
+export function makeSiteBuilding(kind: SiteThing, placeId: string, stone: boolean, level: number, anim: SiteAnim, variant = 0): Group {
+  const look = siteLook(placeId);
+  switch (kind) {
+    case 'halle':
+      return hall(look, anim);
+    case 'turm':
+      return watchtower(stone);
+    case 'haus': {
+      if (placeId === 'nebelmoor') return stiltHut(look);
+      const m = makeBuilding('haus', level).model;
+      recolor(m, [[HOUSE_WALL, look.wall], ...HOUSE_ROOFS.map((r): [string, string] => [r, look.roof])]);
+      return m;
+    }
+    case 'feld':
+    case 'lager':
+    case 'brunnen':
+    case 'markt':
+      return makeBuilding(kind, kind === 'lager' ? 2 : 1).model;
+    case 'zelt':
+      return scaled(2.1, (g) => tent(g, 0, 0, ['#7A3B2A', '#5C4632', '#6B5A3A'][variant % 3], Math.PI / 4));
+    case 'feuer':
+      return scaled(2.6, (g) => campfire(g, anim.fires, 0, 0));
+    case 'beute': {
+      const t = treasure(0, 0, 'gold');
+      const glint = t.getObjectByName('glint');
+      if (glint) {
+        (glint as Mesh).material = glintMat;
+        anim.glints.push(glint);
+      }
+      return scaled(2.3, (g) => g.add(t));
+    }
+    case 'holz':
+      return woodpile();
+    case 'hoehle':
+      return scaled(2.2, (g) => cave(g, 0, -0.1, 1));
+    case 'burg':
+      return castleKeep(anim);
+  }
+}
+
+/* ---------- Verteidiger ---------- */
+
+/** Figur: Der Körper sitzt in einer eigenen Gruppe, damit er beim Gehen wippen kann */
+export interface SiteFigure {
+  root: Group;
+  body: Group;
+}
+
+const SKIN = '#F1D2B0';
+const headGeo = new SphereGeometry(0.085, 8, 6);
+
+/** Krieger: Waffenrock in der Farbe des Dorfes, Schwert und Schild */
+function warrior(color: string): SiteFigure {
+  const m = makeSoldier();
+  showRank(m, 1);
+  recolor(m.root, [['#8E2F2F', color]]);
+  return { root: m.root, body: m.body };
+}
+
+/** Jarl: größer, mit Pelzumhang, rotem Bart und goldenem Reif auf dem Helm */
+function jarl(color: string): SiteFigure {
+  const m = makeSoldier();
+  showRank(m, 2);
+  recolor(m.root, [['#8E2F2F', color]]);
+  m.body.add(part(box(0.26, 0.3, 0.035), '#5B3A22', 0, 0.2, -0.11));
+  m.body.add(part(cyl(0.125, 0.125, 0.06, 9), '#8A7A62', 0, 0.29, 0));
+  m.body.add(part(cyl(0.1, 0.1, 0.035, 10), '#E8C547', 0, 0.405, 0));
+  m.body.add(part(box(0.11, 0.09, 0.05), '#B5652E', 0, 0.3, 0.075));
+  m.root.scale.setScalar(1.45);
+  return { root: m.root, body: m.body };
+}
+
+/** Bogenschütze: Kapuze, Köcher auf dem Rücken, Bogen in der Hand */
+function archer(color: string): SiteFigure {
+  const root = new Group();
+  const body = new Group();
+  body.add(part(cyl(0.07, 0.11, 0.28, 7), color, 0, 0.14, 0));
+  body.add(part(box(0.16, 0.03, 0.17), '#4A3524', 0, 0.12, 0));
+  body.add(part(headGeo, SKIN, 0, 0.36, 0));
+  body.add(part(cone(0.11, 0.17, 7), '#3F5A35', 0, 0.48, -0.01));
+  const quiver = part(box(0.07, 0.22, 0.07), '#6B4A2F', 0.04, 0.26, -0.1);
+  quiver.rotation.z = 0.3;
+  body.add(quiver);
+  const bow = new Mesh(bowGeo, mat('#7A5233'));
+  bow.castShadow = true;
+  bow.position.set(-0.13, 0.24, 0.05);
+  bow.rotation.set(0, -Math.PI / 2, Math.PI / 2);
+  body.add(bow);
+  body.add(part(box(0.005, 0.34, 0.005), '#E8E0D0', -0.13, 0.24, 0.05));
+  root.add(body);
+  root.scale.setScalar(1.06);
+  return { root, body };
+}
+
+/** Räuber: braune Kapuze, Tuch vor dem Gesicht, Knüppel; der Hauptmann trägt Hut mit Feder und Schwert */
+function robber(captain: boolean): SiteFigure {
+  const root = new Group();
+  const body = new Group();
+  body.add(part(cyl(0.07, 0.11, 0.28, 7), captain ? '#7A2A28' : '#5C4632', 0, 0.14, 0));
+  body.add(part(box(0.16, 0.03, 0.17), '#2B1D12', 0, 0.12, 0));
+  body.add(part(headGeo, SKIN, 0, 0.36, 0));
+  body.add(part(box(0.14, 0.05, 0.03), '#2B1D12', 0, 0.33, 0.08));
+  if (captain) {
+    body.add(part(cyl(0.17, 0.17, 0.02, 10), '#2B1D12', 0, 0.45, 0));
+    body.add(part(cyl(0.08, 0.1, 0.11, 8), '#2B1D12', 0, 0.51, 0));
+    body.add(part(box(0.02, 0.16, 0.05), '#E8C547', 0.08, 0.57, -0.03));
+    body.add(part(box(0.022, 0.03, 0.28), '#C9CDD2', 0.12, 0.13, 0.14));
+  } else {
+    body.add(part(cone(0.11, 0.19, 7), '#3B2A1C', 0, 0.47, -0.01));
+    const club = part(box(0.045, 0.3, 0.045), '#6B4A2F', 0.13, 0.2, 0.04);
+    club.rotation.x = 0.5;
+    body.add(club);
+  }
+  root.add(body);
+  root.scale.setScalar(captain ? 1.2 : 1.0);
+  return { root, body };
+}
+
+/** Tier aus der Weltkarte, vergrößert */
+function animal(make: (g: Group) => void, s: number): SiteFigure {
+  const root = new Group();
+  const body = new Group();
+  body.scale.setScalar(s);
+  make(body);
+  root.add(body);
+  return { root, body };
+}
+
+export function makeDefender(kind: Exclude<DefenderKind, 'turm'>, placeId: string): SiteFigure {
+  const color = siteLook(placeId).banner;
+  switch (kind) {
+    case 'jarl':
+      return jarl(color);
+    case 'krieger':
+      return warrior(color);
+    case 'bogner':
+      return archer(color);
+    case 'hauptmann':
+      return robber(true);
+    case 'raeuber':
+      return robber(false);
+    case 'wolf':
+      return animal((g) => wolf(g, 0, 0, 0), 2.4);
+    case 'baer':
+      return animal((g) => bear(g, 0, 0, 0), 2.7);
+  }
+}

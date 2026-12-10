@@ -14,11 +14,11 @@ export interface PlaceModel {
   /** Flackerndes Lagerfeuer */
   fires: Mesh[];
   /** Schatz, solange er noch nicht geholt ist */
-  loot: Group | null;
+  treasure: Group | null;
 }
 
 /** Farben der Völker: Wände, Dächer und Banner */
-const LOOKS: Record<string, { wall: string; roof: string; banner: string }> = {
+export const LOOKS: Record<string, { wall: string; roof: string; banner: string }> = {
   eichenau: { wall: '#F1E4C6', roof: '#B4643A', banner: '#3F6FB0' },
   tannengrund: { wall: '#8B5E3C', roof: '#3F5E3A', banner: '#5E7A5A' },
   weidenfurt: { wall: '#EFE6D2', roof: '#4F7FA8', banner: '#D9A93B' },
@@ -43,7 +43,7 @@ function cottage(g: Group, x: number, z: number, rot: number, wall: string, roof
 }
 
 /** Fahnenmast mit Banner; die Fahne kommt in die Liste, damit sie weht */
-function flagPole(g: Group, flags: Object3D[], x: number, z: number, color: string, h = 1.1): void {
+export function flagPole(g: Group, flags: Object3D[], x: number, z: number, color: string, h = 1.1): void {
   g.add(part(cyl(0.025, 0.03, h, 5), '#6B4A2F', x, h / 2, z));
   const flag = new Group();
   flag.position.set(x, h - 0.14, z);
@@ -65,7 +65,7 @@ function palisade(g: Group, radius: number, color = '#7A5233', gap = Math.PI / 2
 }
 
 /** Wehrturm aus Stein */
-function keep(g: Group, x: number, z: number, h: number, color: string, w = 0.42): void {
+export function keep(g: Group, x: number, z: number, h: number, color: string, w = 0.42): void {
   g.add(part(box(w, h, w), color, x, h / 2, z));
   g.add(part(box(w + 0.08, 0.06, w + 0.08), color, x, h, z));
   for (const [cx, cz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) g.add(part(box(0.09, 0.1, 0.09), color, x + (cx * w) / 2.3, h + 0.08, z + (cz * w) / 2.3));
@@ -73,7 +73,7 @@ function keep(g: Group, x: number, z: number, h: number, color: string, w = 0.42
 }
 
 /** Zelt der Räuber */
-function tent(g: Group, x: number, z: number, color: string, rot: number): void {
+export function tent(g: Group, x: number, z: number, color: string, rot: number): void {
   const t = part(cone(0.32, 0.42, 4), color, x, 0.21, z);
   t.rotation.y = rot;
   g.add(t);
@@ -81,7 +81,7 @@ function tent(g: Group, x: number, z: number, color: string, rot: number): void 
 }
 
 /** Lagerfeuer mit Steinkreis */
-function campfire(g: Group, fires: Mesh[], x: number, z: number): void {
+export function campfire(g: Group, fires: Mesh[], x: number, z: number): void {
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
     g.add(part(ico(0.05), '#8E8A80', x + Math.cos(a) * 0.13, 0.03, z + Math.sin(a) * 0.13));
@@ -94,7 +94,7 @@ function campfire(g: Group, fires: Mesh[], x: number, z: number): void {
 }
 
 /** Felshügel mit dunklem Höhleneingang nach Süden */
-function cave(g: Group, x: number, z: number, s: number): void {
+export function cave(g: Group, x: number, z: number, s: number): void {
   const hill = part(ico(0.6), '#8E8A80', x, 0.18 * s, z - 0.1 * s);
   hill.scale.set(s * 1.2, s * 0.75, s);
   g.add(hill);
@@ -109,7 +109,7 @@ function cave(g: Group, x: number, z: number, s: number): void {
 }
 
 /** Grauer Wolf, sitzend */
-function wolf(g: Group, x: number, z: number, rot: number): void {
+export function wolf(g: Group, x: number, z: number, rot: number): void {
   const w = new Group();
   w.position.set(x, 0, z);
   w.rotation.y = rot;
@@ -124,7 +124,7 @@ function wolf(g: Group, x: number, z: number, rot: number): void {
 }
 
 /** Brauner Bär auf allen vieren */
-function bear(g: Group, x: number, z: number, rot: number): void {
+export function bear(g: Group, x: number, z: number, rot: number): void {
   const b = new Group();
   b.position.set(x, 0, z);
   b.rotation.y = rot;
@@ -139,7 +139,7 @@ function bear(g: Group, x: number, z: number, rot: number): void {
 }
 
 /** Schatz: Truhe mit Gold oder Säcke und Holz, dazu ein Glitzern */
-function treasure(x: number, z: number, kind: 'gold' | 'goods'): Group {
+export function treasure(x: number, z: number, kind: 'gold' | 'goods'): Group {
   const t = new Group();
   t.position.set(x, 0, z);
   if (kind === 'gold') {
@@ -282,8 +282,8 @@ const MAKERS: Record<string, Maker> = {
     }
     for (const [x, z] of [[0.1, 0.1], [-0.2, 0.55]]) g.add(part(box(0.24, 0.12, 0.14), '#9A948A', x, 0.06, z).rotateY(0.6));
     g.add(part(cyl(0.07, 0.07, 0.5, 7), '#B5AEA2', 0.25, 0.07, 0.45).rotateZ(Math.PI / 2));
-    m.loot = treasure(-0.05, 0.05, 'gold');
-    g.add(m.loot);
+    m.treasure = treasure(-0.05, 0.05, 'gold');
+    g.add(m.treasure);
   },
   hof(m) {
     const g = m.root;
@@ -297,8 +297,8 @@ const MAKERS: Record<string, Maker> = {
     g.add(part(cone(0.22, 0.3, 7), '#D9B85C', 0.5, 0.15, 0.4));
     for (let i = 0; i < 4; i++) g.add(part(box(0.04, 0.18, 0.04), '#7A5233', -0.7 + i * 0.25, 0.09, 0.7));
     g.add(part(box(0.5, 0.03, 0.03), '#7A5233', -0.45, 0.14, 0.7));
-    m.loot = treasure(0.05, 0.3, 'goods');
-    g.add(m.loot);
+    m.treasure = treasure(0.05, 0.3, 'goods');
+    g.add(m.treasure);
   },
   mine(m) {
     const g = m.root;
@@ -310,9 +310,9 @@ const MAKERS: Record<string, Maker> = {
     g.add(part(box(0.06, 0.02, 0.7), '#6B5A4A', -0.07, 0.01, 0.6));
     g.add(part(box(0.06, 0.02, 0.7), '#6B5A4A', 0.07, 0.01, 0.6));
     g.add(part(box(0.22, 0.12, 0.26), '#55504A', 0, 0.09, 0.72));
-    m.loot = treasure(0.45, 0.55, 'gold');
-    for (let i = 0; i < 3; i++) m.loot.add(part(ico(0.07), '#8E8A80', -0.6 + i * 0.09, 0.05, -0.1 + (i % 2) * 0.08));
-    g.add(m.loot);
+    m.treasure = treasure(0.45, 0.55, 'gold');
+    for (let i = 0; i < 3; i++) m.treasure.add(part(ico(0.07), '#8E8A80', -0.6 + i * 0.09, 0.05, -0.1 + (i % 2) * 0.08));
+    g.add(m.treasure);
   },
 };
 
@@ -332,7 +332,7 @@ function robbers(m: PlaceModel, tents: number, r: number): void {
 
 /** Modell eines Ortes der Weltkarte (siehe PLACES in config.ts) */
 export function makePlace(id: string): PlaceModel {
-  const m: PlaceModel = { root: new Group(), flags: [], fires: [], loot: null };
+  const m: PlaceModel = { root: new Group(), flags: [], fires: [], treasure: null };
   (MAKERS[id] ?? MAKERS.hohlweg)(m);
   m.root.traverse((o) => (o.userData.placeId = id));
   return m;

@@ -258,9 +258,9 @@ export class MapView {
       const m = p.model;
       m.flags.forEach((f, i) => (f.rotation.y = Math.sin(s * 2.2 + i + p.x) * 0.35));
       for (const f of m.fires) f.scale.set(1, 0.8 + Math.abs(Math.sin(s * 9 + p.z)) * 0.5, 1);
-      if (m.loot) {
-        m.loot.visible = !this.game.isLooted(p.id) && !this.game.isCarried(p.id);
-        const glint = m.loot.getObjectByName('glint');
+      if (m.treasure) {
+        m.treasure.visible = !this.game.isLooted(p.id) && !this.game.isCarried(p.id);
+        const glint = m.treasure.getObjectByName('glint');
         if (glint) glint.scale.setScalar(0.6 + Math.abs(Math.sin(s * 3)) * 0.8);
       }
     }
