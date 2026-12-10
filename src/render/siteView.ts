@@ -2,6 +2,12 @@
  * Ein fremder Ort aus der Nähe: Dorf, Räuberlager oder Tierhöhle mit allen Verteidigern.
  * Eigene Szene und Kamera, der Renderer ist derselbe wie im Dorf. Jeder Ort wird beim ersten
  * Ansehen aufgebaut und danach wiederverwendet. Die Ansicht ändert den Spielstand nie.
+ *
+ * Drei Zustände:
+ * - Ansehen: Die Wachen gehen Streife.
+ * - Aufstellen: Eine helle Fläche zeigt, wo eigene Truppen stehen dürfen, dort stehen sie.
+ * - Kampf: Eine eigene Simulation mit demselben Startwert wie im Spiel spielt den Kampf ab.
+ *   Danach ist der Ort verwüstet und wird beim nächsten Ansehen neu aufgebaut.
  */
 import {
   CanvasTexture,
@@ -15,29 +21,116 @@ import {
   MeshBasicMaterial,
   MeshLambertMaterial,
   PerspectiveCamera,
+  Plane,
   PlaneGeometry,
   SRGBColorSpace,
   Scene,
+  Vector3,
   type Object3D,
   type Raycaster,
 } from 'three';
-import { SITE, placeById, type DefenderKind } from '../game/config';
+import { BattleSim, STEP, deployCells, type Arrow, type Fighter } from '../game/battle';
+import { SITE, placeById, type DefenderKind, type TroopKind } from '../game/config';
 import { mulberry32 } from '../game/rng';
 import { createSite, type SiteLayout, type SiteThing, type SiteUnit } from '../game/sites';
-import type { Vec3 } from '../game/types';
-import { COLORS, cone, makeRock, makeTree, part } from './models';
-import { TOWER_TOP, makeDefender, makeGate, makeSiteBuilding, makeWallPiece, type SiteAnim, type SiteFigure } from './siteModels';
+import type { BattleData, Vec3 } from '../game/types';
+import { COLORS, aimArcher, box, cone, cyl, dustMaterial, ico, makeRock, makeTree, part, smokeGeometry } from './models';
+import { TOWER_TOP, makeDefender, makeGate, makeSiteBuilding, makeTroop, makeWallPiece, type SiteAnim, type SiteFigure } from './siteModels';
 
 /** Was unter dem Finger liegt */
 export type SitePick = { kind: 'building'; thing: SiteThing } | { kind: 'unit'; unit: Exclude<DefenderKind, 'turm'> };
 
+/** Eine eigene Truppe beim Aufstellen */
+export interface PlacedTroop {
+  soldier: number;
+  kind: TroopKind;
+  rank: number;
+  x: number;
+  z: number;
+}
+
+/** Stand des Kampfes für die Karte unten */
+export interface FightStatus {
+  own: number;
+  ownTotal: number;
+  foes: number;
+  foesTotal: number;
+  towers: number;
+  towersTotal: number;
+  seconds: number;
+  done: boolean;
+}
+
 const GROUND_PX = 512;
+/** Nebel bei nahem Blick; weiter weg rückt er mit (Kamera neigt sich um 56°, wie in CameraRig) */
+const FOG_NEAR = 30;
+const FOG_FAR = 62;
+const CAMERA_SIN = Math.sin((56 * Math.PI) / 180);
 /** Gehtempo der Wachen (Felder pro Sekunde) und Pause an jedem Ende */
 const WALK_SPEED = 0.55;
 const PAUSE_S = 1.6;
 /** Unsichtbarer, etwas größerer Körper um jede Figur: So trifft man sie auch auf dem Handy */
 const hitGeo = new CylinderGeometry(0.34, 0.34, 0.9, 6);
 const hitMat = new MeshBasicMaterial();
+
+/* ---------- Lebensbalken ---------- */
+const BAR_W = 0.44;
+const BAR_H = 0.065;
+const barGeo = new PlaneGeometry(1, 1);
+const barBack = new MeshBasicMaterial({ color: '#1A120B', transparent: true, opacity: 0.65, depthTest: false });
+// Auch die Füllung zählt als durchsichtig, damit sie nach dem Hintergrund gezeichnet wird
+const barOwn = new MeshBasicMaterial({ color: '#5BC236', transparent: true, depthTest: false });
+const barFoe = new MeshBasicMaterial({ color: '#D9452B', transparent: true, depthTest: false });
+/** Höhe des Balkens über den Füßen */
+const BAR_Y: Partial<Record<string, number>> = { jarl: 1.02, baer: 0.95, wolf: 0.62, hauptmann: 0.86 };
+
+interface Bar {
+  root: Group;
+  fill: Mesh;
+}
+
+function makeBar(own: boolean): Bar {
+  const root = new Group();
+  const back = new Mesh(barGeo, barBack);
+  back.scale.set(BAR_W + 0.035, BAR_H + 0.035, 1);
+  back.renderOrder = 10;
+  const fill = new Mesh(barGeo, own ? barOwn : barFoe);
+  fill.scale.set(BAR_W, BAR_H, 1);
+  fill.renderOrder = 11;
+  root.add(back, fill);
+  root.visible = false;
+  return { root, fill };
+}
+
+function setBar(b: Bar, frac: number): void {
+  const w = BAR_W * Math.max(0.001, Math.min(1, frac));
+  b.fill.scale.x = w;
+  b.fill.position.x = -(BAR_W - w) / 2;
+}
+
+/** Fliegender Pfeil, zeigt nach +z */
+function makeArrow(): Group {
+  const g = new Group();
+  g.add(part(box(0.016, 0.016, 0.34), '#D9C8A6'));
+  g.add(part(box(0.03, 0.03, 0.04), '#55504A', 0, 0, 0.17));
+  g.add(part(box(0.005, 0.045, 0.07), '#E8E0D0', 0, 0, -0.15));
+  return g;
+}
+
+/** Trümmer einer Palisade (Pfähle) oder Mauer (Steine) */
+function makeDebris(stone: boolean, rnd: () => number): Group {
+  const g = new Group();
+  for (let i = 0; i < 4; i++) {
+    const m = stone
+      ? part(ico(0.1 + rnd() * 0.07), '#8A847A', (rnd() - 0.5) * 0.7, 0.05, (rnd() - 0.5) * 0.5)
+      : part(cyl(0.07, 0.08, 0.5 + rnd() * 0.25, 6), '#6B4A2F', (rnd() - 0.5) * 0.7, 0.07, (rnd() - 0.5) * 0.5);
+    if (stone) m.scale.y = 0.6;
+    else m.rotation.set(Math.PI / 2, 0, rnd() * Math.PI);
+    m.rotation.y = rnd() * Math.PI;
+    g.add(m);
+  }
+  return g;
+}
 
 interface UnitEntry {
   u: SiteUnit;
@@ -55,6 +148,48 @@ interface SiteEntry {
   pickables: Object3D[];
   leader: UnitEntry | null;
   loot: Vec3 | null;
+  /** Palisaden- und Mauerstücke in der Reihenfolge von layout.walls */
+  walls: Object3D[];
+  /** Wachtürme in der Reihenfolge, in der sie in layout.buildings stehen */
+  towers: Object3D[];
+  ground: CanvasTexture;
+  /** Helle Fläche zum Aufstellen, erst bei Bedarf gemalt */
+  overlay: Mesh | null;
+}
+
+/** Eine Figur im Kampf */
+interface FighterView {
+  f: Fighter;
+  fig: SiteFigure;
+  bar: Bar;
+  /** Lage vor dem letzten Schritt (zum Überblenden) */
+  px: number;
+  pz: number;
+  /** Blickrichtung, weich nachgeführt */
+  rot: number;
+}
+
+interface Effect {
+  mesh: Mesh;
+  vel: Vector3;
+  age: number;
+  life: number;
+  /** Staub wächst und steigt, Splitter fallen */
+  puff: boolean;
+}
+
+interface Fight {
+  data: BattleData;
+  sim: BattleSim;
+  group: Group;
+  views: FighterView[];
+  arrows: Map<Arrow, Group>;
+  pool: Group[];
+  /** Zeitpunkt, zu dem ein Turm gefallen ist (−1 = steht), und ob seine Trümmer schon liegen */
+  towerFall: number[];
+  towerDown: boolean[];
+  towerBars: Bar[];
+  wallBars: Map<number, Bar>;
 }
 
 export class SiteView {
@@ -62,11 +197,22 @@ export class SiteView {
   readonly camera = new PerspectiveCamera(36, 1, 0.5, 140);
   private readonly sites = new Map<string, SiteEntry>();
   private current: SiteEntry | null = null;
+  /** Eigene Figuren beim Aufstellen */
+  private readonly troopGroup = new Group();
+  private readonly troopFigs = new Map<number, { fig: SiteFigure; key: string }>();
+  private deploying = false;
+  private fight: Fight | null = null;
+  private readonly effects: Effect[] = [];
+  private lastNow = 0;
+  private readonly groundPlane = new Plane(new Vector3(0, 1, 0), 0);
+  private readonly rnd = mulberry32(SITE.seed + 99);
+  /** Ein Verteidiger hat ins Horn geblasen (für einen Hinweis) */
+  onHorn: () => void = () => {};
 
   constructor() {
     const s = this.scene;
     s.background = new Color(COLORS.background);
-    s.fog = new Fog(COLORS.background, 30, 62);
+    s.fog = new Fog(COLORS.background, FOG_NEAR, FOG_FAR);
     s.add(new HemisphereLight('#FFF4DC', '#55703A', 1.5));
     const sun = new DirectionalLight('#FFEACC', 2.3);
     sun.position.set(-9, 18, 7);
@@ -83,10 +229,12 @@ export class SiteView {
     outer.position.y = -0.03;
     outer.receiveShadow = true;
     s.add(outer);
+    s.add(this.troopGroup);
   }
 
   /** Den Plan eines Ortes zeigen; null, wenn man ihn nicht ansehen kann */
   show(id: string): SiteLayout | null {
+    if (this.fight && this.fight.data.place !== id) this.endFight();
     let entry = this.sites.get(id);
     if (!entry) {
       const layout = createSite(id);
@@ -94,7 +242,7 @@ export class SiteView {
       entry = this.build(layout);
       this.sites.set(id, entry);
     }
-    if (this.current) this.scene.remove(this.current.group);
+    if (this.current && this.current !== entry) this.scene.remove(this.current.group);
     this.current = entry;
     this.scene.add(entry.group);
     return entry.layout;
@@ -122,11 +270,11 @@ export class SiteView {
     const level = (place?.difficulty ?? 1) >= 5 ? 3 : (place?.difficulty ?? 1) >= 3 ? 2 : 1;
 
     const rndReed = mulberry32(SITE.seed + L.water.length);
-    const ground = new Mesh(new PlaneGeometry(L.size, L.size), new MeshLambertMaterial({ map: this.paintGround(L) }));
+    const groundTex = this.paintGround(L);
+    const ground = new Mesh(new PlaneGeometry(L.size, L.size), new MeshLambertMaterial({ map: groundTex }));
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     group.add(ground);
-
 
     // Schilf am Rand der Tümpel
     for (const w of L.water) {
@@ -139,12 +287,14 @@ export class SiteView {
 
     let tents = 0;
     let loot: Vec3 | null = null;
+    const towers: Object3D[] = [];
     for (const b of L.buildings) {
       const m = makeSiteBuilding(b.kind, L.id, stone, level, anim, b.kind === 'zelt' ? tents++ : 0);
       const p = this.world(b.x + b.w / 2, b.z + b.h / 2);
       m.position.set(p.x, 0, p.z);
       tag(m, { kind: 'building', thing: b.kind });
       group.add(m);
+      if (b.kind === 'turm') towers.push(m);
       if (b.kind === 'lager' || (b.kind === 'beute' && !loot)) loot = { x: p.x, y: b.kind === 'lager' ? 1.35 : 0.95, z: p.z };
     }
 
@@ -153,6 +303,7 @@ export class SiteView {
     for (const w of L.walls) solid.add(`${w.x},${w.z}`);
     for (const b of L.buildings) if (b.kind === 'turm') solid.add(`${b.x},${b.z}`);
     if (L.gate) for (let x = L.gate.x; x < L.gate.x + L.gate.w; x++) solid.add(`${x},${L.gate.z}`);
+    const walls: Object3D[] = [];
     for (const w of L.walls) {
       const alongX = solid.has(`${w.x - 1},${w.z}`) || solid.has(`${w.x + 1},${w.z}`);
       const alongZ = solid.has(`${w.x},${w.z - 1}`) || solid.has(`${w.x},${w.z + 1}`);
@@ -160,6 +311,7 @@ export class SiteView {
       const p = this.world(w.x + 0.5, w.z + 0.5);
       m.position.set(p.x, 0, p.z);
       group.add(m);
+      walls.push(m);
     }
     if (L.gate) {
       const m = makeGate(stone);
@@ -203,7 +355,7 @@ export class SiteView {
       units.push(e);
       if (u.kind === 'jarl' || u.kind === 'hauptmann') leader = e;
     });
-    return { layout: L, group, anim, units, pickables, leader, loot };
+    return { layout: L, group, anim, units, pickables, leader, loot, walls, towers, ground: groundTex, overlay: null };
   }
 
   /** Boden: Wiese, festgetretene Erde im Dorf, Wege */
@@ -255,9 +407,488 @@ export class SiteView {
     return tex;
   }
 
-  /** Fahnen, Feuer, Glitzern und die Wachen, die auf und ab gehen */
-  update(now: number): void {
+  /* ---------------- Aufstellen ---------------- */
+
+  /** Helle Fläche, auf der Truppen stehen dürfen; rot schraffiert der Bereich um den Ort */
+  private paintOverlay(L: SiteLayout): Mesh {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = GROUND_PX;
+    const ctx = cv.getContext('2d');
+    const k = GROUND_PX / L.size;
+    if (ctx) {
+      const cells = deployCells(L);
+      ctx.fillStyle = 'rgba(255,250,225,.34)';
+      for (let x = 0; x < L.size; x++) for (let z = 0; z < L.size; z++) if (cells[x * L.size + z]) ctx.fillRect(x * k, z * k, k, k);
+      // Feine Linien zwischen den Feldern, damit man die Fläche besser erkennt
+      ctx.strokeStyle = 'rgba(255,255,255,.22)';
+      ctx.lineWidth = 1;
+      for (let x = 0; x < L.size; x++) {
+        for (let z = 0; z < L.size; z++) if (cells[x * L.size + z]) ctx.strokeRect(x * k + 0.5, z * k + 0.5, k - 1, k - 1);
+      }
+      const r = L.core;
+      ctx.fillStyle = 'rgba(176,65,62,.16)';
+      ctx.fillRect((r.x0 - 1) * k, (r.z0 - 1) * k, (r.x1 - r.x0 + 3) * k, (r.z1 - r.z0 + 3) * k);
+      ctx.strokeStyle = 'rgba(155,44,34,.85)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 7]);
+      ctx.strokeRect((r.x0 - 1) * k, (r.z0 - 1) * k, (r.x1 - r.x0 + 3) * k, (r.z1 - r.z0 + 3) * k);
+    }
+    const tex = new CanvasTexture(cv);
+    tex.colorSpace = SRGBColorSpace;
+    const m = new Mesh(new PlaneGeometry(L.size, L.size), new MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = 0.02;
+    m.renderOrder = 1;
+    return m;
+  }
+
+  /** Aufstellen ein- oder ausschalten */
+  setDeploy(on: boolean): void {
+    this.deploying = on;
     const e = this.current;
+    if (on && e && !e.overlay) {
+      e.overlay = this.paintOverlay(e.layout);
+      e.group.add(e.overlay);
+    }
+    if (e?.overlay) e.overlay.visible = on;
+    if (!on) this.setPlaced([]);
+  }
+
+  /** Eigene Figuren an ihre Plätze stellen (fehlende kommen dazu, entfernte verschwinden) */
+  setPlaced(list: PlacedTroop[]): void {
+    const L = this.current?.layout;
+    const keep = new Set<number>();
+    for (const t of list) {
+      keep.add(t.soldier);
+      const key = `${t.kind}${t.rank}`;
+      let entry = this.troopFigs.get(t.soldier);
+      if (entry && entry.key !== key) {
+        this.troopGroup.remove(entry.fig.root);
+        entry = undefined;
+      }
+      if (!entry) {
+        const fig = makeTroop(t.kind, t.rank);
+        const hit = new Mesh(hitGeo, hitMat);
+        hit.visible = false;
+        hit.position.y = 0.45;
+        fig.root.add(hit);
+        fig.root.traverse((o) => (o.userData.troop = t.soldier));
+        this.troopGroup.add(fig.root);
+        entry = { fig, key };
+        this.troopFigs.set(t.soldier, entry);
+      }
+      const p = this.world(t.x, t.z);
+      entry.fig.root.position.set(p.x, 0, p.z);
+      // Alle schauen zum Ort hin
+      if (L) {
+        const c = this.world((L.core.x0 + L.core.x1 + 1) / 2, (L.core.z0 + L.core.z1 + 1) / 2);
+        entry.fig.root.rotation.y = Math.atan2(c.x - p.x, c.z - p.z);
+      }
+    }
+    for (const [id, entry] of this.troopFigs) {
+      if (keep.has(id)) continue;
+      this.troopGroup.remove(entry.fig.root);
+      this.troopFigs.delete(id);
+    }
+  }
+
+  /** Aufgestellter Soldat unter dem Strahl, oder null */
+  pickPlaced(ray: Raycaster): number | null {
+    const hit = ray.intersectObjects(this.troopGroup.children, true)[0];
+    const id = hit?.object.userData.troop as number | undefined;
+    return id ?? null;
+  }
+
+  /** Rasterfeld (Kommazahl) unter dem Strahl, oder null außerhalb des Plans */
+  groundAt(ray: Raycaster): { x: number; z: number } | null {
+    const L = this.current?.layout;
+    const p = new Vector3();
+    if (!L || !ray.ray.intersectPlane(this.groundPlane, p)) return null;
+    const x = p.x + L.size / 2;
+    const z = p.z + L.size / 2;
+    return x >= 0 && z >= 0 && x < L.size && z < L.size ? { x, z } : null;
+  }
+
+  /* ---------------- Kampf ---------------- */
+
+  /** Läuft gerade ein Kampf in dieser Ansicht? */
+  get fighting(): boolean {
+    return !!this.fight;
+  }
+
+  /** Einen Kampf abspielen; ist er schon eine Weile im Gange, wird schnell vorgespult */
+  startFight(data: BattleData, now: number): void {
+    const e = this.current;
+    if (!e || e.layout.id !== data.place) return;
+    if (this.fight) this.endFight();
+    this.setDeploy(false);
+    const sim = new BattleSim(e.layout, data.troops, data.seed);
+    const group = new Group();
+    this.scene.add(group);
+    const views: FighterView[] = [];
+    const nTroops = data.troops.length;
+    for (const f of sim.fighters) {
+      let fig: SiteFigure;
+      if (f.side === 'a') {
+        fig = makeTroop(f.kind as TroopKind, f.rank);
+        group.add(fig.root);
+      } else {
+        fig = e.units[f.id - nTroops].fig;
+        fig.body.rotation.y = 0;
+      }
+      const bar = makeBar(f.side === 'a');
+      group.add(bar.root);
+      views.push({ f, fig, bar, px: f.x, pz: f.z, rot: f.rot });
+    }
+    this.fight = {
+      data,
+      sim,
+      group,
+      views,
+      arrows: new Map(),
+      pool: [],
+      towerFall: sim.towers.map(() => -1),
+      towerDown: sim.towers.map(() => false),
+      towerBars: sim.towers.map(() => {
+        const b = makeBar(false);
+        group.add(b.root);
+        return b;
+      }),
+      wallBars: new Map(),
+    };
+    this.advance(now);
+  }
+
+  /** Kampf bis zum Ende vorspulen (zum Beispiel, wenn er übersprungen wird) */
+  finishFight(): void {
+    const F = this.fight;
+    if (!F) return;
+    let n = 0;
+    while (!F.sim.done && n++ < 10000) this.stepSim(false);
+    this.render(F.sim.time, 1);
+  }
+
+  /** Kampf beenden: Der verwüstete Ort wird beim nächsten Ansehen neu aufgebaut */
+  endFight(): void {
+    const F = this.fight;
+    if (!F) return;
+    this.scene.remove(F.group);
+    for (const fx of this.effects) this.scene.remove(fx.mesh);
+    this.effects.length = 0;
+    this.fight = null;
+    const e = this.sites.get(F.data.place);
+    if (e) {
+      this.sites.delete(F.data.place);
+      e.ground.dispose();
+      const overlay = e.overlay?.material;
+      if (overlay instanceof MeshBasicMaterial) overlay.map?.dispose();
+    }
+  }
+
+  /** Wie es im Kampf steht */
+  fightStatus(): FightStatus | null {
+    const F = this.fight;
+    if (!F) return null;
+    const s = F.sim;
+    const own = F.views.filter((v) => v.f.side === 'a');
+    const foes = F.views.filter((v) => v.f.side === 'd');
+    return {
+      own: own.filter((v) => !v.f.dead).length,
+      ownTotal: own.length,
+      foes: foes.filter((v) => !v.f.dead).length,
+      foesTotal: foes.length,
+      towers: s.towersLeft(),
+      towersTotal: s.towers.length,
+      seconds: s.time,
+      done: s.done,
+    };
+  }
+
+  /** Simulation bis zur Zeit von now weiterrechnen und zeigen */
+  private advance(now: number): void {
+    const F = this.fight;
+    if (!F) return;
+    const t = Math.max(0, (now - F.data.start) / 1000);
+    let n = 0;
+    while (!F.sim.done && F.sim.time + STEP <= t && n++ < 10000) this.stepSim(t - F.sim.time < 0.6);
+    const alpha = F.sim.done ? 1 : Math.max(0, Math.min(1, (t - F.sim.time) / STEP));
+    this.render(F.sim.done ? F.sim.time + Math.max(0, t - F.sim.time) : F.sim.time - STEP + alpha * STEP, alpha);
+  }
+
+  /** Ein Schritt; live = mit Staub und Hinweisen (beim Vorspulen ohne) */
+  private stepSim(live: boolean): void {
+    const F = this.fight!;
+    for (const v of F.views) {
+      v.px = v.f.x;
+      v.pz = v.f.z;
+    }
+    F.sim.step();
+    const e = this.current!;
+    const stone = e.layout.wall === 'stein';
+    for (const ev of F.sim.events) {
+      if (ev.type === 'wall') {
+        const obj = e.walls[ev.i];
+        if (!obj) continue;
+        obj.visible = false;
+        const debris = makeDebris(stone, this.rnd);
+        debris.position.copy(obj.position);
+        e.group.add(debris);
+        F.wallBars.get(ev.i)?.root.removeFromParent();
+        F.wallBars.delete(ev.i);
+        if (live) this.burst(obj.position.x, obj.position.z, stone ? '#8A847A' : '#7A5233', 8);
+      } else if (ev.type === 'tower') {
+        F.towerFall[ev.i] = F.sim.time;
+        if (!live) this.dropTower(ev.i);
+        else {
+          const obj = e.towers[ev.i];
+          if (obj) this.burst(obj.position.x, obj.position.z, stone ? '#8A847A' : '#7A5233', 6);
+        }
+      } else if (live && ev.type === 'hit') {
+        const p = this.world(ev.x, ev.z);
+        this.puff(p.x, 0.3, p.z, 0.5);
+      } else if (live && ev.type === 'die') {
+        const f = F.sim.fighters[ev.id];
+        if (f) {
+          const p = this.world(f.x, f.z);
+          this.puff(p.x, 0.1, p.z, 0.9);
+        }
+      } else if (live && ev.type === 'horn') this.onHorn();
+    }
+  }
+
+  /** Ein Turm liegt in Trümmern */
+  private dropTower(i: number): void {
+    const F = this.fight!;
+    const e = this.current!;
+    const obj = e.towers[i];
+    F.towerDown[i] = true;
+    F.towerBars[i].root.visible = false;
+    if (!obj) return;
+    obj.visible = false;
+    const debris = makeDebris(e.layout.wall === 'stein', this.rnd);
+    debris.scale.setScalar(1.4);
+    debris.position.copy(obj.position);
+    e.group.add(debris);
+  }
+
+  /** Alles an seinen Platz: t = gezeigte Kampfzeit, alpha = Überblendung zwischen zwei Schritten */
+  private render(t: number, alpha: number): void {
+    const F = this.fight!;
+    const e = this.current!;
+    const sim = F.sim;
+    const stone = e.layout.wall === 'stein';
+    const towerY = TOWER_TOP[stone ? 'stein' : 'holz'];
+    const q = this.camera.quaternion;
+    const pos = (v: FighterView) => this.world(v.px + (v.f.x - v.px) * alpha, v.pz + (v.f.z - v.pz) * alpha);
+
+    for (const v of F.views) {
+      const { f, fig, bar } = v;
+      const p = pos(v);
+      const onTower = f.tower >= 0;
+      if (f.dead) {
+        bar.root.visible = false;
+        const k = t - f.diedAt;
+        if (k > 3.6) {
+          fig.root.visible = false;
+          continue;
+        }
+        fig.root.visible = true;
+        const fall = Math.min(1, Math.max(0, k) / 0.35);
+        const animal = f.kind === 'wolf' || f.kind === 'baer';
+        fig.body.rotation.set(animal ? 0 : -fall * 1.45, 0, animal ? fall * 1.5 : 0);
+        fig.body.position.set(0, 0, 0);
+        // Wer oben auf dem Turm stand, stürzt mit ihm hinab
+        const y = onTower ? towerY * Math.max(0, 1 - Math.max(0, k) / 0.4) : 0;
+        fig.root.position.set(p.x, y - Math.max(0, k - 2.4) * 0.35, p.z);
+        if (fig.bow) aimArcher(fig.bow, 0, 0, false);
+        continue;
+      }
+      fig.root.visible = true;
+      fig.root.position.set(p.x, onTower ? towerY : 0, p.z);
+      // Weich in die neue Richtung drehen
+      let d = f.rot - v.rot;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      v.rot += d * 0.25;
+      fig.root.rotation.y = v.rot;
+      fig.body.rotation.set(0, 0, 0);
+      const since = f.struck >= 0 ? t - f.struck : 99;
+      const bob = f.moving ? Math.abs(Math.sin(t * 10 + f.id)) * 0.035 : 0;
+      // Nach dem Sieg jubeln die Überlebenden
+      const cheer = sim.done && (sim.won ? f.side === 'a' : f.side === 'd') ? Math.abs(Math.sin(t * 6 + f.id)) * 0.09 : 0;
+      fig.body.position.set(0, bob + cheer, 0);
+      if (fig.bow) {
+        const ready = f.alert && !f.moving && !sim.done;
+        const pull = ready ? Math.max(0, Math.min(1, 1 - f.cool / f.s.every)) : 0;
+        aimArcher(fig.bow, ready ? 1 : 0, since < 0.2 ? 0 : pull, ready && since >= 0.2);
+      } else if (fig.arm) {
+        // Schwert: kurz vor dem Hieb ausholen, dann schnell zuschlagen
+        let a = f.moving ? -0.3 + Math.sin(t * 10 + f.id) * 0.3 : -0.35;
+        if (since < 0.3) a = -2.6 + 2.25 * (since / 0.3);
+        else if (f.alert && !f.moving && f.cool < 0.35 && !sim.done) a = -0.35 - 2.25 * (1 - f.cool / 0.35);
+        if (cheer) a = -2.8;
+        fig.arm.rotation.x = a;
+      } else if (since < 0.3) {
+        // Räuber und Tiere: ein Satz nach vorne
+        fig.body.position.z = Math.sin((since / 0.3) * Math.PI) * 0.12;
+      }
+      // Lebensbalken: eigene immer, Verteidiger erst, wenn sie kämpfen oder verletzt sind
+      bar.root.visible = !sim.done && (f.side === 'a' || f.alert || f.hp < f.s.hp);
+      if (bar.root.visible) {
+        setBar(bar, f.hp / f.s.hp);
+        const s = fig.root.scale.x;
+        bar.root.position.set(p.x, fig.root.position.y + (BAR_Y[f.kind] ?? 0.78 * s), p.z);
+        bar.root.quaternion.copy(q);
+      }
+    }
+
+    // Türme: wanken und stürzen, danach liegen Trümmer
+    sim.towers.forEach((tw, i) => {
+      const obj = e.towers[i];
+      const bar = F.towerBars[i];
+      if (!obj) return;
+      if (F.towerFall[i] >= 0 && !F.towerDown[i]) {
+        const k = (t - F.towerFall[i]) / 0.8;
+        if (k >= 1) this.dropTower(i);
+        else {
+          obj.rotation.z = k * k * 1.2;
+          obj.position.y = -k * 0.5;
+        }
+      }
+      bar.root.visible = !tw.dead && tw.hp < tw.max;
+      if (bar.root.visible) {
+        setBar(bar, tw.hp / tw.max);
+        bar.root.position.set(obj.position.x, towerY + 1.25, obj.position.z);
+        bar.root.quaternion.copy(q);
+      }
+    });
+
+    // Mauern: Balken nur, solange jemand auf sie einschlägt
+    sim.walls.forEach((w, i) => {
+      if (w.dead || w.hp >= w.max) return;
+      let bar = F.wallBars.get(i);
+      if (!bar) {
+        bar = makeBar(false);
+        F.group.add(bar.root);
+        F.wallBars.set(i, bar);
+      }
+      const obj = e.walls[i];
+      bar.root.visible = true;
+      setBar(bar, w.hp / w.max);
+      bar.root.position.set(obj?.position.x ?? 0, 1.25, obj?.position.z ?? 0);
+      bar.root.quaternion.copy(q);
+    });
+
+    this.renderArrows(t, towerY, pos);
+  }
+
+  /** Pfeile im Flug: im Bogen zum Ziel, das sich unterwegs noch bewegen darf */
+  private renderArrows(t: number, towerY: number, pos: (v: FighterView) => { x: number; z: number }): void {
+    const F = this.fight!;
+    const e = this.current!;
+    const live = new Set<Arrow>();
+    for (const a of F.sim.arrows) {
+      live.add(a);
+      let m = F.arrows.get(a);
+      if (!m) {
+        m = F.pool.pop() ?? makeArrow();
+        F.group.add(m);
+        F.arrows.set(a, m);
+      }
+      const s = this.world(a.x0, a.z0);
+      let end = this.world(a.x1, a.z1);
+      let ey = 0.32;
+      if (a.tower) {
+        const obj = e.towers[a.target];
+        if (obj) end = { x: obj.position.x, z: obj.position.z };
+        ey = towerY * 0.8;
+      } else {
+        const v = F.views[a.target];
+        if (v && !v.f.dead) {
+          end = pos(v);
+          if (v.f.tower >= 0) ey = towerY + 0.32;
+        }
+      }
+      const sy = a.high ? towerY + 0.35 : 0.36;
+      const fr = Math.max(0, Math.min(1, (t - a.t0) / Math.max(0.01, a.t1 - a.t0)));
+      const dist = Math.hypot(end.x - s.x, end.z - s.z);
+      const h = 0.12 + dist * 0.1;
+      const x = s.x + (end.x - s.x) * fr;
+      const z = s.z + (end.z - s.z) * fr;
+      const y = sy + (ey - sy) * fr + Math.sin(fr * Math.PI) * h;
+      m.visible = true;
+      m.position.set(x, y, z);
+      // Flugrichtung: Ableitung der Bahn
+      const dy = ey - sy + Math.cos(fr * Math.PI) * Math.PI * h;
+      m.lookAt(x + (end.x - s.x), y + dy, z + (end.z - s.z));
+    }
+    for (const [a, m] of F.arrows) {
+      if (live.has(a)) continue;
+      m.visible = false;
+      F.arrows.delete(a);
+      F.pool.push(m);
+    }
+  }
+
+  /* ---------------- Staub und Splitter ---------------- */
+
+  private puff(x: number, y: number, z: number, size: number): void {
+    const mesh = new Mesh(smokeGeometry(), dustMaterial);
+    mesh.position.set(x, y, z);
+    mesh.scale.setScalar(size);
+    this.scene.add(mesh);
+    this.effects.push({ mesh, vel: new Vector3((Math.random() - 0.5) * 0.3, 0.5, (Math.random() - 0.5) * 0.3), age: 0, life: 0.7, puff: true });
+  }
+
+  /** Eine Mauer oder ein Turm bricht: Splitter fliegen, Staub steigt auf */
+  private burst(x: number, z: number, color: string, n: number): void {
+    for (let i = 0; i < n; i++) {
+      const mesh = part(box(0.07, 0.07, 0.07), color, x, 0.5, z);
+      this.scene.add(mesh);
+      const a = Math.random() * Math.PI * 2;
+      this.effects.push({ mesh, vel: new Vector3(Math.cos(a) * 1.2, 1.8 + Math.random() * 1.2, Math.sin(a) * 1.2), age: 0, life: 0.8, puff: false });
+    }
+    for (let i = 0; i < 4; i++) this.puff(x + (Math.random() - 0.5) * 0.8, 0.3, z + (Math.random() - 0.5) * 0.8, 1.6);
+  }
+
+  private updateEffects(dt: number): void {
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      const fx = this.effects[i];
+      fx.age += dt;
+      if (fx.age >= fx.life) {
+        this.scene.remove(fx.mesh);
+        this.effects.splice(i, 1);
+        continue;
+      }
+      if (fx.puff) {
+        fx.mesh.position.addScaledVector(fx.vel, dt);
+        const k = fx.age / fx.life;
+        fx.mesh.scale.multiplyScalar(1 + dt * 1.4 * (1 - k));
+        if (k > 0.6) fx.mesh.scale.multiplyScalar(1 - dt * 3);
+      } else {
+        fx.vel.y -= 9 * dt;
+        fx.mesh.position.addScaledVector(fx.vel, dt);
+        if (fx.mesh.position.y < 0.035) {
+          fx.mesh.position.y = 0.035;
+          fx.vel.set(0, 0, 0);
+        }
+      }
+    }
+  }
+
+  /* ---------------- Jedes Bild ---------------- */
+
+  /** Fahnen, Feuer, Glitzern, die Wachen auf Streife oder der laufende Kampf */
+  update(now: number): void {
+    // Der Nebel rückt mit der Kamera weg, damit der Ort auch von weiter oben klar bleibt
+    const fog = this.scene.fog;
+    if (fog instanceof Fog) {
+      const d = this.camera.position.y / CAMERA_SIN;
+      fog.near = Math.max(FOG_NEAR, d + 4);
+      fog.far = Math.max(FOG_FAR, d + 36);
+    }
+    const e = this.current;
+    const dt = this.lastNow ? Math.min(0.1, Math.max(0, (now - this.lastNow) / 1000)) : 0;
+    this.lastNow = now;
     if (!e) return;
     const t = now / 1000;
     e.anim.flags.forEach((f, i) => (f.rotation.y = Math.sin(t * 1.7 + i) * 0.3));
@@ -270,7 +901,13 @@ export class SiteView {
       g.scale.setScalar(0.4 + s * 1.2);
       g.rotation.y = t * 2;
     });
-    for (const u of e.units) this.animateUnit(u, t);
+    if (this.fight) this.advance(now);
+    else for (const u of e.units) this.animateUnit(u, t);
+    // Aufgestellte Truppen warten ungeduldig
+    if (this.deploying) {
+      for (const [id, { fig }] of this.troopFigs) fig.body.position.y = Math.abs(Math.sin(t * 2.4 + id)) * 0.012;
+    }
+    this.updateEffects(dt);
   }
 
   private animateUnit(e: UnitEntry, t: number): void {
@@ -315,20 +952,36 @@ export class SiteView {
   pick(ray: Raycaster): SitePick | null {
     const e = this.current;
     if (!e) return null;
-    const hit = ray.intersectObjects(e.pickables, true)[0];
+    const hit = ray.intersectObjects(e.pickables, true).find((h) => isShown(h.object));
     return (hit?.object.userData.sitePick as SitePick | undefined) ?? null;
   }
 
-  /** Über dem Kopf des Jarls oder Räuberhauptmanns (für sein Namensschild) */
+  /** Über dem Kopf des Jarls oder Räuberhauptmanns (für sein Namensschild); null, wenn er gefallen ist */
   leaderAnchor(): Vec3 | null {
     const l = this.current?.leader;
     if (!l) return null;
+    const F = this.fight;
+    if (F) {
+      const v = F.views.find((w) => w.fig === l.fig);
+      if (v?.f.dead) return null;
+    }
     const p = l.fig.root.position;
-    return { x: p.x, y: p.y + 1.05, z: p.z };
+    return { x: p.x, y: p.y + (F ? 1.25 : 1.05), z: p.z };
   }
 
   /** Über dem Vorratslager oder dem Beutehaufen */
   lootAnchor(): Vec3 | null {
     return this.current?.loot ?? null;
   }
+}
+
+/** Ist ein Objekt samt aller Eltern sichtbar? (Unsichtbare Trefferkörper zählen als sichtbar) */
+function isShown(o: Object3D | null): boolean {
+  let first = true;
+  while (o) {
+    if (!o.visible && !(first && o instanceof Mesh && o.geometry === hitGeo)) return false;
+    first = false;
+    o = o.parent;
+  }
+  return true;
 }

@@ -7,8 +7,9 @@ einem Lager im Dorf Eichenau. Deine Bewohner hacken Holz, ernten Getreide und br
 baust Häuser, Felder und Wege mit echter Bauzeit, wertest Gebäude auf und steigst bis Level 10
 auf. Ab Level 10 erkundest du mit Kundschaftern eine Weltkarte mit fremden Völkern, Räubern und
 Schätzen. Jedes fremde Dorf hat einen Jarl, eine Schwierigkeit und Beute; du siehst deine
-Siegchance und kannst dir jeden Ort aus der Nähe ansehen. Angriffe kommen als Nächstes. Man
-schaut immer schräg von oben auf das Dorf.
+Siegchance und kannst dir jeden Ort aus der Nähe ansehen. Greifst du an, stellst du Krieger und
+Bogenschützen selbst rund um den Ort auf; dann kämpfen sie von selbst. Man schaut immer schräg
+von oben auf das Dorf.
 
 ## So funktioniert das Spiel
 
@@ -26,19 +27,29 @@ schaut immer schräg von oben auf das Dorf.
   Bewohner holt es ab. Gebacken wird nur, wenn danach noch 10 Nahrung im Lager bleiben.
 - **Schmiede** (ab Level 6): Werkzeuge lassen Bewohner 15 % schneller arbeiten und Baumeister
   15 % schneller bauen (Stufe 2: 30 %).
-- **Kaserne** (ab Level 8): Im Fenster der Kaserne „Soldat ausbilden“ tippen. Ein freier
-  Bewohner geht zur Kaserne und ist nach 1:30 Minuten ein Rekrut (Stufe 2: 1:10, Stufe 3: 0:50).
-  Die Ausrüstung kostet 20 Holz, 10 Stein und 5 Gold. Es wird immer nur einer gleichzeitig
-  ausgebildet, 2 Bewohner arbeiten immer weiter. Platz ist für 4 Soldaten (Stufe 2: 8,
+- **Kaserne** (ab Level 8): Im Fenster der Kaserne wählst du die Truppenart und tippst
+  „Ausbilden“. Ein freier Bewohner geht zur Kaserne und ist nach 1:30 Minuten fertig (Stufe 2:
+  1:10, Stufe 3: 0:50).
+  - **Krieger** (20 Holz, 10 Stein, 5 Gold): kämpfen mit Schwert und Schild, halten viel aus und
+    brechen Palisaden auf.
+  - **Bogenschützen** (30 Holz, 10 Gold): schießen aus der Ferne und über Mauern hinweg, halten
+    aber wenig aus.
+
+  Es wird immer nur einer gleichzeitig ausgebildet, 2 Bewohner arbeiten immer weiter. Platz ist für 4 Soldaten (Stufe 2: 8,
   Stufe 3: 12). Soldaten zählen weiter als Bewohner und essen mit, arbeiten aber nicht.
   „Soldat entlassen“ macht den Soldaten mit den wenigsten Übungen wieder zum Bewohner seines
   Hauses. Die Kaserne lässt sich erst abreißen, wenn niemand mehr darin wohnt.
 - **Übungsplatz** (ab Level 8, braucht eine Kaserne, höchstens 2): Soldaten gehen von selbst
-  dorthin, schlagen auf Strohpuppen ein (ab Stufe 2 kämpfen zusätzlich zwei gegeneinander) und
-  ruhen sich danach kurz aus. Eine Übung dauert 30 Sekunden (Stufe 2: 20). Nach 5 Übungen wird
-  ein Rekrut zum Kämpfer (mit Schwert und Schild), nach 15 zum Veteranen (mit Helmbusch).
-  Veteranen haben ausgelernt. Die **Kampfkraft** zählt Rekruten einfach, Kämpfer doppelt und
-  Veteranen dreifach. Angriffe kommen mit dem nächsten Update.
+  dorthin und ruhen sich nach jeder Übung kurz aus. Krieger schlagen auf Strohpuppen ein (ab
+  Stufe 2 kämpfen zusätzlich zwei gegeneinander). Bogenschützen stehen weiter hinten und
+  schießen Pfeile auf eine Puppe. Eine Übung dauert 30 Sekunden (Stufe 2: 20).
+  - **Ränge der Krieger:** Nach 5 Übungen wird ein Rekrut zum Kämpfer (mit Schwert und Schild),
+    nach 15 zum Veteranen (mit Helmbusch).
+  - **Ränge der Bogenschützen:** Ein Jungschütze wird nach 5 Übungen zum Schützen (mit Weste),
+    nach 15 zum Meisterschützen (mit Feder am Hut).
+
+  Wer den höchsten Rang hat, hat ausgelernt. Die **Kampfkraft** zählt den ersten Rang einfach,
+  den zweiten doppelt und den dritten dreifach.
 - **Weltkarte** (ab Level 10): Der Knopf „Weltkarte“ zeigt das Land rund um Eichenau. Nur die
   nähere Umgebung ist bekannt, alles andere liegt unter Nebel. Tippe in den Nebel und schicke
   einen **Kundschafter** los (25 Nahrung Proviant, immer nur einer). Er läuft in Echtzeit hin
@@ -54,8 +65,25 @@ schaut immer schräg von oben auf das Dorf.
   (Jarl 5, Krieger 2, Bogenschütze 2, Wachturm 3, Hauptmann 3, Räuber 1, Wolf 1, Bär 10).
   Mit „Dorf ansehen“ (bei Räubern „Lager ansehen“, bei Tieren „Höhle ansehen“) schaust du dir
   den Ort aus der Nähe an: Mauern, Türme, Langhaus, Vorratslager und alle Verteidiger. Tippe auf
-  Gebäude und Figuren, um mehr zu erfahren. Angreifen kommt mit dem nächsten Update; dann
-  stellst du deine Truppen selbst auf.
+  Gebäude und Figuren, um mehr zu erfahren.
+- **Angreifen:** Im Fenster eines Ortes auf „Angreifen“ tippen.
+  - **Aufstellen:** Tippe auf die helle Fläche rund um den Ort; dort stellt sich ein Soldat
+    auf. In der Karte unten wählst du, ob Krieger oder Bogenschützen kommen. Du kannst von
+    mehreren Seiten zugleich angreifen. Tippe auf eine Figur, um sie zurückzunehmen. „Alle
+    aufstellen“ stellt die übrigen Soldaten auf eine Seite. Die Siegchance zählt nur die
+    Soldaten, die schon aufgestellt sind.
+  - **Kampf:** Nach „Angreifen!“ kämpfen deine Truppen von selbst. Verteidiger auf Streife
+    bemerken Angreifer in der Nähe und blasen ins Horn; dann kommen alle. Krieger brechen
+    durch Palisaden, Bogenschützen schießen darüber hinweg. Wachtürme schießen zurück, bis
+    sie einstürzen.
+  - **Ergebnis:** Der Ausgang steht schon beim Start fest. Du kannst zusehen, „Überspringen“
+    tippen oder zur Karte gehen; der Kampf läuft weiter, auch wenn das Spiel geschlossen ist.
+    Wer im Kampf fällt, ist tot und kommt nicht zurück. Sein Platz im Wohnhaus bleibt leer;
+    nach 2 Minuten zieht dort ein neuer Bewohner ein.
+  - **Sieg:** Ein Sieg bringt die Beute des Ortes und Erfahrung (30 bis 180 EP je nach
+    Schwierigkeit). Danach ist der Ort 30 Minuten geplündert, erst dann sind Verteidiger und
+    Beute wieder da.
+  - **Niederlage:** Nach 3 Minuten ohne Sieg ziehen sich die Überlebenden zurück.
 - **Lager:** Von jedem Rohstoff passt nur so viel hinein, wie das Lager fasst (Stufe 1: 150).
   Werte das Lager auf, um mehr zu horten (bis 1200).
 - **Aufwerten:** Tippe im Dorf auf ein Gebäude. Ein Wohnhaus auf Stufe 2 bringt mehr Bewohner,
@@ -98,7 +126,7 @@ schaut immer schräg von oben auf das Dorf.
   die Taste R) dreht ein Gebäude um eine Vierteldrehung. Die Tür zeigt dann in eine andere
   Richtung, und die Bewohner stehen vor der neuen Tür.
 - **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
-- **Level und Aufgaben:** 55 Aufgaben führen bis Level 10 und weiter über die Weltkarte. Erfahrung gibt es vor allem für
+- **Level und Aufgaben:** 59 Aufgaben führen bis Level 10 und weiter über die Weltkarte. Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
 
 Ziel ist eine App für iPhone (und Android). Bis dahin läuft das Spiel im Browser.
@@ -142,6 +170,7 @@ src/
     world.ts     Die Karte: Fluss, Wald, Felsen (aus einem Startwert erzeugt)
     worldmap.ts  Die Weltkarte: Landschaft, erkundete Gebiete, Weg des Kundschafters
     sites.ts     Pläne der fremden Orte: Mauern, Gebäude, Wege und wo die Verteidiger stehen
+    battle.ts    Der Kampf: Schritt für Schritt berechnet, mit festem Startwert immer gleich
     types.ts     Datentypen (Spielstand, Gebäude, Ereignisse …)
   render/        3D-Grafik mit Three.js
     models.ts    Alle 3D-Modelle (noch aus Grundformen)
@@ -150,12 +179,13 @@ src/
     labels.ts    Beschriftungen über der Welt („+5 Holz“, Bauzeit)
     mapView.ts   Die Weltkarte in 3D: eigene Szene, Nebel, Orte, Kundschafter
     mapModels.ts Modelle der Orte auf der Weltkarte
-    siteView.ts  Ein fremder Ort aus der Nähe: eigene Szene, Wachen auf Streife, Antippen
+    siteView.ts  Ein fremder Ort aus der Nähe: Wachen auf Streife, Aufstellen, Kampf abspielen
     siteModels.ts Modelle für fremde Orte: Langhaus, Türme, Mauern, Jarl, Krieger, Tiere
   input/         Tippen, Ziehen, Zoomen
   ui/            Kopfleiste, Baumenü, Gebäude-Fenster, Aufgaben, Hinweise
     placePanel.ts  Fenster eines Ortes auf der Weltkarte (Jarl, Beute, Siegchance)
-    siteCard.ts    Karte unten beim Ansehen eines fremden Ortes
+    siteCard.ts    Karte unten beim fremden Ort: ansehen, aufstellen, Kampf, Ergebnis
+    deploy.ts      Aufstellen vor dem Angriff: wer wo steht, Siegchance der Aufstellung
     targets.ts     Gemeinsame Texte für Angriffsziele: Schwierigkeit, Beute, Siegchance
   main.ts        Verbindet alles und startet die Spielschleife
   styles.css     Aussehen der Oberfläche
@@ -188,13 +218,16 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Ertrag pro Arbeit und Erfahrung pro Arbeit | `YIELD` |
 | Verbrauch an Nahrung, Hunger, Fortziehen und Rückkehr | `FOOD` |
 | Kaserne und Übungsplatz: Platz, Ausbildung, Übungen | `ARMY` |
-| Ränge der Soldaten und ihre Kampfkraft | `RANKS` |
+| Ränge der Krieger und Bogenschützen und ihre Kampfkraft | `RANKS`, `BOW_RANKS` |
+| Truppenarten: Namen und Kosten | `TROOPS` |
+| Wo auf dem Übungsplatz geübt und geschossen wird | `DRILL_LAYOUT` |
 | Weltkarte: Größe, Sichtweite rund ums Dorf, EP pro Ort | `WORLD_MAP` |
 | Kundschafter: Proviant, Tempo, Sichtweite | `SCOUT` |
 | Orte der Weltkarte: Lage, Anführer, Schwierigkeit, Verteidiger, Beute, Schätze | `PLACES` |
 | Verteidiger und ihre Kampfkraft (Jarl, Krieger, Bär …) | `DEFENDERS` |
 | Namen der Schwierigkeitsstufen | `DIFFICULTY_NAMES` |
-| Wie stark die Siegchance vom Kräfteverhältnis abhängt | `BATTLE` |
+| Siegchance, Plünderzeit, EP für einen Sieg, Nachzügler für Gefallene | `BATTLE` |
+| Kampfwerte: Lebenspunkte, Schaden, Reichweite, Mauern, Türme | `COMBAT` |
 | Größe und Startwert der Ortspläne zum Ansehen | `SITE` |
 | Aufgaben | `QUESTS` |
 
@@ -239,7 +272,8 @@ richtige Aufgabe zeigen.
 - [x] Kaserne und Übungsplätze: Bewohner werden Soldaten, üben und werden befördert
 - [x] Weltkarte: Nebel, Kundschafter, fremde Völker, Räuber, wilde Tiere und Schätze
 - [x] Jarle, Schwierigkeit, Beute, Siegchance und fremde Orte aus der Nähe ansehen
-- [ ] Angriffe: Truppen selbst aufstellen und kämpfen
+- [x] Angriffe: Truppen selbst aufstellen und kämpfen, Bogenschützen, Gefallene
+- [ ] Befehle im Kampf und weitere Truppenarten
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik
 - [ ] iPhone-App mit Capacitor, Speichern in der Cloud

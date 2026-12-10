@@ -1,3 +1,5 @@
+import type { TroopKind } from './config';
+
 /** Rohstoffe, die der Spieler sammelt */
 export type ResKey = 'wood' | 'food' | 'stone' | 'gold';
 export type Resources = Record<ResKey, number>;
@@ -39,8 +41,10 @@ export interface BuildingData {
   baking?: number;
   /** Nur Wohnhäuser: so viele Bewohner sind wegen Hunger fortgezogen */
   away?: number;
+  /** Nur Wohnhäuser: so viele Plätze sind frei, weil ihr Soldat im Kampf gefallen ist */
+  vacant?: number;
   /** Nur Kaserne: laufende Ausbildung eines Bewohners aus diesem Wohnhaus */
-  training?: { start: number; house: number };
+  training?: { start: number; house: number; kind: TroopKind };
 }
 
 /** Ein Soldat. Gespeichert, weil er mit jeder Übung besser wird. */
@@ -50,6 +54,37 @@ export interface SoldierData {
   house: number;
   /** Übungen auf dem Übungsplatz; daraus ergibt sich der Rang */
   drills: number;
+  /** Krieger oder Bogenschütze */
+  kind: TroopKind;
+}
+
+/** Ein Soldat, wie er zum Kampf aufgestellt wurde */
+export interface TroopData {
+  /** Id in state.army */
+  soldier: number;
+  kind: TroopKind;
+  /** Rang beim Aufbruch */
+  rank: number;
+  /** Platz auf dem Plan des Ortes (Rasterfelder, Kommazahlen) */
+  x: number;
+  z: number;
+}
+
+/** Ein laufender Kampf; das Ergebnis steht schon beim Angriff fest und gilt ab start + dur */
+export interface BattleData {
+  /** Schlüssel des Ortes */
+  place: string;
+  /** Startwert der Simulation: Gleicher Startwert und gleiche Aufstellung ergeben denselben Kampf */
+  seed: number;
+  start: number;
+  /** Millisekunden bis zum Ergebnis */
+  dur: number;
+  troops: TroopData[];
+  won: boolean;
+  /** Ids der gefallenen Soldaten */
+  fallen: number[];
+  /** Besiegte Verteidiger (ohne Türme) */
+  slain: number;
 }
 
 /** Zustand eines Felsens, nur gespeichert, wenn schon an ihm gearbeitet wurde */
@@ -89,6 +124,15 @@ export interface Stats {
   drill: number;
   /** Losgeschickte Kundschafter */
   scouts: number;
+  /** Gewonnene und verlorene Kämpfe */
+  wins: number;
+  losses: number;
+  /** Im Kampf gefallene Soldaten */
+  fallen: number;
+  /** Ausgebildete Bogenschützen */
+  archers: number;
+  /** Besiegte Dörfer (Völker mit Jarl) */
+  jarls: number;
   built: Partial<Record<BuildingType, number>>;
 }
 
@@ -125,6 +169,8 @@ export interface MapState {
   looted: string[];
   /** Fremde Orte, die man sich schon aus der Nähe angesehen hat */
   viewed: string[];
+  /** Geplünderte Orte: bis zu diesem Zeitpunkt sind Verteidiger und Beute fort */
+  raided: Record<string, number>;
   /** Der Kundschafter, solange er unterwegs ist */
   scout: ScoutTrip | null;
 }
@@ -141,6 +187,8 @@ export interface GameState {
   army: SoldierData[];
   /** Weltkarte: erkundete Gebiete, entdeckte Orte und der Kundschafter */
   map: MapState;
+  /** Der laufende Kampf, oder null */
+  battle: BattleData | null;
   paths: [number, number][];
   trees: Record<number, TreeState>;
   rocks: Record<number, RockState>;
@@ -159,8 +207,8 @@ export type Task =
   | { type: 'mine'; rock: number }
   /** Nur Baumeister: an einer Baustelle oder Aufwertung arbeiten */
   | { type: 'build'; building: number }
-  /** Nur Soldaten: auf einem Übungsplatz an einem Platz üben */
-  | { type: 'drill'; building: number; spot: number };
+  /** Nur Soldaten: auf einem Übungsplatz an einem Platz üben (bow = als Bogenschütze) */
+  | { type: 'drill'; building: number; spot: number; bow?: boolean };
 
 /** Bewohner arbeiten für Rohstoffe, Baumeister bauen, Soldaten üben */
 export type Role = 'worker' | 'builder' | 'soldier';
@@ -179,8 +227,10 @@ export interface Villager {
   recruit?: boolean;
   /** Nur Soldaten: Id in state.army */
   soldier?: number;
-  /** Nur Soldaten: Rang (Index in RANKS), damit die Grafik Schild und Helmbusch zeigt */
+  /** Nur Soldaten: Rang (Index in den Rängen der Truppenart), damit die Grafik die Ausrüstung zeigt */
   rank?: number;
+  /** Nur Soldaten: Krieger oder Bogenschütze */
+  troop?: TroopKind;
   /** Nur Soldaten: Pause nach einer Übung bis zu diesem Zeitpunkt */
   restUntil?: number;
   /** Id des Wohnhauses (Baumeister wohnen am Lager, hier 0; Soldaten in der Kaserne) */
@@ -226,4 +276,7 @@ export type GameEvent =
   | { type: 'placeFound'; id: string }
   /** Der Kundschafter ist aufgebrochen oder zurückgekehrt */
   | { type: 'scoutChanged' }
+  /** Ein Kampf hat begonnen oder ist vorbei (das Ergebnis steht in battle) */
+  | { type: 'battleStarted'; battle: BattleData }
+  | { type: 'battleEnded'; battle: BattleData; loot: Cost; xp: number }
   | { type: 'reset' };

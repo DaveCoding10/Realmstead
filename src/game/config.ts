@@ -119,23 +119,65 @@ export const ARMY = {
   xpDrill: 1,
 };
 
-/** Ränge der Soldaten: ab so vielen Übungen, und wie stark sie kämpfen */
-export const RANKS: { name: string; plural: string; /** für „zum …“ */ dative: string; drills: number; power: number }[] = [
+export interface RankDef {
+  name: string;
+  plural: string;
+  /** für „zum …“ */
+  dative: string;
+  /** Ab so vielen Übungen */
+  drills: number;
+  /** Kampfkraft */
+  power: number;
+}
+
+/** Ränge der Krieger: ab so vielen Übungen, und wie stark sie kämpfen */
+export const RANKS: RankDef[] = [
   { name: 'Rekrut', plural: 'Rekruten', dative: 'Rekruten', drills: 0, power: 1 },
   { name: 'Kämpfer', plural: 'Kämpfer', dative: 'Kämpfer', drills: 5, power: 2 },
   { name: 'Veteran', plural: 'Veteranen', dative: 'Veteranen', drills: 15, power: 3 },
 ];
 
+/** Ränge der Bogenschützen (gleiche Übungen und Kampfkraft wie bei den Kriegern) */
+export const BOW_RANKS: RankDef[] = [
+  { name: 'Jungschütze', plural: 'Jungschützen', dative: 'Jungschützen', drills: 0, power: 1 },
+  { name: 'Schütze', plural: 'Schützen', dative: 'Schützen', drills: 5, power: 2 },
+  { name: 'Meisterschütze', plural: 'Meisterschützen', dative: 'Meisterschützen', drills: 15, power: 3 },
+];
+
+/** Eigene Truppenarten: Krieger kämpfen mit dem Schwert, Bogenschützen schießen aus der Ferne */
+export type TroopKind = 'krieger' | 'bogner';
+export const TROOP_ORDER: TroopKind[] = ['krieger', 'bogner'];
+export const TROOPS: Record<TroopKind, { name: string; plural: string; cost: Cost; ranks: RankDef[]; text: string }> = {
+  krieger: {
+    name: 'Krieger',
+    plural: 'Krieger',
+    cost: ARMY.cost,
+    ranks: RANKS,
+    text: 'Kämpft mit Schwert und Schild, hält viel aus und bricht Palisaden auf.',
+  },
+  bogner: {
+    name: 'Bogenschütze',
+    plural: 'Bogenschützen',
+    cost: { wood: 30, gold: 10 },
+    ranks: BOW_RANKS,
+    text: 'Schießt aus der Ferne und über Mauern hinweg, hält aber wenig aus.',
+  },
+};
+
+/** Name eines Soldaten mit Rang, z. B. „Kämpfer“ oder „Meisterschütze“ */
+export const rankName = (kind: TroopKind, rank: number): RankDef => TROOPS[kind].ranks[Math.max(0, Math.min(rank, TROOPS[kind].ranks.length - 1))];
+
 /**
  * Plätze auf dem Übungsplatz, vom Mittelpunkt aus bei Drehung 0 (Eingang im Süden, +z).
- * Auf den Plätzen 0 und 1 schlagen Soldaten auf Strohpuppen ein, auf 2 und 3 (ab Stufe 2)
- * kämpfen zwei gegeneinander. Die Grafik stellt die Puppen an die Stellen `face`.
+ * Auf den Plätzen 0 und 1 schlagen Krieger auf Strohpuppen ein, auf 2 und 3 (ab Stufe 2)
+ * kämpfen zwei gegeneinander. Die Grafik stellt die Puppen an die Stellen `face` von 0 und 1.
+ * Bogenschützen stehen auf jedem Platz weiter hinten (`bow`) und schießen auf eine Puppe.
  */
-export const DRILL_LAYOUT: { at: [number, number]; face: [number, number] }[] = [
-  { at: [-0.5, -0.08], face: [-0.5, -0.62] },
-  { at: [0.5, -0.08], face: [0.5, -0.62] },
-  { at: [-0.4, 0.55], face: [0.4, 0.55] },
-  { at: [0.4, 0.55], face: [-0.4, 0.55] },
+export const DRILL_LAYOUT: { at: [number, number]; face: [number, number]; bow: [number, number] }[] = [
+  { at: [-0.5, -0.08], face: [-0.5, -0.62], bow: [-0.5, 0.26] },
+  { at: [0.5, -0.08], face: [0.5, -0.62], bow: [0.5, 0.26] },
+  { at: [-0.4, 0.55], face: [0.4, 0.55], bow: [-0.12, 0.66] },
+  { at: [0.4, 0.55], face: [-0.4, 0.55], bow: [0.12, 0.66] },
 ];
 
 /** Rang (Index in RANKS) nach so vielen Übungen */
@@ -210,7 +252,17 @@ export const MAX_DIFFICULTY = DIFFICULTY_NAMES.length;
  * Siegchance = eigene Kampfkraft hoch k geteilt durch (eigene hoch k + Verteidiger hoch k).
  * Bei gleicher Kampfkraft 50 %, mit anderthalbfacher etwa 77 %, mit doppelter etwa 89 %.
  */
-export const BATTLE = { steepness: 3 };
+export const BATTLE = {
+  steepness: 3,
+  /** Nach einem Sieg ist ein Ort so lange geplündert, dann sind Verteidiger und Beute wieder da */
+  recoverMs: 30 * 60 * 1000,
+  /** Erfahrung für einen Sieg je Schwierigkeit 1 … 5 */
+  xpWin: [30, 50, 80, 120, 180],
+  /** Nach dem letzten Schlag noch so lange zusehen, bevor das Ergebnis kommt */
+  epilogueMs: 1500,
+  /** Für einen gefallenen Soldaten zieht nach so langer Zeit ein neuer Bewohner ins leere Haus */
+  newcomerMs: 2 * 60 * 1000,
+};
 
 /** Siegchance (0 bis 1) einer Armee gegen Verteidiger */
 export function winChance(own: number, enemy: number): number {
@@ -228,6 +280,65 @@ export function winPercent(own: number, enemy: number): number {
 
 /** Fremde Orte aus der Nähe: so groß ist ein Plan (Felder) und sein Startwert */
 export const SITE = { size: 24, seed: 7331 };
+
+/** Werte eines Kämpfers in der Schlacht */
+export interface FighterStats {
+  /** Lebenspunkte */
+  hp: number;
+  /** Schaden pro Treffer (schwankt um ±20 %) */
+  dmg: number;
+  /** Sekunden zwischen zwei Angriffen */
+  every: number;
+  /** Reichweite in Feldern; im Nahkampf von Rand zu Rand */
+  range: number;
+  /** Felder pro Sekunde */
+  speed: number;
+  /** Schießt mit Pfeilen */
+  ranged: boolean;
+  /** Ab dieser Entfernung zu einem Angreifer wird ein Verteidiger aufmerksam */
+  aggro: number;
+  /** Halbe Breite der Figur (Abstand zu anderen) */
+  radius: number;
+}
+
+const melee = (hp: number, dmg: number, o: Partial<FighterStats> = {}): FighterStats => ({ hp, dmg, every: 1, range: 0.3, speed: 1.5, ranged: false, aggro: 6, radius: 0.22, ...o });
+const bow = (hp: number, dmg: number, o: Partial<FighterStats> = {}): FighterStats => ({ hp, dmg, every: 1.5, range: 4.5, speed: 1.4, ranged: true, aggro: 6, radius: 0.22, ...o });
+
+/** Kampf: Werte aller Kämpfer, Mauern und Türme */
+export const COMBAT = {
+  /** Eigene Truppen je Rang */
+  troops: {
+    krieger: [melee(45, 7), melee(80, 12), melee(115, 17)],
+    bogner: [bow(28, 6), bow(48, 10), bow(68, 14)],
+  } as Record<TroopKind, FighterStats[]>,
+  /** Verteidiger (Wachtürme stehen in tower) */
+  defenders: {
+    jarl: melee(280, 22, { aggro: 4, speed: 1.3, radius: 0.27 }),
+    krieger: melee(95, 12),
+    bogner: bow(66, 10),
+    hauptmann: melee(150, 14, { aggro: 5 }),
+    raeuber: melee(46, 6),
+    wolf: melee(38, 6, { every: 0.8, speed: 2.3, aggro: 7, radius: 0.24 }),
+    baer: melee(700, 34, { every: 1.4, speed: 1.2, aggro: 5, radius: 0.42, range: 0.35 }),
+  } as Record<Exclude<DefenderKind, 'turm'>, FighterStats>,
+  /** Wachturm: Wächter darin schießen selbst, ein Bogenschütze oben schießt zusätzlich und weiter */
+  tower: { hp: 420, dmg: 10, every: 1.8, range: 5 },
+  towerRange: 1.5,
+  /** Palisade und Mauer: Lebenspunkte je Feld und wie viele Felder Umweg ein Krieger dafür in Kauf nimmt */
+  wall: { holz: { hp: 90, detour: 5 }, stein: { hp: 200, detour: 10 } },
+  /** Pfeile fliegen so viele Felder pro Sekunde */
+  arrowSpeed: 9,
+  /** Hat ein Verteidiger Alarm geschlagen, kommen nach so vielen Sekunden alle anderen (Horn) */
+  hornDelay: 2,
+  /** Verteidiger gehen vorher langsam Streife … */
+  patrolSpeed: 0.55,
+  /** … und bleiben an den Enden kurz stehen */
+  patrolPause: 1.6,
+  /** Nach so vielen Sekunden ziehen sich die Angreifer zurück (Niederlage) */
+  maxSeconds: 180,
+  /** So viele Felder Abstand zur Palisade (oder zur Höhle) muss man beim Aufstellen halten */
+  deployGap: 1,
+};
 
 /** Ein Ort auf der Weltkarte */
 export interface PlaceDef {
@@ -663,17 +774,22 @@ export function armyPower(s: GameState): number {
   return s.army.reduce((n, sol) => n + RANKS[rankOf(sol.drills)].power, 0);
 }
 
+/** Kampfkraft einer Gruppe von Soldaten mit Rang (zum Beispiel der aufgestellten) */
+export function troopPower(list: { rank: number }[]): number {
+  return list.reduce((n, t) => n + (RANKS[t.rank]?.power ?? 1), 0);
+}
+
 /** Soldaten ab einem Rang */
 export function soldiersAtRank(s: GameState, rank: number): number {
   return s.army.filter((sol) => rankOf(sol.drills) >= rank).length;
 }
 
 /**
- * Wie viele Bewohner in den fertigen Wohnhäusern leben (ohne die Fortgezogenen).
- * Soldaten zählen mit: Sie gehören weiter zum Dorf.
+ * Wie viele Bewohner in den fertigen Wohnhäusern leben (ohne die Fortgezogenen und ohne
+ * die leeren Plätze gefallener Soldaten). Soldaten zählen mit: Sie gehören weiter zum Dorf.
  */
 export function villagerTotal(s: GameState): number {
-  return s.buildings.reduce((n, b) => (b.type === 'haus' && b.done ? n + atLevel(EFFECTS.houseVillagers, b.level) - (b.away ?? 0) : n), 0);
+  return s.buildings.reduce((n, b) => (b.type === 'haus' && b.done ? n + Math.max(0, atLevel(EFFECTS.houseVillagers, b.level) - (b.away ?? 0) - (b.vacant ?? 0)) : n), 0);
 }
 
 /* ---------- Aufgaben ---------- */
@@ -732,7 +848,7 @@ export const QUESTS: QuestDef[] = [
   { title: 'Habe 24 Bewohner', tip: 'Ein großes Dorf braucht viele Felder.', goal: 24, xp: 80, progress: villagerTotal },
   reachLevel(8, 60),
   { title: 'Baue eine Kaserne', tip: 'In der Kaserne werden deine Bewohner zu Soldaten ausgebildet.', goal: 1, xp: 60, progress: (s) => builtCount(s, 'kaserne') },
-  { title: 'Bilde 3 Soldaten aus', tip: 'Tippe auf die Kaserne und dann auf „Soldat ausbilden“. Ein Bewohner geht hin und lernt dort.', goal: 3, xp: 50, progress: (s) => s.stats.recruited },
+  { title: 'Bilde 3 Soldaten aus', tip: 'Tippe auf die Kaserne und dann auf „Krieger“. Ein Bewohner geht hin und lernt dort.', goal: 3, xp: 50, progress: (s) => s.stats.recruited },
   { title: 'Baue einen Übungsplatz', tip: 'Auf dem Übungsplatz lernen deine Soldaten zu kämpfen.', goal: 1, xp: 40, progress: (s) => builtCount(s, 'uebungsplatz') },
   { title: 'Werte die Mühle auf Stufe 2 auf', tip: 'Noch mehr Nahrung pro Ernte.', goal: 2, xp: 80, progress: (s) => bestLevel(s, 'muehle') },
   { title: 'Werte den Steinbruch auf Stufe 2 auf', tip: 'Mehr Stein pro Gang zu den Felsen.', goal: 2, xp: 80, progress: (s) => bestLevel(s, 'steinbruch') },
@@ -754,7 +870,7 @@ export const QUESTS: QuestDef[] = [
   { title: 'Finde einen Schatz', tip: 'In Ruinen und verlassenen Orten liegt oft noch etwas. Dein Kundschafter bringt es mit nach Hause.', goal: 1, xp: 50, progress: (s) => s.map.looted.length },
   { title: 'Entdecke 3 Räuberlager', tip: 'Räuber verstecken sich gern in Wäldern und hinter Felsen.', goal: 3, xp: 70, progress: (s) => knownOf(s, 'raeuber') },
   { title: 'Entdecke alle 4 fremden Völker', tip: 'Die Völker leben weit draußen: im Wald, in den Bergen, am Fluss und im Moor.', goal: 4, xp: 100, progress: (s) => knownOf(s, 'volk') },
-  { title: 'Stelle eine Armee mit Kampfkraft 15 auf', tip: 'Bald kannst du Räuber und wilde Tiere angreifen. Kämpfer zählen doppelt, Veteranen dreifach.', goal: 15, xp: 80, progress: armyPower },
+  { title: 'Stelle eine Armee mit Kampfkraft 15 auf', tip: 'Mit deiner Armee greifst du Räuber, wilde Tiere und fremde Dörfer an. Kämpfer zählen doppelt, Veteranen dreifach.', goal: 15, xp: 80, progress: armyPower },
   // Version 0.0.10: fremde Dörfer ansehen und die Siegchance verbessern
   {
     title: 'Sieh dir ein fremdes Dorf an',
@@ -770,6 +886,29 @@ export const QUESTS: QuestDef[] = [
     xp: 60,
     progress: bestWinPercent,
   },
+  // Version 0.0.11: Bogenschützen und die ersten Kämpfe
+  {
+    title: 'Bilde einen Bogenschützen aus',
+    tip: 'Tippe auf die Kaserne und dann auf „Bogenschütze“. Bogenschützen schießen aus der Ferne und über Palisaden hinweg.',
+    goal: 1,
+    xp: 40,
+    progress: (s) => s.stats.archers,
+  },
+  {
+    title: 'Gewinne deinen ersten Kampf',
+    tip: 'Tippe auf der Weltkarte auf einen Ort und dann auf „Angreifen“. Stelle deine Truppen rund um den Ort auf. Fang mit einem leichten Ort an.',
+    goal: 1,
+    xp: 80,
+    progress: (s) => s.stats.wins,
+  },
+  {
+    title: 'Besiege einen Jarl',
+    tip: 'Greife ein fremdes Dorf an. Krieger brechen durch die Palisade, Bogenschützen schießen über sie hinweg.',
+    goal: 1,
+    xp: 120,
+    progress: (s) => s.stats.jarls,
+  },
+  { title: 'Gewinne 5 Kämpfe', tip: 'Geplünderte Orte erholen sich nach einer Weile. Dann kannst du sie wieder angreifen.', goal: 5, xp: 150, progress: (s) => s.stats.wins },
 ];
 
 /** Beste Siegchance (in Prozent) gegen einen entdeckten Ort */

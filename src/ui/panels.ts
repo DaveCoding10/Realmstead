@@ -2,7 +2,7 @@
  * Fenster und Leisten: Baumenü, Gebäude-Fenster mit Aufwertung, Menü,
  * Level-Aufstieg und die Leiste für den Bau- oder Wegemodus.
  */
-import { ARMY, BAKERY, BUILDINGS, BUILD_ORDER, FOOD, RANKS, RES_NAMES, TRADE_GOODS, effectText, limitFor, maxLevelOf } from '../game/config';
+import { BAKERY, BUILDINGS, BUILD_ORDER, FOOD, RANKS, RES_NAMES, TRADE_GOODS, TROOPS, TROOP_ORDER, effectText, limitFor, maxLevelOf, placeById, rankName, type TroopKind } from '../game/config';
 import { formatClock, formatDuration } from '../game/format';
 import type { Game } from '../game/game';
 import type { BuildingType, Cost, ResKey, TradeKey } from '../game/types';
@@ -144,8 +144,9 @@ export class InfoPanel {
         this.game.rotateBuilding(this.id);
       } else if (target.closest('#demoBtn')) {
         this.demolish();
-      } else if (target.closest('#trainBtn')) {
-        this.game.trainSoldier(this.id);
+      } else if (target.closest('[data-train]')) {
+        const kind = target.closest<HTMLElement>('[data-train]')?.dataset.train as TroopKind;
+        this.game.trainSoldier(this.id, kind);
         this.render();
       } else if (target.closest('#dismissBtn')) {
         this.dismiss();
@@ -290,7 +291,7 @@ export class InfoPanel {
     );
   }
 
-  /** Kaserne: Soldaten, Kampfkraft, Ausbildung und Entlassen */
+  /** Kaserne: Soldaten je Truppenart, Kampfkraft, Ausbildung und Entlassen */
   private barracksHtml(): string {
     const g = this.game;
     const b = g.getBuilding(this.id);
@@ -299,23 +300,48 @@ export class InfoPanel {
     const now = g.now();
     const out: string[] = [];
     const n = s.army.length;
-    const ranks = g
-      .rankCounts()
-      .map((c, i) => (c ? `${c} ${c === 1 ? RANKS[i].name : RANKS[i].plural}` : ''))
-      .filter(Boolean)
-      .join(' · ');
+    const kinds = TROOP_ORDER.map((kind) => {
+      const counts = g.rankCounts(kind);
+      const total = counts.reduce((a, c) => a + c, 0);
+      if (!total) return '';
+      const ranks = counts
+        .map((c, i) => (c ? `${c} ${c === 1 ? rankName(kind, i).name : rankName(kind, i).plural}` : ''))
+        .filter(Boolean)
+        .join(', ');
+      return `<b>${total === 1 ? TROOPS[kind].name : TROOPS[kind].plural}:</b> ${ranks}`;
+    }).filter(Boolean);
     out.push(
       `<div class="stat">${icon('sword', '#5C4632')} Soldaten: ${n} von ${g.armyCapacity()} · Kampfkraft ${g.armyPower()}</div>` +
-        (ranks ? `<p class="muted">${ranks}</p>` : ''),
+        (kinds.length ? `<p class="muted">${kinds.join('<br>')}</p>` : ''),
     );
-    if (b.training) out.push(`<div class="stat">Ein Bewohner wird ausgebildet · noch ${formatClock(g.trainRemainingMs(b, now))}</div>${progressBar(g.trainProgress(b, now))}`);
-    const blocker = g.trainBlocker(b);
-    out.push(
-      `<div class="next"><small>Neuer Soldat</small><b>Ein freier Bewohner wird zum Rekruten</b><span class="meta">${costText(ARMY.cost)} · ${formatDuration(g.trainMs(b) / 1000)}</span></div>` +
-        `<button type="button" class="btn gold" id="trainBtn" ${blocker ? `disabled title="${blocker.long}"` : ''}>${blocker ? blocker.short : `${icon('sword', '#2B1D12')}Soldat ausbilden`}</button>`,
-    );
-    if (blocker && !b.training && blocker.short !== 'Wird gebaut') out.push(`<p class="muted">${blocker.long}</p>`);
-    if (n) {
+    const battle = s.battle;
+    if (battle) {
+      const away = battle.troops.length;
+      out.push(`<div class="stat">${icon('map', '#5C4632')} ${away === 1 ? '1 Soldat kämpft' : `${away} Soldaten kämpfen`} gerade um ${placeById(battle.place)?.name ?? 'einen Ort'}.</div>`);
+    }
+    if (b.training) {
+      const what = b.training.kind === 'bogner' ? 'Bogenschützen' : 'Krieger';
+      out.push(`<div class="stat">Ein Bewohner wird zum ${what} ausgebildet · noch ${formatClock(g.trainRemainingMs(b, now))}</div>${progressBar(g.trainProgress(b, now))}`);
+    }
+    // Für beide Truppenarten gleich (Kaserne voll, Ausbildung läuft …) oder nur eine Frage des Geldes
+    const blockers = TROOP_ORDER.map((kind) => g.trainBlocker(b, kind));
+    const shared = blockers[0] && blockers[1] && blockers[0].short === blockers[1].short ? blockers[0] : null;
+    const cards = TROOP_ORDER.map((kind, i) => {
+      const t = TROOPS[kind];
+      const bl = blockers[i];
+      const sym = kind === 'bogner' ? 'bow' : 'sword';
+      return (
+        `<div class="troop">` +
+        `<div class="tr-h">${icon(sym, '#5C4632', undefined, 17)}<b>${t.name}</b></div>` +
+        `<p>${t.text}</p>` +
+        `<span class="meta">${costText(t.cost)}</span>` +
+        `<button type="button" class="btn gold" data-train="${kind}" ${bl ? `disabled title="${bl.long}"` : ''} aria-label="${t.name} ausbilden">${bl ? bl.short : `${icon(sym, '#2B1D12', undefined, 16)}Ausbilden`}</button>` +
+        `</div>`
+      );
+    }).join('');
+    out.push(`<div class="next"><small>Neuer Soldat · ${formatDuration(g.trainMs(b) / 1000)}</small><b>Ein freier Bewohner wird ausgebildet</b></div><div class="troops">${cards}</div>`);
+    if (shared && !b.training && shared.short !== 'Wird gebaut') out.push(`<p class="muted">${shared.long}</p>`);
+    if (g.readyTroops().length) {
       out.push(
         this.armedDismiss
           ? `<button type="button" class="btn danger" id="dismissBtn">Wirklich entlassen? Nochmal tippen</button><p class="muted">Der Soldat mit den wenigsten Übungen wird wieder Bewohner und arbeitet für dich.</p>`
@@ -324,7 +350,7 @@ export class InfoPanel {
     }
     const ground = s.buildings.some((o) => o.type === 'uebungsplatz' && o.done);
     out.push(
-      `<p class="muted">${ground ? `Soldaten üben von selbst auf dem Übungsplatz. Nach ${RANKS[1].drills} Übungen wird ein Rekrut zum Kämpfer, nach ${RANKS[2].drills} zum Veteranen.` : 'Baue einen Übungsplatz, dort lernen deine Soldaten zu kämpfen.'} Soldaten essen mit, arbeiten aber nicht. Auf der Weltkarte siehst du, wie stark deine Armee im Vergleich ist; in den Kampf ziehen sie mit dem nächsten Update.</p>`,
+      `<p class="muted">${ground ? `Soldaten üben von selbst auf dem Übungsplatz und steigen nach ${RANKS[1].drills} und ${RANKS[2].drills} Übungen im Rang auf.` : 'Baue einen Übungsplatz, dort lernen deine Soldaten zu kämpfen.'} Soldaten essen mit, arbeiten aber nicht. Auf der Weltkarte greifst du mit ihnen fremde Orte an. Wer im Kampf fällt, kommt nicht zurück.</p>`,
     );
     return out.join('');
   }
@@ -340,7 +366,7 @@ export class InfoPanel {
     let text = drilling ? `Hier ${drilling === 1 ? 'übt gerade 1 Soldat' : `üben gerade ${drilling} Soldaten`} (Platz für ${spots}).` : `Gerade übt hier niemand (Platz für ${spots}).`;
     if (!army) text += ' Bilde in der Kaserne Soldaten aus, dann kommen sie von selbst hierher.';
     else if (g.isHungry()) text += ' Deine Soldaten hungern und üben nicht.';
-    else if (g.rankCounts()[RANKS.length - 1] === army) text += ' Deine Soldaten sind alle Veteranen und haben ausgelernt.';
+    else if (g.rankCounts()[RANKS.length - 1] === army) text += ' Deine Soldaten haben alle ausgelernt.';
     return `<div class="stat">${text}</div>`;
   }
 
@@ -371,7 +397,7 @@ export class InfoPanel {
     const d = BUILDINGS[b.type];
     const s = g.state;
     const sec = (ms: number) => Math.ceil(ms / 1000);
-    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), s.army.length, g.armyPower(), g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel()].join();
+    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), s.army.length, g.armyPower(), g.rankCounts('bogner').join('-'), s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel()].join();
     if (key === this.key) return;
     this.key = key;
 

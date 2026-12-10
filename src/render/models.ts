@@ -23,6 +23,7 @@ import {
   MeshBasicMaterial,
   ShapeGeometry,
   SphereGeometry,
+  TorusGeometry,
 } from 'three';
 import { BUILDINGS, DRILL_LAYOUT } from '../game/config';
 import type { BuildingType } from '../game/types';
@@ -821,4 +822,101 @@ export function showRank(m: SoldierModel, rank: number): void {
   m.steelBlade.visible = rank >= 1;
   m.shield.visible = rank >= 1;
   m.plume.visible = rank >= 2;
+}
+
+/** Teile eines Bogenschützen, die sich bewegen oder je nach Rang zeigen */
+export interface ArcherModel {
+  root: Group;
+  body: Group;
+  /** Bogenarm (links), dreht sich an der Schulter nach vorne zum Zielen */
+  arm: Group;
+  /** Hält den Bogen in der Hand und dreht ihn so, dass er immer aufrecht steht */
+  bowPivot: Group;
+  /** Zugarm (rechts), greift beim Zielen an die Sehne */
+  drawArm: Group;
+  /** Eingelegter Pfeil, rutscht beim Spannen zurück */
+  nock: Mesh;
+  /** Lederweste (ab Schütze) */
+  vest: Mesh;
+  /** Feder an der Kapuze (Meisterschütze) */
+  feather: Mesh;
+}
+
+/** Halber Radius des Bogens: Von der Hand bis zur Sehne */
+const BOW_R = 0.16;
+/** So weit hängt der Bogenarm in Ruhe nach vorne */
+const BOW_REST = 0.5;
+
+/**
+ * Bogenschütze: Waffenrock, grüne Kapuze, Köcher auf dem Rücken und ein Bogen in der linken Hand.
+ * Der Jungschütze hat nur das Nötigste, der Schütze eine Lederweste, der Meisterschütze eine Feder.
+ */
+export function makeArcher(tunic = '#8E2F2F', hood = '#3F5A35'): ArcherModel {
+  const root = new Group();
+  const body = new Group();
+  body.add(part(cyl(0.07, 0.11, 0.28, 7), tunic, 0, 0.14, 0));
+  body.add(part(box(0.16, 0.03, 0.17), '#4A3524', 0, 0.12, 0));
+  const vest = part(cyl(0.085, 0.1, 0.14, 7), '#6B4A2F', 0, 0.2, 0);
+  body.add(vest);
+  body.add(part(geo('head', () => new SphereGeometry(0.085, 8, 6)), '#F1D2B0', 0, 0.36, 0));
+  body.add(part(cone(0.11, 0.17, 7), hood, 0, 0.48, -0.01));
+  body.add(part(box(0.15, 0.05, 0.1), hood, 0, 0.3, -0.04));
+  const feather = part(box(0.018, 0.16, 0.05), '#C0392B', 0.07, 0.5, -0.05);
+  feather.rotation.z = -0.35;
+  body.add(feather);
+  // Köcher mit Pfeilen auf dem Rücken
+  const quiver = new Group();
+  quiver.position.set(0.05, 0.24, -0.1);
+  quiver.rotation.z = 0.3;
+  quiver.add(part(cyl(0.035, 0.03, 0.22, 6), '#6B4A2F', 0, 0, 0));
+  for (const x of [-0.015, 0.015]) quiver.add(part(box(0.012, 0.06, 0.03), '#E8E0D0', x, 0.13, 0));
+  body.add(quiver);
+  // Bogenarm: Bogen an der Hand, die Sehne liegt auf der Seite des Schützen
+  const arm = new Group();
+  arm.position.set(-0.1, 0.26, 0);
+  arm.add(part(box(0.045, 0.14, 0.045), tunic, 0, -0.06, 0));
+  const bowPivot = new Group();
+  bowPivot.position.set(0, -0.15, 0);
+  const limb = new Mesh(geo('bow', () => new TorusGeometry(BOW_R, 0.014, 4, 12, Math.PI)), mat('#7A5233'));
+  limb.castShadow = true;
+  limb.position.y = BOW_R;
+  limb.rotation.set(0, Math.PI / 2, Math.PI);
+  bowPivot.add(limb);
+  bowPivot.add(part(box(0.005, 0.005, BOW_R * 2), '#E8E0D0', 0, BOW_R, 0));
+  const nock = part(box(0.012, 0.3, 0.012), '#D9C8A6', 0, BOW_R - 0.15, 0);
+  nock.add(part(box(0.024, 0.03, 0.024), '#55504A', 0, -0.15, 0));
+  bowPivot.add(nock);
+  arm.add(bowPivot);
+  body.add(arm);
+  const drawArm = new Group();
+  drawArm.position.set(0.1, 0.26, 0);
+  drawArm.add(part(box(0.045, 0.14, 0.045), tunic, 0, -0.06, 0));
+  body.add(drawArm);
+  root.add(body);
+  root.scale.setScalar(1.06);
+  const m = { root, body, arm, bowPivot, drawArm, nock, vest, feather };
+  showArcherRank(m, 0);
+  aimArcher(m, 0, 0, false);
+  return m;
+}
+
+/** Ausrüstung je Rang: 0 Jungschütze, 1 Schütze, 2 Meisterschütze */
+export function showArcherRank(m: ArcherModel, rank: number): void {
+  m.vest.visible = rank >= 1;
+  m.feather.visible = rank >= 2;
+}
+
+/**
+ * Haltung beim Schießen: aim 0 = Bogen locker in der Hand, 1 = Arm nach vorne gestreckt;
+ * pull 0…1 = wie weit die Sehne gespannt ist; nocked = ein Pfeil liegt auf.
+ */
+export function aimArcher(m: ArcherModel, aim: number, pull: number, nocked: boolean): void {
+  const lift = Math.PI / 2 - BOW_REST;
+  m.arm.rotation.x = -BOW_REST - lift * aim;
+  // Der Bogen bleibt aufrecht, egal wie hoch der Arm ist
+  m.bowPivot.rotation.x = -lift * (1 - aim);
+  m.drawArm.rotation.x = -0.3 - 1.15 * aim + 0.25 * pull;
+  m.drawArm.rotation.z = -0.45 * aim;
+  m.nock.visible = nocked;
+  m.nock.position.y = BOW_R - 0.15 + 0.09 * pull;
 }

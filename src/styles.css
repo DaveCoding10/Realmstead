@@ -1121,3 +1121,164 @@ body.onsite .actions, body.onsite .quest {
     display: none;
   }
 }
+
+/* ---------- Kaserne: zwei Truppenarten nebeneinander ---------- */
+.troops {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.troop {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid #D8C3A0;
+  border-radius: 10px;
+  background: #F6EAD2;
+}
+.tr-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tr-h b {
+  font: 700 15px Cinzel, Georgia, serif;
+}
+.troop p {
+  flex: 1;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+.troop .meta {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.troop .btn {
+  min-height: 42px;
+  padding: 0 8px;
+  font-size: 14px;
+}
+
+/* ---------- Aufstellen, Kampf und Ergebnis auf der Karte des Ortes ---------- */
+.sc-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.sc-note b {
+  color: #3F7A2A;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 2px solid #B8A27E;
+  border-radius: 20px;
+  background: #F6EAD2;
+  color: var(--ink);
+  font: 600 14px Inter, system-ui, sans-serif;
+  cursor: pointer;
+}
+.chip b {
+  min-width: 22px;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: rgba(43,29,18,.12);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.chip.on {
+  background: var(--gold);
+  border-color: var(--wood);
+}
+.chip:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+.three {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.2fr;
+  gap: 6px;
+}
+.three .btn {
+  padding: 0 6px;
+  font-size: 14px;
+}
+.sc-time {
+  font: 700 17px Cinzel, Georgia, serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.fight {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.fight b {
+  font-variant-numeric: tabular-nums;
+}
+.fight .own b {
+  color: #3F7A2A;
+}
+.fight .foe b {
+  color: #9B2C22;
+}
+/* Wer noch steht: links die eigenen Truppen, rechts die Verteidiger */
+.duel {
+  display: flex;
+  justify-content: space-between;
+  height: 9px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #E2D2B2;
+}
+.duel i {
+  display: block;
+  height: 100%;
+  transition: width .3s;
+}
+.duel .own {
+  background: #5BC236;
+}
+.duel .foe {
+  background: #D9452B;
+}
+.sc-h h2.win {
+  color: #3F7A2A;
+}
+.sc-h h2.loss {
+  color: #9B2C22;
+}
+@media (max-width: 640px) {
+  .chip {
+    min-height: 36px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  .three .btn {
+    font-size: 13px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .duel i {
+    transition: none;
+  }
+}
+/* Inhalt und Knöpfe der Karte eines Ortes liegen im selben Raster */
+.sc-part {
+  display: contents;
+}

@@ -32,7 +32,7 @@ const DIRS: [number, number][] = [
 ];
 
 /** Kleiner Min-Heap für die offene Liste */
-class Heap {
+export class Heap {
   private readonly items: { k: number; f: number }[] = [];
   get size(): number {
     return this.items.length;

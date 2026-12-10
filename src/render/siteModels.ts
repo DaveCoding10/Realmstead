@@ -3,11 +3,11 @@
  * Zelte, Höhlen und die Verteidiger. Maßstab wie im eigenen Dorf: 1 = ein Rasterfeld.
  * Jede Funktion liefert eine Gruppe, deren Ursprung unten in der Mitte liegt; vorne ist +z.
  */
-import { Group, Mesh, MeshBasicMaterial, SphereGeometry, TorusGeometry, type Material, type Object3D } from 'three';
-import type { DefenderKind } from '../game/config';
+import { Group, Mesh, MeshBasicMaterial, SphereGeometry, type Material, type Object3D } from 'three';
+import type { DefenderKind, TroopKind } from '../game/config';
 import type { SiteThing } from '../game/sites';
 import { LOOKS, bear, campfire, cave, tent, treasure, wolf } from './mapModels';
-import { box, cone, cyl, makeBuilding, makeSoldier, mat, part, roof, showRank } from './models';
+import { box, cone, cyl, makeArcher, makeBuilding, makeSoldier, mat, part, roof, showArcherRank, showRank, type ArcherModel } from './models';
 
 /** Teile, die sich bewegen: Fahnen wehen, Feuer flackern, Schätze glitzern */
 export interface SiteAnim {
@@ -28,7 +28,6 @@ const WOOD = '#7A5233';
 const DARK = '#3B2A1C';
 const STONE = '#8A847A';
 const glintMat = new MeshBasicMaterial({ color: '#FFD84A' });
-const bowGeo = new TorusGeometry(0.17, 0.014, 4, 12, Math.PI);
 
 /** Materialien austauschen (Farben aus dem eigenen Dorf → Farben des fremden Volkes) */
 function recolor(root: Object3D, swaps: [string, string][]): void {
@@ -257,17 +256,33 @@ export function makeSiteBuilding(kind: SiteThing, placeId: string, stone: boolea
 export interface SiteFigure {
   root: Group;
   body: Group;
+  /** Schwertarm (Krieger und Jarl), dreht sich beim Zuschlagen */
+  arm?: Group;
+  /** Bogenschützen: Bogen, Pfeil und Zugarm */
+  bow?: ArcherModel;
 }
 
 const SKIN = '#F1D2B0';
 const headGeo = new SphereGeometry(0.085, 8, 6);
+
+/** Eigene Truppen im Kampf: roter Waffenrock wie zu Hause, Ausrüstung je Rang */
+export function makeTroop(kind: TroopKind, rank: number): SiteFigure {
+  if (kind === 'bogner') {
+    const m = makeArcher();
+    showArcherRank(m, rank);
+    return { root: m.root, body: m.body, bow: m };
+  }
+  const m = makeSoldier();
+  showRank(m, rank);
+  return { root: m.root, body: m.body, arm: m.arm };
+}
 
 /** Krieger: Waffenrock in der Farbe des Dorfes, Schwert und Schild */
 function warrior(color: string): SiteFigure {
   const m = makeSoldier();
   showRank(m, 1);
   recolor(m.root, [['#8E2F2F', color]]);
-  return { root: m.root, body: m.body };
+  return { root: m.root, body: m.body, arm: m.arm };
 }
 
 /** Jarl: größer, mit Pelzumhang, rotem Bart und goldenem Reif auf dem Helm */
@@ -280,29 +295,14 @@ function jarl(color: string): SiteFigure {
   m.body.add(part(cyl(0.1, 0.1, 0.035, 10), '#E8C547', 0, 0.405, 0));
   m.body.add(part(box(0.11, 0.09, 0.05), '#B5652E', 0, 0.3, 0.075));
   m.root.scale.setScalar(1.45);
-  return { root: m.root, body: m.body };
+  return { root: m.root, body: m.body, arm: m.arm };
 }
 
-/** Bogenschütze: Kapuze, Köcher auf dem Rücken, Bogen in der Hand */
+/** Bogenschütze: Waffenrock in der Farbe des Dorfes, Kapuze, Köcher und Bogen */
 function archer(color: string): SiteFigure {
-  const root = new Group();
-  const body = new Group();
-  body.add(part(cyl(0.07, 0.11, 0.28, 7), color, 0, 0.14, 0));
-  body.add(part(box(0.16, 0.03, 0.17), '#4A3524', 0, 0.12, 0));
-  body.add(part(headGeo, SKIN, 0, 0.36, 0));
-  body.add(part(cone(0.11, 0.17, 7), '#3F5A35', 0, 0.48, -0.01));
-  const quiver = part(box(0.07, 0.22, 0.07), '#6B4A2F', 0.04, 0.26, -0.1);
-  quiver.rotation.z = 0.3;
-  body.add(quiver);
-  const bow = new Mesh(bowGeo, mat('#7A5233'));
-  bow.castShadow = true;
-  bow.position.set(-0.13, 0.24, 0.05);
-  bow.rotation.set(0, -Math.PI / 2, Math.PI / 2);
-  body.add(bow);
-  body.add(part(box(0.005, 0.34, 0.005), '#E8E0D0', -0.13, 0.24, 0.05));
-  root.add(body);
-  root.scale.setScalar(1.06);
-  return { root, body };
+  const m = makeArcher(color);
+  showArcherRank(m, 1);
+  return { root: m.root, body: m.body, bow: m };
 }
 
 /** Räuber: braune Kapuze, Tuch vor dem Gesicht, Knüppel; der Hauptmann trägt Hut mit Feder und Schwert */
