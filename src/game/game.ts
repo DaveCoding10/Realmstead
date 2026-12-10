@@ -448,6 +448,16 @@ export class Game {
   canBuy(k: TradeKey, lots = 1): boolean {
     return this.marketLevel() > 0 && lots > 0 && this.state.res.gold >= lots && this.state.res[k] + lots * this.rate(k, 'buy') <= this.capacity(k);
   }
+  /** So oft lässt sich gerade höchstens verkaufen (je 1 Gold) */
+  maxSell(k: TradeKey): number {
+    return this.marketLevel() ? Math.floor(this.state.res[k] / this.rate(k, 'sell')) : 0;
+  }
+  /** So oft lässt sich gerade höchstens kaufen: so viel Gold da ist und ins Lager passt */
+  maxBuy(k: TradeKey): number {
+    if (!this.marketLevel()) return 0;
+    const room = Math.floor(Math.max(0, this.capacity(k) - this.state.res[k]) / this.rate(k, 'buy'));
+    return Math.max(0, Math.min(this.state.res.gold, room));
+  }
 
   /** Wer mitisst: Bewohner und Soldaten (Baumeister essen nicht mit) */
   eaters(): number {
@@ -1074,23 +1084,27 @@ export class Game {
     return true;
   }
 
-  /** Am Markt verkaufen: Jedes Mal gibt es 1 Gold */
+  /** Am Markt verkaufen: Jedes Los bringt 1 Gold (die Menge wählt man vorher im Markt) */
   sell(k: TradeKey, lots = 1): boolean {
     if (!this.marketLevel()) return this.toast('Baue zuerst einen Markt.');
     if (!this.canSell(k, lots)) return this.toast(`Dafür hast du nicht genug ${RES_NAMES[k]}.`);
-    this.state.res[k] -= lots * this.rate(k, 'sell');
+    const goods = lots * this.rate(k, 'sell');
+    this.state.res[k] -= goods;
     this.earnGold(lots);
+    this.toast(`Verkauft: ${goods} ${RES_NAMES[k]} für ${lots} Gold.`);
     this.save();
     return true;
   }
 
-  /** Am Markt kaufen: Jedes Mal kostet es 1 Gold */
+  /** Am Markt kaufen: Jedes Los kostet 1 Gold */
   buy(k: TradeKey, lots = 1): boolean {
     if (!this.marketLevel()) return this.toast('Baue zuerst einen Markt.');
     if (lots <= 0 || this.state.res.gold < lots) return this.toast('Dafür hast du nicht genug Gold.');
     if (!this.canBuy(k, lots)) return this.toast(`Dafür ist im Lager kein Platz mehr (${RES_NAMES[k]}).`);
+    const goods = lots * this.rate(k, 'buy');
     this.state.res.gold -= lots;
-    this.state.res[k] += lots * this.rate(k, 'buy');
+    this.state.res[k] += goods;
+    this.toast(`Gekauft: ${goods} ${RES_NAMES[k]} für ${lots} Gold.`);
     this.save();
     return true;
   }

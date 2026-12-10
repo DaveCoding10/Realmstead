@@ -528,10 +528,11 @@ function start(): void {
   });
 
   /* ---------- Antippen, Gesten und Maus ---------- */
-  /** Baum unter einem Bildschirmpunkt, auch wenn nur der kleine Stumpf dort steht */
+  /** Stehender Baum auf dem Feld unter einem Bildschirmpunkt (ein Stumpf zählt nicht), sonst -1 */
   const treeAt = (clientX: number, clientY: number): number => {
     const t = tileAt(clientX, clientY);
-    return t ? world.tiles[t.x][t.z].tree : -1;
+    const tree = t ? world.tiles[t.x][t.z].tree : -1;
+    return tree >= 0 && game.treeAlive(tree) ? tree : -1;
   };
   /** Geröll eines abgebauten Felsens unter einem Bildschirmpunkt, sonst -1 */
   const rubbleAt = (clientX: number, clientY: number): number => {
@@ -804,7 +805,7 @@ function start(): void {
         // Gebäude-Fenster offen: markiert, bis es geschlossen wird
         select(hit, info.buildingId === hit.id ? 0 : SELECT_MS);
       } else {
-        // Baumstumpf und Geröll sind klein: Ein Tippen auf ihr Feld zählt auch
+        // Ein Tippen auf das Feld eines Baumes zählt auch; Geröll ist klein, dort ebenso
         const tree = treeAt(cx, cy);
         const rubble = rubbleAt(cx, cy);
         if (tree >= 0) {
@@ -903,7 +904,7 @@ function start(): void {
       if (!target) {
         const t = tileAt(mouse.x, mouse.y);
         if (t && mode?.kind === 'move' && game.hasPath(t.x, t.z)) target = { kind: 'path', x: t.x, z: t.z };
-        else if (t && !mode && game.isStump(world.tiles[t.x][t.z].tree)) target = { kind: 'tree', index: world.tiles[t.x][t.z].tree };
+        else if (t && !mode && treeAt(mouse.x, mouse.y) >= 0) target = { kind: 'tree', index: world.tiles[t.x][t.z].tree };
         else if (t && !mode && game.isRubble(world.tiles[t.x][t.z].rock)) target = { kind: 'rock', index: world.tiles[t.x][t.z].rock };
       }
       // Im Verschiebemodus lassen sich nur Gebäude und Wege anfassen

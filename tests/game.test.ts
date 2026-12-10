@@ -498,6 +498,29 @@ describe('Markt', () => {
     expect(g.state.res.gold).toBe(5);
   });
 
+  it('der Markt kennt die höchste Menge und handelt sie auf einmal', () => {
+    const g = newGame();
+    expect(g.maxSell('wood')).toBe(0);
+    withMarket(g);
+    const rate = MARKET.sell.wood[0];
+    Object.assign(g.state.res, { wood: 3 * rate + 4, food: 0, gold: 2 });
+    expect(g.maxSell('wood')).toBe(3);
+    expect(g.sell('wood', g.maxSell('wood'))).toBe(true);
+    expect(toasts().at(-1)).toBe(`Verkauft: ${3 * rate} Holz für 3 Gold.`);
+    expect(g.state.res.wood).toBe(4);
+    expect(g.maxSell('wood')).toBe(0);
+    // Kaufen: begrenzt durch Gold …
+    expect(g.maxBuy('food')).toBe(5);
+    // … und durch den Platz im Lager
+    const buy = MARKET.buy.food[0];
+    g.state.res.food = g.capacity('food') - 2 * buy - 1;
+    expect(g.maxBuy('food')).toBe(2);
+    expect(g.sell('wood', g.maxSell('wood') + 1)).toBe(false);
+    expect(g.buy('food', g.maxBuy('food'))).toBe(true);
+    expect(toasts().at(-1)).toBe(`Gekauft: ${2 * buy} Nahrung für 2 Gold.`);
+    expect(g.maxBuy('food')).toBe(0);
+  });
+
   it('eine höhere Stufe hat bessere Kurse', () => {
     const g = newGame();
     const m = withMarket(g);

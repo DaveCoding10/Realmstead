@@ -14,7 +14,8 @@ von oben auf das Dorf.
 ## So funktioniert das Spiel
 
 - **Rohstoffe:** Tippe auf einen Baum (Holz), auf ein goldenes Feld (Nahrung) oder auf einen
-  Felsen im Südosten (Stein, sobald ein Steinbruch steht). Ein freier Bewohner geht hin.
+  Felsen im Südosten (Stein, sobald ein Steinbruch steht). Ein freier Bewohner geht hin. Ein
+  Baumstumpf lässt sich nicht antippen; dort wächst nach einer Weile ein neuer Baum.
 - **Felsen:** Ein Felsen reicht für 5 Gänge und wird dabei kleiner. Danach bleibt Geröll liegen,
   über das man laufen kann. Wer darauf baut oder einen Weg legt, räumt den Platz für immer frei;
   sonst wächst nach 4 Minuten ein neuer Felsen nach.
@@ -89,8 +90,9 @@ von oben auf das Dorf.
 - **Aufwerten:** Tippe im Dorf auf ein Gebäude. Ein Wohnhaus auf Stufe 2 bringt mehr Bewohner,
   ein besseres Feld wächst schneller, Sägewerk, Brunnen, Mühle und Steinbruch werden stärker.
 - **Markt und Gold:** Ab Level 4 gibt es den Markt. Tippe darauf und tausche Holz, Nahrung und
-  Stein gegen Gold oder Gold gegen Waren. Kurz tippen handelt einmal, gedrückt halten immer
-  weiter. Ist das Lager voll, verkauft der Markt den Überschuss von selbst, statt dass er verloren
+  Stein gegen Gold oder Gold gegen Waren. Tippe auf einen Preis, wähle mit den Pfeilen ◀ ▶ die
+  Menge (gedrückt halten zählt schneller) und bestätige mit „Verkaufen“ oder „Kaufen“. Erst dann
+  wird gehandelt. Ist das Lager voll, verkauft der Markt den Überschuss von selbst, statt dass er verloren
   geht. Gold brauchst du für die großen Aufwertungen ab Level 6 und für die Kaserne.
   Ein ausgebauter Markt zahlt bessere Preise.
 - **Wegfindung:** Bewohner laufen um Häuser, Bäume und Wasser herum und nehmen gern die Wege,

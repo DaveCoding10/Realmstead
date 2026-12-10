@@ -215,8 +215,8 @@ export class GameView {
       this.scene.add(tree);
       const stump = makeStump();
       this.place(stump, t.x, t.z);
+      // Ein Stumpf ist nur Deko: antippen lässt er sich nicht, bis wieder ein Baum dasteht
       stump.visible = false;
-      this.setPick(stump, { kind: 'tree', index });
       this.scene.add(stump);
       this.trees.push({ tree, stump });
     });
