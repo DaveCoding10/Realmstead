@@ -87,7 +87,44 @@ export interface Stats {
   recruited: number;
   /** Übungen auf dem Übungsplatz */
   drill: number;
+  /** Losgeschickte Kundschafter */
+  scouts: number;
   built: Partial<Record<BuildingType, number>>;
+}
+
+/**
+ * Erkundeter Streifen auf der Weltkarte: alles, was höchstens r vom Weg (x1, z1) → (x2, z2)
+ * entfernt liegt. Ein Kreis hat gleiche Anfangs- und Endpunkte.
+ */
+export type Strip = [x1: number, z1: number, x2: number, z2: number, r: number];
+
+/** Ein Kundschafter unterwegs auf der Weltkarte */
+export interface ScoutTrip {
+  /** Ziel */
+  x: number;
+  z: number;
+  /** Aufbruch (Millisekunden seit 1970), damit er auch bei geschlossener App weiterläuft */
+  start: number;
+  /** Dauer des Hinwegs in Millisekunden; der Rückweg dauert genauso lange */
+  out: number;
+  /** Was er gesehen hat, steht schon in MapState.seen */
+  seen: boolean;
+  /** Fundorte, deren Schätze er mit nach Hause bringt */
+  carry: string[];
+}
+
+/** Stand der Weltkarte */
+export interface MapState {
+  /** Wurde die Weltkarte schon einmal geöffnet? */
+  opened: boolean;
+  /** Erkundete Gebiete (ohne die Umgebung von Eichenau, die man immer sieht) */
+  seen: Strip[];
+  /** Entdeckte Orte (Schlüssel aus PLACES, ohne Eichenau) */
+  known: string[];
+  /** Fundorte, deren Schatz schon zu Hause ist */
+  looted: string[];
+  /** Der Kundschafter, solange er unterwegs ist */
+  scout: ScoutTrip | null;
 }
 
 /** Alles, was gespeichert wird */
@@ -100,6 +137,8 @@ export interface GameState {
   buildings: BuildingData[];
   /** Soldaten der Kaserne */
   army: SoldierData[];
+  /** Weltkarte: erkundete Gebiete, entdeckte Orte und der Kundschafter */
+  map: MapState;
   paths: [number, number][];
   trees: Record<number, TreeState>;
   rocks: Record<number, RockState>;
@@ -181,4 +220,8 @@ export type GameEvent =
   | { type: 'villagerRemoved'; id: number }
   /** Ein Soldat hat einen höheren Rang erreicht */
   | { type: 'soldierPromoted'; villager: Villager }
+  /** Auf der Weltkarte wurde ein Ort entdeckt */
+  | { type: 'placeFound'; id: string }
+  /** Der Kundschafter ist aufgebrochen oder zurückgekehrt */
+  | { type: 'scoutChanged' }
   | { type: 'reset' };

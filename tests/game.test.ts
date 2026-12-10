@@ -1,10 +1,38 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ARMY, BAKERY, BUILDINGS, DEMOLISH, EFFECTS, FOOD, IDLE, LEGACY_SAVE_KEY, LIMITS, MARKET, QUESTS, QUEST_INSERTS, QUEST_VERSION, RANKS, SAVE_KEY, START_RESOURCES, TIMING, TRADE_GOODS, XP_LEVELS, YIELD, limitFor, villagerTotal } from '../src/game/config';
+import {
+  ARMY,
+  BAKERY,
+  BUILDINGS,
+  DEMOLISH,
+  EFFECTS,
+  FOOD,
+  IDLE,
+  LEGACY_SAVE_KEY,
+  LIMITS,
+  MARKET,
+  PLACES,
+  QUESTS,
+  QUEST_INSERTS,
+  QUEST_VERSION,
+  RANKS,
+  SAVE_KEY,
+  SCOUT,
+  START_RESOURCES,
+  TIMING,
+  TRADE_GOODS,
+  WORLD_MAP,
+  XP_LEVELS,
+  YIELD,
+  limitFor,
+  placeById,
+  villagerTotal,
+} from '../src/game/config';
 import { formatClock, formatDuration } from '../src/game/format';
 import { Game } from '../src/game/game';
 import { mulberry32 } from '../src/game/rng';
 import type { BuildingData, BuildingType, GameEvent, Vec2 } from '../src/game/types';
 import { createWorld, worldToTile, type World } from '../src/game/world';
+import { createWorldMap, polylineDistance, segmentDistance } from '../src/game/worldmap';
 
 /** Speicher im Arbeitsspeicher statt localStorage */
 class MemoryStorage {
@@ -812,7 +840,9 @@ describe('Erfahrung und Aufgaben', () => {
     const levels = QUESTS.filter((q) => q.title.startsWith('Erreiche Level')).map((q) => q.goal);
     expect(levels).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
     expect(new Set(QUESTS.map((q) => q.title)).size).toBe(QUESTS.length);
-    expect(QUESTS.at(-1)?.title).toBe('Erreiche Level 10');
+    // Nach „Erreiche Level 10“ geht es auf der Weltkarte weiter
+    const level10 = QUESTS.findIndex((q) => q.title === 'Erreiche Level 10');
+    expect(QUESTS[level10 + 1].title).toBe('Öffne die Weltkarte');
   });
 
   it('Level-Grenzen steigen und alle Kosten passen ins Lager', () => {
@@ -1706,9 +1736,241 @@ describe('Kaserne und Soldaten', () => {
     expect(load(38).currentQuest()?.title).toBe('Erreiche Level 9');
     expect(load(39).currentQuest()?.title).toBe('Befördere einen Rekruten zum Kämpfer');
     expect(load(40).currentQuest()?.title).toBe('Erreiche Level 10');
-    expect(load(41).currentQuest()).toBeNull();
+    // Wer in 0.0.8 schon alles erfüllt hatte, bekommt die neuen Aufgaben der Weltkarte
+    expect(load(41).currentQuest()?.title).toBe('Öffne die Weltkarte');
     const g = load(36);
     expect(g.state.army).toEqual([]);
     expect(g.state.stats.recruited).toBe(0);
+  });
+});
+
+describe('Weltkarte', () => {
+  /** Spiel auf Level 10 mit genug Proviant */
+  function mapGame(): Game {
+    const g = newGame();
+    g.state.level = WORLD_MAP.level;
+    g.state.xp = XP_LEVELS[WORLD_MAP.level - 1];
+    g.state.res.food = 100;
+    return g;
+  }
+  /** Uhr vorstellen und die Spiellogik einmal laufen lassen */
+  function jump(g: Game, ms: number): void {
+    clock += ms;
+    g.update(0.6);
+  }
+
+  it('öffnet sich erst ab Level 10', () => {
+    const g = newGame();
+    g.state.level = WORLD_MAP.level - 1;
+    expect(g.mapUnlocked()).toBe(false);
+    expect(g.openMap()).toBe(false);
+    expect(toasts().at(-1)).toBe('Die Weltkarte öffnet sich mit Level 10.');
+    expect(g.scoutBlocker()?.short).toBe('ab Level 10');
+    g.state.res.food = 100;
+    expect(g.sendScout(0, 15)).toBe(false);
+    expect(g.state.map.scout).toBeNull();
+    g.state.level = WORLD_MAP.level;
+    expect(g.openMap()).toBe(true);
+    expect(g.state.map.opened).toBe(true);
+  });
+
+  it('rund um Eichenau ist alles bekannt, der Rest liegt im Nebel', () => {
+    const g = mapGame();
+    expect(g.isRevealed(0, 0)).toBe(true);
+    expect(g.isRevealed(0, WORLD_MAP.homeSight - 0.1)).toBe(true);
+    expect(g.isRevealed(0, WORLD_MAP.homeSight + 0.1)).toBe(false);
+    expect(g.isKnown('eichenau')).toBe(true);
+    expect(g.state.map.known).toEqual([]);
+    expect(g.scoutBlocker(2, 2)?.short).toBe('Schon erkundet');
+    expect(g.scoutBlocker(WORLD_MAP.size / 2, 0)?.short).toBe('Zu weit');
+    expect(g.scoutBlocker(0, 15)).toBeNull();
+    g.state.res.food = SCOUT.cost.food! - 1;
+    expect(g.scoutBlocker(0, 15)?.short).toBe('Fehlt: 1 Nahrung');
+  });
+
+  it('der Kundschafter kostet Proviant, läuft hin, schaut sich um und kommt zurück', () => {
+    const g = mapGame();
+    expect(g.sendScout(0, 15)).toBe(true);
+    const t = g.state.map.scout!;
+    expect(g.state.res.food).toBe(100 - SCOUT.cost.food!);
+    expect(g.state.stats.scouts).toBe(1);
+    expect(t.out).toBe(15 * SCOUT.msPerUnit);
+    expect(g.scoutTripMs(0, 15)).toBe(30 * SCOUT.msPerUnit + SCOUT.lookMs);
+    expect(g.scoutRemainingMs()).toBe(g.scoutTripMs(0, 15));
+    expect(g.scoutBlocker(0, -15)?.short).toBe('Unterwegs');
+    expect(g.sendScout(0, -15)).toBe(false);
+
+    jump(g, t.out / 2);
+    expect(g.scoutPhase()).toBe('out');
+    expect(g.scoutPos()!.z).toBeCloseTo(7.5);
+    // Was er unterwegs sieht, ist sofort aufgedeckt
+    expect(g.isRevealed(0, 7 + SCOUT.trailSight - 0.1)).toBe(true);
+    expect(g.isRevealed(0, 12)).toBe(false);
+
+    jump(g, t.out / 2 + SCOUT.lookMs / 2);
+    expect(g.scoutPhase()).toBe('look');
+    expect(g.scoutPos()!.z).toBeCloseTo(15);
+    expect(g.state.map.seen).toEqual([]);
+
+    jump(g, SCOUT.lookMs / 2 + 10);
+    expect(g.scoutPhase()).toBe('back');
+    expect(g.state.map.scout!.seen).toBe(true);
+    expect(g.state.map.seen).toHaveLength(2);
+    expect(g.isRevealed(0, 15 + SCOUT.sight - 0.1)).toBe(true);
+    expect(g.isRevealed(0, 15 + SCOUT.sight + 0.1)).toBe(false);
+
+    jump(g, t.out);
+    expect(g.state.map.scout).toBeNull();
+    expect(g.scoutPhase()).toBe('home');
+    expect(toasts().at(-1)).toBe('Dein Kundschafter ist wieder zu Hause.');
+    // Erkundetes bleibt erkundet
+    expect(g.isRevealed(0, 15)).toBe(true);
+    expect(g.sendScout(0, -15)).toBe(true);
+  });
+
+  it('entdeckt Orte schon unterwegs und bekommt dafür Erfahrung', () => {
+    const g = mapGame();
+    const wolf = placeById('wolfsbau')!;
+    const xp = g.state.xp;
+    // Ziel hinter dem Wolfsbau: Er liegt fast genau auf dem Weg
+    expect(g.sendScout(-9, 13)).toBe(true);
+    const t = g.state.map.scout!;
+    jump(g, t.out * 0.3);
+    expect(g.isKnown(wolf.id)).toBe(false);
+    jump(g, t.out * 0.3);
+    expect(g.scoutPhase()).toBe('out');
+    expect(g.isKnown(wolf.id)).toBe(true);
+    expect(g.state.map.known).toEqual([wolf.id]);
+    expect(g.state.xp).toBe(xp + WORLD_MAP.xpFind);
+    expect(toasts().at(-1)).toBe('Dein Kundschafter hat Wolfsbau entdeckt!');
+    expect(events).toContainEqual({ type: 'placeFound', id: wolf.id });
+    // Kein zweites Mal
+    jump(g, t.out);
+    expect(g.state.map.known).toEqual([wolf.id]);
+  });
+
+  it('bringt den Schatz eines Fundorts erst bei der Rückkehr nach Hause', () => {
+    const g = mapGame();
+    const ruin = placeById('ruine')!;
+    const gold = g.state.res.gold;
+    expect(g.sendScout(ruin.x - 1, ruin.z - 1)).toBe(true);
+    const t = g.state.map.scout!;
+    jump(g, t.out + SCOUT.lookMs + 10);
+    expect(g.isKnown(ruin.id)).toBe(true);
+    expect(g.isCarried(ruin.id)).toBe(true);
+    expect(g.isLooted(ruin.id)).toBe(false);
+    expect(g.state.res.gold).toBe(gold);
+    jump(g, t.out);
+    expect(g.isLooted(ruin.id)).toBe(true);
+    expect(g.state.res.gold).toBe(gold + ruin.loot!.gold!);
+    expect(g.state.stats.gold).toBe(ruin.loot!.gold!);
+    expect(toasts().at(-1)).toBe('Dein Kundschafter ist zurück und bringt 40 Gold mit!');
+    expect(g.state.map.looted).toEqual([ruin.id]);
+  });
+
+  it('nimmt den Schatz eines schon bekannten Fundorts mit, wenn er daran vorbeikommt', () => {
+    const g = mapGame();
+    const ruin = placeById('ruine')!;
+    // Schon entdeckt, aber noch nicht geholt (zum Beispiel aus einem älteren Spielstand)
+    g.state.map.seen.push([ruin.x, ruin.z, ruin.x, ruin.z, 1]);
+    g.state.map.known.push(ruin.id);
+    const gold = g.state.res.gold;
+    // Ziel im Nebel hinter der Ruine: Der Weg führt an ihr vorbei
+    expect(g.sendScout(ruin.x * 1.6, ruin.z * 1.6)).toBe(true);
+    const t = g.state.map.scout!;
+    jump(g, t.out);
+    expect(g.isCarried(ruin.id)).toBe(true);
+    jump(g, t.out + SCOUT.lookMs + 10);
+    expect(g.isLooted(ruin.id)).toBe(true);
+    expect(g.state.res.gold).toBe(gold + ruin.loot!.gold!);
+  });
+
+  it('reist weiter, während das Spiel geschlossen ist', () => {
+    const g = mapGame();
+    const ruin = placeById('ruine')!;
+    g.sendScout(ruin.x, ruin.z - 2);
+    const trip = g.scoutRemainingMs();
+    g.save();
+    clock += trip + 1000;
+    const later = newGame();
+    later.update(0.6);
+    expect(later.state.map.scout).toBeNull();
+    expect(later.isKnown(ruin.id)).toBe(true);
+    expect(later.isLooted(ruin.id)).toBe(true);
+    expect(later.state.map.seen.length).toBeGreaterThan(0);
+  });
+
+  it('übernimmt ältere Spielstände ohne Weltkarte und räumt kaputte Einträge auf', () => {
+    const g = newGame();
+    const old = JSON.parse(JSON.stringify(g.state));
+    delete old.map;
+    delete old.stats.scouts;
+    storage.setItem(SAVE_KEY, JSON.stringify(old));
+    const a = newGame();
+    expect(a.state.map).toEqual({ opened: false, seen: [], known: [], looted: [], scout: null });
+    expect(a.state.stats.scouts).toBe(0);
+
+    old.map = { opened: 1, seen: [[0, 0, 5, 5, 2], [1, 2], 'x', [0, 0, 0, 0, NaN]], known: ['wolfsbau', 'gibtsnicht', 'eichenau', 'wolfsbau'], looted: [3], scout: { x: 1 } };
+    storage.setItem(SAVE_KEY, JSON.stringify(old));
+    const b = newGame();
+    expect(b.state.map).toEqual({ opened: true, seen: [[0, 0, 5, 5, 2]], known: ['wolfsbau'], looted: [], scout: null });
+  });
+
+  it('neue Aufgaben nach „Erreiche Level 10“, auch für Spielstände, die schon alles erfüllt hatten', () => {
+    const level10 = QUESTS.findIndex((q) => q.title === 'Erreiche Level 10');
+    expect(QUESTS[level10 + 1].title).toBe('Öffne die Weltkarte');
+    const g = mapGame();
+    g.state.quest = level10 + 1;
+    g.save();
+    const loaded = newGame();
+    expect(loaded.currentQuest()?.title).toBe('Öffne die Weltkarte');
+    loaded.openMap();
+    run(loaded, 0.6);
+    expect(loaded.currentQuest()?.title).toBe('Schicke einen Kundschafter los');
+    loaded.sendScout(0, 15);
+    run(loaded, 0.6);
+    expect(loaded.currentQuest()?.title).toBe('Entdecke 4 Orte');
+  });
+
+  it('die Orte liegen auf der Karte, und keiner ist schon von Eichenau aus zu sehen', () => {
+    const ids = new Set(PLACES.map((p) => p.id));
+    expect(ids.size).toBe(PLACES.length);
+    expect(PLACES[0].kind).toBe('heimat');
+    for (const p of PLACES.slice(1)) {
+      expect(Math.abs(p.x)).toBeLessThan(WORLD_MAP.size / 2 - SCOUT.margin);
+      expect(Math.abs(p.z)).toBeLessThan(WORLD_MAP.size / 2 - SCOUT.margin);
+      expect(Math.hypot(p.x, p.z)).toBeGreaterThan(WORLD_MAP.homeSight);
+      if (p.kind === 'fundort') expect(p.loot).toBeDefined();
+      else expect(p.power).toBeGreaterThan(0);
+    }
+    expect(PLACES.filter((p) => p.kind === 'volk')).toHaveLength(4);
+    expect(PLACES.filter((p) => p.kind === 'raeuber')).toHaveLength(3);
+  });
+});
+
+describe('Landschaft der Weltkarte', () => {
+  it('ist bei gleichem Startwert immer gleich', () => {
+    expect(createWorldMap()).toEqual(createWorldMap());
+    expect(createWorldMap(7)).not.toEqual(createWorldMap());
+  });
+
+  it('Wälder, Berge, Seen und Fluss lassen die Orte frei', () => {
+    const m = createWorldMap();
+    expect(m.trees.length).toBeGreaterThan(150);
+    expect(m.mountains.length).toBeGreaterThan(10);
+    expect(m.roads.length).toBeGreaterThan(3);
+    for (const p of PLACES) {
+      for (const t of m.trees) expect(Math.hypot(t.x - p.x, t.z - p.z)).toBeGreaterThan(1.5);
+      for (const mo of m.mountains) expect(Math.hypot(mo.x - p.x, mo.z - p.z)).toBeGreaterThan(mo.r + 1.5);
+      for (const l of m.lakes) expect(Math.hypot(l.x - p.x, l.z - p.z)).toBeGreaterThan(Math.max(l.rx, l.rz) + 0.5);
+      expect(polylineDistance(p.x, p.z, m.river)).toBeGreaterThan(1.4);
+    }
+    for (const t of m.trees) expect(polylineDistance(t.x, t.z, m.river)).toBeGreaterThan(0.9);
+  });
+
+  it('Streifen und Abstände', () => {
+    expect(segmentDistance(0, 5, -3, 0, 3, 0)).toBe(5);
+    expect(segmentDistance(5, 0, -3, 0, 3, 0)).toBe(2);
+    expect(segmentDistance(1, 1, 0, 0, 0, 0)).toBeCloseTo(Math.SQRT2);
   });
 });

@@ -57,11 +57,11 @@ function geo<T extends BufferGeometry>(key: string, make: () => T): T {
   return g;
 }
 export const box = (w: number, h: number, d: number) => geo(`b${w},${h},${d}`, () => new BoxGeometry(w, h, d));
-const cyl = (top: number, bottom: number, h: number, seg: number) => geo(`c${top},${bottom},${h},${seg}`, () => new CylinderGeometry(top, bottom, h, seg));
-const cone = (r: number, h: number, seg: number) => geo(`k${r},${h},${seg}`, () => new ConeGeometry(r, h, seg));
-const ico = (r: number) => geo(`i${r}`, () => new IcosahedronGeometry(r, 0));
+export const cyl = (top: number, bottom: number, h: number, seg: number) => geo(`c${top},${bottom},${h},${seg}`, () => new CylinderGeometry(top, bottom, h, seg));
+export const cone = (r: number, h: number, seg: number) => geo(`k${r},${h},${seg}`, () => new ConeGeometry(r, h, seg));
+export const ico = (r: number) => geo(`i${r}`, () => new IcosahedronGeometry(r, 0));
 /** Satteldach: Dreieck, in die Tiefe gezogen */
-const roof = (w: number, h: number, d: number) =>
+export const roof = (w: number, h: number, d: number) =>
   geo(`r${w},${h},${d}`, () => {
     const s = new Shape();
     s.moveTo(-w / 2, 0);

@@ -324,7 +324,7 @@ export class InfoPanel {
     }
     const ground = s.buildings.some((o) => o.type === 'uebungsplatz' && o.done);
     out.push(
-      `<p class="muted">${ground ? `Soldaten üben von selbst auf dem Übungsplatz. Nach ${RANKS[1].drills} Übungen wird ein Rekrut zum Kämpfer, nach ${RANKS[2].drills} zum Veteranen.` : 'Baue einen Übungsplatz, dort lernen deine Soldaten zu kämpfen.'} Soldaten essen mit, arbeiten aber nicht. In den Kampf ziehen sie, sobald es die Weltkarte gibt.</p>`,
+      `<p class="muted">${ground ? `Soldaten üben von selbst auf dem Übungsplatz. Nach ${RANKS[1].drills} Übungen wird ein Rekrut zum Kämpfer, nach ${RANKS[2].drills} zum Veteranen.` : 'Baue einen Übungsplatz, dort lernen deine Soldaten zu kämpfen.'} Soldaten essen mit, arbeiten aber nicht. Auf der Weltkarte siehst du, wie stark deine Armee im Vergleich ist; in den Kampf ziehen sie mit dem nächsten Update.</p>`,
     );
     return out.join('');
   }
