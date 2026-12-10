@@ -24,7 +24,7 @@ import {
   ShapeGeometry,
   SphereGeometry,
 } from 'three';
-import { BUILDINGS } from '../game/config';
+import { BUILDINGS, DRILL_LAYOUT } from '../game/config';
 import type { BuildingType } from '../game/types';
 import type { TreeDef } from '../game/world';
 
@@ -157,6 +157,10 @@ export interface ModelInfo {
   glow?: Object3D;
   /** Oberkante des Schornsteins: Hier steigt Rauch auf, wenn jemand zu Hause ist */
   chimney?: Object3D;
+  /** Übungsplatz: Strohpuppen, die wackeln, wenn ein Soldat zuschlägt (Index wie DRILL_LAYOUT) */
+  dummies?: Object3D[];
+  /** Fahne, die im Wind flattert */
+  flag?: Object3D;
 }
 
 /** Punkt am oberen Ende eines Schornsteins */
@@ -250,7 +254,126 @@ function loaf(x: number, y: number, z: number): Mesh {
   return m;
 }
 
+/** Wehrturm aus Stein mit Zinnen */
+function tower(x: number, z: number, h: number): Group {
+  const g = new Group();
+  g.position.set(x, 0, z);
+  g.add(part(box(0.42, h, 0.42), '#9A948A', 0, h / 2, 0));
+  g.add(part(box(0.5, 0.06, 0.5), '#8A847A', 0, h, 0));
+  for (const [cx, cz] of [[-0.19, -0.19], [0.19, -0.19], [-0.19, 0.19], [0.19, 0.19]]) g.add(part(box(0.1, 0.1, 0.1), '#9A948A', cx, h + 0.08, cz));
+  g.add(part(box(0.06, 0.14, 0.03), '#3B2A1C', 0, h * 0.62, 0.215));
+  return g;
+}
+
+/** Strohpuppe zum Üben: Pfahl, Querbalken als Arme, Körper und Kopf aus Stroh */
+function dummy(x: number, z: number): Group {
+  const g = new Group();
+  g.position.set(x, 0, z);
+  g.add(part(cyl(0.025, 0.03, 0.5, 6), '#6B4A2F', 0, 0.25, 0));
+  g.add(part(box(0.34, 0.035, 0.035), '#6B4A2F', 0, 0.36, 0));
+  const body = part(cyl(0.085, 0.07, 0.22, 7), '#D9C27A', 0, 0.3, 0);
+  g.add(body);
+  g.add(part(ico(0.07), '#E2CD8A', 0, 0.48, 0));
+  g.add(part(box(0.18, 0.04, 0.02), '#8E2F2F', 0, 0.33, 0.075));
+  return g;
+}
+
+/** Waffenständer mit Übungsschwertern und Speeren */
+function weaponRack(x: number, z: number, rot = 0): Group {
+  const g = new Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = rot;
+  g.add(part(box(0.42, 0.035, 0.035), '#6B4A2F', 0, 0.3, 0));
+  for (const px of [-0.19, 0.19]) g.add(part(box(0.035, 0.32, 0.035), '#6B4A2F', px, 0.16, 0));
+  for (const px of [-0.12, -0.04, 0.04, 0.12]) {
+    const w = part(box(0.022, 0.4, 0.022), px < 0 ? '#9A6A3E' : '#C9CDD2', px, 0.22, 0.03);
+    w.rotation.x = -0.18;
+    g.add(w);
+  }
+  return g;
+}
+
+/** Fahnenmast mit großem Banner */
+function banner(info: ModelInfo, x: number, y: number, z: number, color: string): Group {
+  const g = new Group();
+  g.position.set(x, y, z);
+  g.add(part(cyl(0.018, 0.022, 0.7, 5), '#6B4A2F', 0, 0.35, 0));
+  const flag = new Group();
+  flag.position.set(0, 0.6, 0);
+  flag.add(part(box(0.3, 0.18, 0.012), color, 0.16, 0, 0));
+  flag.add(part(box(0.06, 0.06, 0.016), '#E8C547', 0.16, 0, 0));
+  g.add(flag);
+  info.flag = flag;
+  return g;
+}
+
 const MAKERS: Partial<Record<BuildingType, Maker>> = {
+  kaserne(info, level) {
+    const g = new Group();
+    // Hof aus gestampfter Erde, Eingang nach vorne (+z)
+    g.add(part(box(1.86, 0.04, 1.86), '#9C8A70', 0, 0.02, 0));
+    // Lange Halle an der Rückseite: unten Stein, oben Fachwerk, Schieferdach
+    g.add(part(box(1.4, 0.24, 0.72), '#9A948A', 0.08, 0.12, -0.5));
+    g.add(part(box(1.36, 0.32, 0.68), '#D8C3A0', 0.08, 0.4, -0.5));
+    for (const x of [-0.58, -0.2, 0.2, 0.74]) g.add(part(box(0.04, 0.32, 0.7), '#6B4A2F', x, 0.4, -0.5));
+    const rf = part(roof(0.86, 0.38, 1.52), '#5E5A7A', 0.08, 0.56, -0.5);
+    rf.rotation.y = Math.PI / 2;
+    g.add(rf);
+    // Tor und Fenster zur Hofseite
+    g.add(part(box(0.24, 0.34, 0.03), '#5B3A22', 0.08, 0.17, -0.13));
+    g.add(part(box(0.28, 0.04, 0.04), '#6B4A2F', 0.08, 0.36, -0.12));
+    for (const x of [-0.38, 0.5]) g.add(part(box(0.14, 0.1, 0.03), '#3B2A1C', x, 0.44, -0.145));
+    // Schild über dem Tor
+    g.add(part(cyl(0.07, 0.07, 0.025, 8), '#8E2F2F', 0.08, 0.5, -0.13).rotateX(Math.PI / 2));
+    // Wehrturm hinten links mit Banner
+    g.add(tower(-0.66, -0.62, 1.0));
+    g.add(banner(info, -0.66, 1.06, -0.62, '#8E2F2F'));
+    // Im Hof: Waffenständer und Fässer
+    g.add(weaponRack(0.55, 0.45, -Math.PI / 2));
+    g.add(part(cyl(0.09, 0.09, 0.2, 8), '#8B5A35', -0.62, 0.12, 0.62));
+    g.add(part(cyl(0.09, 0.09, 0.2, 8), '#8B5A35', -0.42, 0.12, 0.7));
+    // Stufe 2: zweiter Turm; Stufe 3: Feuerbecken am Eingang
+    if (level >= 2) g.add(tower(0.78, -0.62, 0.84));
+    if (level >= 3) {
+      for (const x of [-0.82, 0.82]) {
+        g.add(part(cyl(0.025, 0.03, 0.34, 6), '#4B4B50', x, 0.17, 0.82));
+        g.add(part(cyl(0.08, 0.05, 0.07, 8), '#4B4B50', x, 0.37, 0.82));
+        const fire = part(cone(0.06, 0.12, 6), glowMat, x, 0.45, 0.82);
+        fire.castShadow = false;
+        g.add(fire);
+      }
+    }
+    return g;
+  },
+  uebungsplatz(info, level) {
+    const g = new Group();
+    // Sandplatz mit niedrigen Pfosten an den Ecken
+    const sand = part(box(1.86, 0.04, 1.86), '#D2BC8C', 0, 0.02, 0);
+    sand.castShadow = false;
+    g.add(sand);
+    for (const [x, z] of [[-0.88, -0.88], [0.88, -0.88], [-0.88, 0.88], [0.88, 0.88]]) g.add(part(box(0.06, 0.22, 0.06), '#7A5233', x, 0.11, z));
+    // Hinten ein Zaun, davor die Strohpuppen (an den Stellen aus DRILL_LAYOUT)
+    g.add(part(box(1.76, 0.03, 0.03), '#8B5E3C', 0, 0.16, -0.88));
+    for (const x of [-0.44, 0, 0.44]) g.add(part(box(0.05, 0.2, 0.05), '#7A5233', x, 0.1, -0.88));
+    const dummies = [0, 1].map((i) => dummy(DRILL_LAYOUT[i].face[0], DRILL_LAYOUT[i].face[1]));
+    for (const d of dummies) g.add(d);
+    info.dummies = dummies;
+    // Waffenständer an der Seite
+    g.add(weaponRack(-0.82, 0.2, Math.PI / 2));
+    // Stufe 2: Kampfkreis aus Steinen, in dem zwei gegeneinander üben
+    if (level >= 2) {
+      const cx = (DRILL_LAYOUT[2].at[0] + DRILL_LAYOUT[3].at[0]) / 2;
+      const cz = (DRILL_LAYOUT[2].at[1] + DRILL_LAYOUT[3].at[1]) / 2;
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const st = part(ico(0.045), '#9A948A', cx + Math.cos(a) * 0.62, 0.04, cz + Math.sin(a) * 0.3);
+        st.scale.y = 0.6;
+        g.add(st);
+      }
+      g.add(pennant(level, 0.82, -0.7));
+    }
+    return g;
+  },
   baeckerei(info, level) {
     const g = new Group();
     // Haus mit Fachwerk, Tür nach vorne (+z)
@@ -555,7 +678,7 @@ export function makeBuilding(type: BuildingType, level = 1): { model: Group; inf
 }
 
 /** Höhe des Baugerüsts je Gebäude; beim Aufwerten etwas höher, weil das Gebäude wächst */
-const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0 };
+const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0, kaserne: 1.15, uebungsplatz: 0.5 };
 const SCAFFOLD_UPGRADE_EXTRA: Partial<Record<BuildingType, number>> = { haus: 0.4, feld: 0.15 };
 const scaffoldMat = new LineBasicMaterial({ color: '#4A3524' });
 
@@ -642,4 +765,60 @@ export function makeBuilder(): { root: Group; body: Group; arm: Group; plank: Me
   root.add(body);
   root.scale.setScalar(1.06);
   return { root, body, arm, plank };
+}
+
+/** Teile eines Soldaten, die sich je nach Rang zeigen */
+export interface SoldierModel {
+  root: Group;
+  body: Group;
+  /** Schwertarm, dreht sich an der Schulter */
+  arm: Group;
+  /** Übungsschwert aus Holz (Rekrut) und echtes Schwert (ab Kämpfer) */
+  woodBlade: Mesh;
+  steelBlade: Mesh;
+  /** Schild am linken Arm (ab Kämpfer) */
+  shield: Group;
+  /** Roter Helmbusch (Veteran) */
+  plume: Mesh;
+}
+
+/**
+ * Soldat: roter Waffenrock, Helm aus Eisen, Schwert am rechten Arm.
+ * Rekruten üben mit Holzschwertern, Kämpfer tragen Schwert und Schild, Veteranen einen Helmbusch.
+ */
+export function makeSoldier(): SoldierModel {
+  const root = new Group();
+  const body = new Group();
+  body.add(part(cyl(0.075, 0.115, 0.28, 7), '#8E2F2F', 0, 0.14, 0));
+  body.add(part(box(0.16, 0.03, 0.17), '#4A3524', 0, 0.12, 0));
+  body.add(part(geo('head', () => new SphereGeometry(0.085, 8, 6)), '#F1D2B0', 0, 0.36, 0));
+  body.add(part(geo('helmet', () => new SphereGeometry(0.095, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2)), '#8C9096', 0, 0.38, 0));
+  body.add(part(box(0.02, 0.07, 0.03), '#8C9096', 0, 0.36, 0.085));
+  const plume = part(box(0.03, 0.065, 0.15), '#C0392B', 0, 0.49, -0.02);
+  body.add(plume);
+  const arm = new Group();
+  arm.position.set(0.1, 0.26, 0);
+  arm.add(part(box(0.045, 0.14, 0.045), '#8E2F2F', 0, -0.06, 0));
+  arm.add(part(box(0.08, 0.025, 0.03), '#6B4A2F', 0, -0.14, 0.02));
+  const woodBlade = part(box(0.026, 0.026, 0.26), '#9A6A3E', 0, -0.14, 0.15);
+  const steelBlade = part(box(0.022, 0.03, 0.28), '#C9CDD2', 0, -0.14, 0.16);
+  arm.add(woodBlade, steelBlade);
+  body.add(arm);
+  const shield = new Group();
+  shield.position.set(-0.12, 0.2, 0.05);
+  shield.add(part(cyl(0.085, 0.085, 0.025, 9), '#6B4A2F', 0, 0, 0).rotateZ(Math.PI / 2));
+  shield.add(part(cyl(0.03, 0.03, 0.03, 6), '#8C9096', -0.012, 0, 0).rotateZ(Math.PI / 2));
+  body.add(shield);
+  root.add(body);
+  root.scale.setScalar(1.06);
+  showRank({ root, body, arm, woodBlade, steelBlade, shield, plume }, 0);
+  return { root, body, arm, woodBlade, steelBlade, shield, plume };
+}
+
+/** Ausrüstung je Rang: 0 Rekrut, 1 Kämpfer, 2 Veteran */
+export function showRank(m: SoldierModel, rank: number): void {
+  m.woodBlade.visible = rank < 1;
+  m.steelBlade.visible = rank >= 1;
+  m.shield.visible = rank >= 1;
+  m.plume.visible = rank >= 2;
 }

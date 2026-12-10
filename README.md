@@ -24,6 +24,19 @@ schaut immer schräg von oben auf das Dorf.
   Bewohner holt es ab. Gebacken wird nur, wenn danach noch 10 Nahrung im Lager bleiben.
 - **Schmiede** (ab Level 6): Werkzeuge lassen Bewohner 15 % schneller arbeiten und Baumeister
   15 % schneller bauen (Stufe 2: 30 %).
+- **Kaserne** (ab Level 8): Im Fenster der Kaserne „Soldat ausbilden“ tippen. Ein freier
+  Bewohner geht zur Kaserne und ist nach 1:30 Minuten ein Rekrut (Stufe 2: 1:10, Stufe 3: 0:50).
+  Die Ausrüstung kostet 20 Holz, 10 Stein und 5 Gold. Es wird immer nur einer gleichzeitig
+  ausgebildet, 2 Bewohner arbeiten immer weiter. Platz ist für 4 Soldaten (Stufe 2: 8,
+  Stufe 3: 12). Soldaten zählen weiter als Bewohner und essen mit, arbeiten aber nicht.
+  „Soldat entlassen“ macht den Soldaten mit den wenigsten Übungen wieder zum Bewohner seines
+  Hauses. Die Kaserne lässt sich erst abreißen, wenn niemand mehr darin wohnt.
+- **Übungsplatz** (ab Level 8, braucht eine Kaserne, höchstens 2): Soldaten gehen von selbst
+  dorthin, schlagen auf Strohpuppen ein (ab Stufe 2 kämpfen zusätzlich zwei gegeneinander) und
+  ruhen sich danach kurz aus. Eine Übung dauert 30 Sekunden (Stufe 2: 20). Nach 5 Übungen wird
+  ein Rekrut zum Kämpfer (mit Schwert und Schild), nach 15 zum Veteranen (mit Helmbusch).
+  Veteranen haben ausgelernt. Die **Kampfkraft** zählt Rekruten einfach, Kämpfer doppelt und
+  Veteranen dreifach. Angriffe kommen mit der Weltkarte in einer späteren Version.
 - **Lager:** Von jedem Rohstoff passt nur so viel hinein, wie das Lager fasst (Stufe 1: 150).
   Werte das Lager auf, um mehr zu horten (bis 1200).
 - **Aufwerten:** Tippe im Dorf auf ein Gebäude. Ein Wohnhaus auf Stufe 2 bringt mehr Bewohner,
@@ -31,7 +44,7 @@ schaut immer schräg von oben auf das Dorf.
 - **Markt und Gold:** Ab Level 4 gibt es den Markt. Tippe darauf und tausche Holz, Nahrung und
   Stein gegen Gold oder Gold gegen Waren. Kurz tippen handelt einmal, gedrückt halten immer
   weiter. Ist das Lager voll, verkauft der Markt den Überschuss von selbst, statt dass er verloren
-  geht. Gold brauchst du für die großen Aufwertungen ab Level 6 (und später für die Kaserne).
+  geht. Gold brauchst du für die großen Aufwertungen ab Level 6 und für die Kaserne.
   Ein ausgebauter Markt zahlt bessere Preise.
 - **Wegfindung:** Bewohner laufen um Häuser, Bäume und Wasser herum und nehmen gern die Wege,
   weil sie dort schneller sind. Wer nichts zu tun hat, spaziert gemütlich über die Wege des
@@ -66,7 +79,7 @@ schaut immer schräg von oben auf das Dorf.
   die Taste R) dreht ein Gebäude um eine Vierteldrehung. Die Tür zeigt dann in eine andere
   Richtung, und die Bewohner stehen vor der neuen Tür.
 - **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
-- **Level und Aufgaben:** 41 Aufgaben führen bis Level 10. Erfahrung gibt es vor allem für
+- **Level und Aufgaben:** 46 Aufgaben führen bis Level 10. Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
 
 Ziel ist eine App für iPhone (und Android). Bis dahin läuft das Spiel im Browser.
@@ -146,6 +159,8 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Backen: Getreide, Brot, Backzeit | `BAKERY` |
 | Ertrag pro Arbeit und Erfahrung pro Arbeit | `YIELD` |
 | Verbrauch an Nahrung, Hunger, Fortziehen und Rückkehr | `FOOD` |
+| Kaserne und Übungsplatz: Platz, Ausbildung, Übungen | `ARMY` |
+| Ränge der Soldaten und ihre Kampfkraft | `RANKS` |
 | Aufgaben bis Level 10 | `QUESTS` |
 
 Nach einer Änderung `npm test` laufen lassen. Ein Test prüft zum Beispiel, dass jede Aufgabe
@@ -183,7 +198,8 @@ richtige Aufgabe zeigen.
 - [x] Markt und Gold: handeln, Überschuss verkaufen, Gold für große Aufwertungen
 - [x] Bäckerei und Schmiede, Felsen abbauen, Hunger vertreibt Bewohner, Verschieben mit Abstellen
 - [x] Höchstzahl an Häusern und Feldern je Level, Bewohner zu Hause, Abreißen
+- [x] Kaserne und Übungsplätze: Bewohner werden Soldaten, üben und werden befördert
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik
-- [ ] Weltkarte mit computergesteuerten Völkern, Kaserne und Angriffe
+- [ ] Weltkarte mit computergesteuerten Völkern und Angriffe
 - [ ] iPhone-App mit Capacitor, Speichern in der Cloud

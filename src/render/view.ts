@@ -33,6 +33,7 @@ import {
   makeRubble,
   makeScaffold,
   makeSite,
+  makeSoldier,
   makeStump,
   makeTree,
   makeVillager,
@@ -41,7 +42,9 @@ import {
   dustMaterial,
   smokeGeometry,
   smokeMaterial,
+  showRank,
   type ModelInfo,
+  type SoldierModel,
 } from './models';
 
 export type PickResult = { kind: 'tree'; index: number } | { kind: 'building'; id: number } | { kind: 'rock'; index: number };
@@ -75,6 +78,8 @@ interface WalkerView {
   arm: Group | null;
   plank: Mesh | null;
   lastPhase: number;
+  /** Nur Soldaten: Ausrüstung je Rang */
+  soldier?: SoldierModel;
 }
 interface Chip {
   mesh: Mesh;
@@ -90,6 +95,10 @@ const CROP_GREEN = new Color(COLORS.cropGreen);
 const CROP_GOLD = new Color(COLORS.cropGold);
 /** Dauer eines Hammerschlags */
 const HAMMER_MS = 720;
+/** Dauer eines Schwerthiebs beim Üben */
+const SWING_MS = 900;
+/** Ab diesem Anteil des Hiebs schlägt das Schwert zu */
+const STRIKE_AT = 0.62;
 const CHIP_LIFE = 0.45;
 /** Alle so viele Sekunden ein Rauchwölkchen, wenn jemand zu Hause ist */
 const SMOKE_EVERY = 0.7;
@@ -121,6 +130,7 @@ export class GameView {
   /* Holzspäne beim Hämmern */
   private readonly chips: Chip[] = [];
   private readonly chipMat = mat(COLORS.chip);
+  private readonly sparkMat = mat('#E8C547');
   private readonly tmp = new Vector3();
   /** Zeit seit dem letzten Rauchwölkchen, je Wohnhaus */
   private readonly smokeTimers = new Map<number, number>();
@@ -203,9 +213,7 @@ export class GameView {
   private buildDynamic(): void {
     for (const [x, z] of this.game.state.paths) this.addPath(x, z);
     for (const b of this.game.state.buildings) this.addBuilding(b);
-    for (const v of this.game.villagers) this.addWalker(v);
-    for (const v of this.game.builders) this.addWalker(v);
-    for (const v of this.game.leavers) this.addWalker(v);
+    for (const v of this.allWalkers()) this.addWalker(v);
     this.trees.forEach((_, i) => this.applyTree(i));
     this.rocks.forEach((_, i) => this.applyRock(i));
   }
@@ -259,6 +267,9 @@ export class GameView {
         break;
       case 'villagerRemoved':
         this.removeWalker(e.id);
+        break;
+      case 'soldierPromoted':
+        this.promote(e.villager);
         break;
       case 'reset':
         this.clearDynamic();
@@ -394,9 +405,20 @@ export class GameView {
     if (this.marks(b.id)) this.applyMarks();
   }
 
+  /** Alle Figuren, die die Spiellogik gerade bewegt */
+  private allWalkers(): Villager[] {
+    const g = this.game;
+    return [...g.villagers, ...g.builders, ...g.leavers, ...g.soldiers, ...g.recruits];
+  }
+
   private addWalker(v: Villager): void {
     if (this.walkers.has(v.id)) return;
-    if (v.role === 'builder') {
+    if (v.role === 'soldier') {
+      const soldier = makeSoldier();
+      showRank(soldier, v.rank ?? 0);
+      this.dynamic.add(soldier.root);
+      this.walkers.set(v.id, { root: soldier.root, body: soldier.body, arm: soldier.arm, plank: null, lastPhase: 0, soldier });
+    } else if (v.role === 'builder') {
       const { root, body, arm, plank } = makeBuilder();
       this.dynamic.add(root);
       this.walkers.set(v.id, { root, body, arm, plank, lastPhase: 0 });
@@ -404,6 +426,20 @@ export class GameView {
       const { root, body } = makeVillager(v.id);
       this.dynamic.add(root);
       this.walkers.set(v.id, { root, body, arm: null, plank: null, lastPhase: 0 });
+    }
+  }
+
+  /** Soldat befördert: neue Ausrüstung und ein paar goldene Funken */
+  private promote(v: Villager): void {
+    const view = this.walkers.get(v.id);
+    if (!view?.soldier) return;
+    showRank(view.soldier, v.rank ?? 0);
+    for (let i = 0; i < 10; i++) {
+      const mesh = new Mesh(box(0.03, 0.03, 0.03), this.sparkMat);
+      mesh.position.set(v.pos.x, 0.45, v.pos.z);
+      this.scene.add(mesh);
+      const a = (i / 10) * Math.PI * 2;
+      this.chips.push({ mesh, vel: new Vector3(Math.cos(a) * 0.7, 1.6 + Math.random() * 0.6, Math.sin(a) * 0.7), age: 0, life: 0.8 });
     }
   }
 
@@ -425,6 +461,8 @@ export class GameView {
         continue;
       }
       if (v.info.spin) v.info.spin.rotation.z -= dt * (v.info.spinSpeed ?? 1);
+      if (v.info.flag) v.info.flag.rotation.y = Math.sin(now / 420 + b.id) * 0.35;
+      if (v.info.dummies) this.wobbleDummies(b, v.info.dummies, now);
       if (v.info.bread) {
         // Bäckerei: Glut beim Backen, Brot auf der Ablage, wenn es fertig ist
         const ready = this.game.breadReady(b, now);
@@ -444,9 +482,7 @@ export class GameView {
         }
       }
     }
-    for (const v of this.game.villagers) this.updateWalker(v, now);
-    for (const v of this.game.builders) this.updateWalker(v, now);
-    for (const v of this.game.leavers) this.updateWalker(v, now);
+    for (const v of this.allWalkers()) this.updateWalker(v, now);
     this.updateChips(dt);
     if (this.selFrame.visible) (this.selFrame.material as MeshBasicMaterial).opacity = 0.75 + 0.25 * Math.sin(now / 160);
   }
@@ -459,6 +495,10 @@ export class GameView {
     view.root.rotation.y = v.heading;
     view.body.position.y = v.walking ? Math.abs(Math.sin(now / 90)) * 0.05 : 0;
     const working = this.game.isWorking(v);
+    if (view.soldier) {
+      this.animateSoldier(v, view, working, now);
+      return;
+    }
     if (!view.arm) {
       view.body.rotation.x = working ? Math.sin(now / 70) * 0.25 : 0;
       return;
@@ -477,6 +517,31 @@ export class GameView {
       view.body.rotation.x = 0;
       view.lastPhase = 0;
     }
+  }
+
+  /** Soldat: beim Üben ausholen und zuschlagen, sonst das Schwert locker halten */
+  private animateSoldier(v: Villager, view: WalkerView, working: boolean, now: number): void {
+    const arm = view.arm!;
+    if (working && v.task?.type === 'drill') {
+      const p = swingPhase(v, now);
+      // Langsam ausholen, schnell zuschlagen
+      arm.rotation.x = p < STRIKE_AT ? -0.8 - 1.9 * Math.sin((p / STRIKE_AT) * (Math.PI / 2)) : -2.7 + 2.1 * ((p - STRIKE_AT) / (1 - STRIKE_AT));
+      view.body.rotation.x = p < STRIKE_AT ? -0.05 : 0.14;
+      view.lastPhase = p;
+    } else {
+      arm.rotation.x = v.walking ? -0.3 + Math.sin(now / 90) * 0.3 : -0.35;
+      view.body.rotation.x = 0;
+      view.lastPhase = 0;
+    }
+  }
+
+  /** Strohpuppen wackeln, wenn ein Soldat sie trifft */
+  private wobbleDummies(b: BuildingData, dummies: Object3D[], now: number): void {
+    dummies.forEach((d, spot) => {
+      const v = this.game.soldiers.find((s) => s.task?.type === 'drill' && s.task.building === b.id && s.task.spot === spot && this.game.isWorking(s));
+      const p = v ? swingPhase(v, now) : 0;
+      d.rotation.x = p >= STRIKE_AT ? -0.3 * Math.sin(((p - STRIKE_AT) / (1 - STRIKE_AT)) * Math.PI) : 0;
+    });
   }
 
   /** Rauch aus dem Schornstein, solange jemand zu Hause ist */
@@ -731,6 +796,12 @@ export class GameView {
 
 /** Vierteldrehungen im Uhrzeigersinn (von oben gesehen) als Winkel um die Hochachse */
 const rotY = (rot: number): number => (-rot * Math.PI) / 2;
+
+/** 0…1 innerhalb eines Schwerthiebs; zwei Soldaten im Kampfkreis schlagen abwechselnd */
+function swingPhase(v: Villager, now: number): number {
+  const offset = v.task?.type === 'drill' ? v.task.spot * (SWING_MS / 2) : 0;
+  return ((now + offset) % SWING_MS) / SWING_MS;
+}
 
 function isShown(o: Object3D | null): boolean {
   while (o) {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BAKERY, BUILDINGS, DEMOLISH, EFFECTS, FOOD, IDLE, LEGACY_SAVE_KEY, LIMITS, MARKET, QUESTS, QUEST_INSERTS, QUEST_VERSION, SAVE_KEY, START_RESOURCES, TIMING, TRADE_GOODS, XP_LEVELS, YIELD, limitFor, villagerTotal } from '../src/game/config';
+import { ARMY, BAKERY, BUILDINGS, DEMOLISH, EFFECTS, FOOD, IDLE, LEGACY_SAVE_KEY, LIMITS, MARKET, QUESTS, QUEST_INSERTS, QUEST_VERSION, RANKS, SAVE_KEY, START_RESOURCES, TIMING, TRADE_GOODS, XP_LEVELS, YIELD, limitFor, villagerTotal } from '../src/game/config';
 import { formatClock, formatDuration } from '../src/game/format';
 import { Game } from '../src/game/game';
 import { mulberry32 } from '../src/game/rng';
@@ -1433,5 +1433,282 @@ describe('Zu Hause', () => {
     expect(v.inside).toBe(true);
     const door = g.centerOf(house);
     expect(Math.hypot(v.pos.x - door.x, v.pos.z - door.z)).toBeLessThan(1.6);
+  });
+});
+
+describe('Kaserne und Soldaten', () => {
+  /** Kaserne fertig, genug Rohstoffe; optional mit Übungsplatz */
+  function army(g: Game, ground = false): { k: BuildingData; u?: BuildingData } {
+    const k = addDone(g, 'kaserne');
+    const u = ground ? addDone(g, 'uebungsplatz') : undefined;
+    return { k, u };
+  }
+  /** Ausbildung sofort beenden */
+  function train(g: Game, k: BuildingData): void {
+    expect(g.trainSoldier(k.id)).toBe(true);
+    k.training!.start -= 1e9;
+    run(g, 0.1);
+    expect(k.training).toBeUndefined();
+  }
+
+  it('Kaserne ab Level 8, Übungsplatz braucht eine Kaserne, höchstens zwei Übungsplätze', () => {
+    const g = newGame();
+    g.state.level = 7;
+    expect(g.buildBlocker('kaserne')?.short).toBe('ab Level 8');
+    g.state.level = 8;
+    expect(g.buildBlocker('uebungsplatz')?.short).toBe('Braucht Kaserne');
+    addDone(g, 'kaserne');
+    expect(g.buildBlocker('kaserne')?.short).toBe('Schon vorhanden');
+    expect(g.buildBlocker('uebungsplatz')).toBeNull();
+    addDone(g, 'uebungsplatz');
+    addDone(g, 'uebungsplatz');
+    expect(g.buildBlocker('uebungsplatz')?.short).toBe('Höchstzahl erreicht');
+    expect(g.buildBlocker('uebungsplatz')?.long).toBe('Übungsplätze: Davon kannst du nur 2 bauen. Werte sie stattdessen auf.');
+  });
+
+  it('ein Bewohner geht zur Kaserne und kommt nach der Ausbildung als Soldat heraus', () => {
+    const g = newGame();
+    const { k } = army(g);
+    const res = { ...g.state.res };
+    const total = villagerTotal(g.state);
+    expect(g.villagers).toHaveLength(4);
+    expect(g.trainSoldier(k.id)).toBe(true);
+    expect(g.state.res.wood).toBe(res.wood - ARMY.cost.wood!);
+    expect(g.state.res.gold).toBe(res.gold - ARMY.cost.gold!);
+    expect(g.villagers).toHaveLength(3);
+    expect(g.recruits).toHaveLength(1);
+    expect(k.training).toBeDefined();
+    // Nur einer gleichzeitig
+    expect(g.trainBlocker(k)?.short).toBe('Ausbildung läuft');
+    // Er läuft zur Kaserne und verschwindet dort
+    run(g, 20);
+    expect(g.recruits).toHaveLength(0);
+    expect(events.some((e) => e.type === 'villagerRemoved')).toBe(true);
+    expect(g.trainProgress(k)).toBeGreaterThan(0);
+    run(g, ARMY.trainMs[0] / 1000 - 19);
+    expect(k.training).toBeUndefined();
+    expect(g.soldiers).toHaveLength(1);
+    expect(g.state.army).toHaveLength(1);
+    expect(g.state.stats.recruited).toBe(1);
+    expect(g.soldiers[0].role).toBe('soldier');
+    expect(g.soldiers[0].rank).toBe(0);
+    // Er gehört weiter zum Dorf und isst mit
+    expect(villagerTotal(g.state)).toBe(total);
+    expect(g.foodPerMinute()).toBe(4 * FOOD.perVillagerPerMin);
+    expect(toasts().some((t) => t.startsWith('Ein neuer Soldat ist fertig ausgebildet!'))).toBe(true);
+  });
+
+  it('mindestens zwei Bewohner arbeiten weiter, die Kaserne hat nur begrenzt Platz', () => {
+    const g = newGame();
+    const { k } = army(g);
+    train(g, k);
+    train(g, k);
+    expect(g.villagers).toHaveLength(ARMY.minWorkers);
+    expect(g.trainBlocker(k)?.short).toBe('Zu wenig Bewohner');
+    expect(g.trainSoldier(k.id)).toBe(false);
+    for (let i = 0; i < 3; i++) addDone(g, 'haus');
+    train(g, k);
+    train(g, k);
+    expect(g.state.army).toHaveLength(ARMY.capacity[0]);
+    expect(g.trainBlocker(k)?.short).toBe('Kaserne voll');
+    expect(g.trainBlocker(k)?.long).toContain('Werte sie auf');
+    k.level = 2;
+    expect(g.armyCapacity()).toBe(ARMY.capacity[1]);
+    expect(g.trainBlocker(k)).toBeNull();
+  });
+
+  it('ohne Ausrüstung keine Ausbildung', () => {
+    const g = newGame();
+    const { k } = army(g);
+    g.state.res.gold = 0;
+    expect(g.trainBlocker(k)?.short).toBe('Fehlt: 5 Gold');
+    expect(g.trainSoldier(k.id)).toBe(false);
+    expect(g.villagers).toHaveLength(4);
+  });
+
+  it('die Ausbildung läuft auch bei geschlossener App weiter', () => {
+    const g = newGame();
+    const { k } = army(g);
+    expect(g.trainSoldier(k.id)).toBe(true);
+    g.save();
+    // Neu geladen: Der Rekrut ist kein Bewohner mehr, der Soldat noch nicht fertig
+    const again = newGame();
+    expect(again.villagers).toHaveLength(3);
+    expect(again.soldiers).toHaveLength(0);
+    clock += ARMY.trainMs[0];
+    run(again, 0.1);
+    expect(again.soldiers).toHaveLength(1);
+    expect(again.villagers).toHaveLength(3);
+    // Und noch einmal geladen: Der Soldat wohnt in der Kaserne
+    again.save();
+    const third = newGame();
+    expect(third.soldiers).toHaveLength(1);
+    expect(third.villagers).toHaveLength(3);
+    expect(third.state.army[0].house).toBe(again.state.army[0].house);
+  });
+
+  it('Soldaten üben auf dem Übungsplatz und werden befördert', () => {
+    const g = newGame();
+    const { k, u } = army(g, true);
+    train(g, k);
+    const v = g.soldiers[0];
+    const sol = g.state.army[0];
+    let onGround = false;
+    run(g, 60, () => {
+      if (g.isWorking(v) && v.task?.type === 'drill') {
+        const c = cellAt(v.pos);
+        onGround ||= c.x >= u!.x && c.x < u!.x + 2 && c.z >= u!.z && c.z < u!.z + 2;
+      }
+    });
+    // Er steht beim Üben auf dem Platz, nicht daneben
+    expect(onGround).toBe(true);
+    expect(sol.drills).toBeGreaterThanOrEqual(1);
+    expect(g.state.stats.drill).toBe(sol.drills);
+    // Kurz vor der Beförderung
+    sol.drills = RANKS[1].drills - 1;
+    const before = events.length;
+    run(g, 60);
+    expect(sol.drills).toBeGreaterThanOrEqual(RANKS[1].drills);
+    expect(v.rank).toBe(1);
+    expect(events.slice(before).some((e) => e.type === 'soldierPromoted')).toBe(true);
+    expect(toasts().some((t) => t === 'Ein Soldat wurde zum Kämpfer befördert!')).toBe(true);
+    expect(g.armyPower()).toBe(RANKS[1].power);
+  });
+
+  it('Veteranen haben ausgelernt, hungrige Soldaten üben nicht', () => {
+    const g = newGame();
+    const { k } = army(g, true);
+    train(g, k);
+    train(g, k);
+    const [a, b] = g.soldiers;
+    g.state.army[0].drills = RANKS[2].drills;
+    a.rank = 2;
+    g.state.res.food = 0;
+    run(g, 5);
+    expect(g.soldiers.every((v) => !v.task)).toBe(true);
+    g.state.res.food = 400;
+    run(g, 2);
+    expect(a.task).toBeNull();
+    expect(b.task?.type).toBe('drill');
+  });
+
+  it('auf einem Übungsplatz üben nur so viele, wie Plätze da sind', () => {
+    const g = newGame();
+    const { k, u } = army(g, true);
+    for (let i = 0; i < 3; i++) addDone(g, 'haus');
+    for (let i = 0; i < 4; i++) train(g, k);
+    run(g, 2);
+    expect(g.drillersAt(u!.id)).toBe(ARMY.drillSpots[0]);
+    const spots = g.soldiers.filter((v) => v.task?.type === 'drill').map((v) => (v.task?.type === 'drill' ? v.task.spot : -1));
+    expect(new Set(spots).size).toBe(spots.length);
+    u!.level = 2;
+    run(g, 2);
+    expect(g.drillersAt(u!.id)).toBe(ARMY.drillSpots[1]);
+  });
+
+  it('ein entlassener Soldat arbeitet wieder als Bewohner', () => {
+    const g = newGame();
+    const { k } = army(g);
+    train(g, k);
+    expect(g.villagers).toHaveLength(3);
+    expect(g.dismissSoldier(k.id)).toBe(true);
+    expect(g.soldiers).toHaveLength(0);
+    expect(g.state.army).toHaveLength(0);
+    expect(g.villagers).toHaveLength(4);
+    expect(toasts().at(-1)).toBe('Rekrut entlassen. Er arbeitet wieder als Bewohner für dich.');
+    expect(g.dismissSoldier(k.id)).toBe(false);
+  });
+
+  it('ist sein Wohnhaus abgerissen, zieht ein entlassener Soldat fort', () => {
+    const g = newGame();
+    const { k } = army(g);
+    addDone(g, 'haus');
+    train(g, k);
+    const house = g.getBuilding(g.state.army[0].house)!;
+    expect(g.demolish(house.id)).toBe(true);
+    expect(g.state.army[0].house).toBe(0);
+    const workers = g.villagers.length;
+    expect(g.dismissSoldier(k.id)).toBe(true);
+    expect(g.villagers).toHaveLength(workers);
+    expect(g.leavers.length).toBeGreaterThan(0);
+    expect(toasts().at(-1)).toContain('zieht er fort');
+  });
+
+  it('die Kaserne lässt sich erst abreißen, wenn keine Soldaten mehr darin wohnen', () => {
+    const g = newGame();
+    const { k } = army(g);
+    expect(g.trainSoldier(k.id)).toBe(true);
+    expect(g.demolishBlocker(k)?.short).toBe('Ausbildung läuft');
+    k.training!.start -= 1e9;
+    run(g, 0.1);
+    expect(g.demolishBlocker(k)?.short).toBe('Soldaten wohnen hier');
+    expect(g.demolish(k.id)).toBe(false);
+    g.dismissSoldier(k.id);
+    expect(g.demolishBlocker(k)).toBeNull();
+    expect(g.demolish(k.id)).toBe(true);
+  });
+
+  it('wird der Übungsplatz verschoben, gehen die Soldaten mit', () => {
+    const g = newGame();
+    const { k, u } = army(g, true);
+    train(g, k);
+    const v = g.soldiers[0];
+    run(g, 1);
+    expect(v.task?.type).toBe('drill');
+    const [x, z] = freeSpot(g, 'uebungsplatz');
+    expect(g.moveBuilding(u!.id, x, z)).toBe(true);
+    let arrived = false;
+    run(g, 30, () => {
+      if (g.isWorking(v)) {
+        const c = cellAt(v.pos);
+        arrived ||= c.x >= x && c.x < x + 2 && c.z >= z && c.z < z + 2;
+      }
+    });
+    expect(arrived).toBe(true);
+  });
+
+  it('die Übungsplätze liegen mit der Drehung richtig', () => {
+    const g = newGame();
+    const { u } = army(g, true);
+    const c = g.centerOf(u!);
+    for (const rot of [0, 1, 2, 3]) {
+      u!.rot = rot;
+      const { pos, face } = g.drillSpot(u!, 0);
+      // Alle Plätze liegen auf dem Übungsplatz
+      expect(Math.abs(pos.x - c.x)).toBeLessThan(1);
+      expect(Math.abs(pos.z - c.z)).toBeLessThan(1);
+      // Bei Drehung 0 stehen die Puppen im Norden (−z), bei Drehung 1 im Osten (+x)
+      const d = { x: face.x - pos.x, z: face.z - pos.z };
+      const dir = [{ x: 0, z: -1 }, { x: 1, z: 0 }, { x: 0, z: 1 }, { x: -1, z: 0 }][rot];
+      expect(Math.sign(Math.round(d.x * 10))).toBe(dir.x);
+      expect(Math.sign(Math.round(d.z * 10))).toBe(dir.z);
+    }
+  });
+
+  it('Aufgaben zur Kaserne kommen nach Level 8 und 9; alte Spielstände zeigen weiter richtig', () => {
+    const [barracks, promote] = QUEST_INSERTS.filter((q) => q.version === 4);
+    expect(QUESTS[barracks.at - 1].title).toBe('Erreiche Level 8');
+    expect(QUESTS.slice(barracks.at, barracks.at + 3).map((q) => q.title)).toEqual(['Baue eine Kaserne', 'Bilde 3 Soldaten aus', 'Baue einen Übungsplatz']);
+    expect(QUESTS[promote.at - 1].title).toBe('Erreiche Level 9');
+    expect(QUESTS[promote.at].title).toBe('Befördere einen Rekruten zum Kämpfer');
+    const load = (quest: number) => {
+      const old: any = { ...newGame().state, quest, qv: 3 };
+      delete old.army;
+      delete old.stats.recruited;
+      delete old.stats.drill;
+      storage.setItem(SAVE_KEY, JSON.stringify(old));
+      return newGame();
+    };
+    // In 0.0.7: 35 = Erreiche Level 8, 36 = Mühle Stufe 2, 37 = Steinbruch Stufe 2, 38 = Erreiche Level 9, 39 = Lager Stufe 5, 40 = Erreiche Level 10
+    expect(load(35).currentQuest()?.title).toBe('Erreiche Level 8');
+    expect(load(36).currentQuest()?.title).toBe('Baue eine Kaserne');
+    expect(load(37).currentQuest()?.title).toBe('Werte den Steinbruch auf Stufe 2 auf');
+    expect(load(38).currentQuest()?.title).toBe('Erreiche Level 9');
+    expect(load(39).currentQuest()?.title).toBe('Befördere einen Rekruten zum Kämpfer');
+    expect(load(40).currentQuest()?.title).toBe('Erreiche Level 10');
+    expect(load(41).currentQuest()).toBeNull();
+    const g = load(36);
+    expect(g.state.army).toEqual([]);
+    expect(g.state.stats.recruited).toBe(0);
   });
 });

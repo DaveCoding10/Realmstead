@@ -1,6 +1,7 @@
 /*
  * Welche Beschriftungen über der Welt schweben: Baustellen und Aufwertungen
- * mit Restzeit, reife Felder, fertiges Brot und der Arbeitsfortschritt der Bewohner.
+ * mit Restzeit, reife Felder, fertiges Brot, die Ausbildung in der Kaserne und der
+ * Fortschritt der Bewohner bei der Arbeit und der Soldaten beim Üben.
  */
 import { BUILDINGS } from '../game/config';
 import { formatClock } from '../game/format';
@@ -21,9 +22,12 @@ export function updateWorldLabels(game: Game, labels: LabelLayer, now: number): 
       labels.set(`r${b.id}`, game.labelAnchor(b), `${icon('food', '#2B1D12')} Reif · antippen`, 'ripe');
     } else if (game.breadReady(b, now) && !game.isFieldBusy(b.id)) {
       labels.set(`r${b.id}`, game.labelAnchor(b), `${icon('food', '#2B1D12')} Brot fertig · antippen`, 'ripe');
+    } else if (b.training) {
+      labels.set(`t${b.id}`, game.labelAnchor(b), `<b>Ausbildung</b>${formatClock(game.trainRemainingMs(b, now))}${bar(game.trainProgress(b, now))}`);
     }
   }
-  for (const v of game.villagers) {
+  // Fortschritt bei der Arbeit und beim Üben
+  for (const v of [...game.villagers, ...game.soldiers]) {
     if (game.isWorking(v)) labels.set(`w${v.id}`, { x: v.pos.x, y: 0.8, z: v.pos.z }, bar(game.workProgress(v, now)), 'work');
   }
 }
