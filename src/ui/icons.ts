@@ -15,6 +15,7 @@ const PATHS = {
   build: '<path d="M3 21l9-9"/><path d="M12 4l6 6-3 3-6-6z"/>',
   move: '<path d="M12 3v18M3 12h18"/><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>',
   rotate: '<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/>',
+  bow: '<path d="M7 3c8 3 8 15 0 18"/><path d="M7 3v18"/><path d="M3 12h17"/><path d="M17 9l3 3-3 3"/>',
   sword: '<path d="M20 4L10 14"/><path d="M20 4h-4M20 4v4"/><path d="M7 11l6 6"/><path d="M10 14l-5 5"/>',
   map: '<path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z"/><path d="M9 3v15M15 6v15"/>',
   home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   ARMY,
   BAKERY,
+  BATTLE,
   BUILDINGS,
   DEMOLISH,
   EFFECTS,
@@ -20,13 +21,18 @@ import {
   START_RESOURCES,
   TIMING,
   TRADE_GOODS,
+  TROOPS,
   WORLD_MAP,
   XP_LEVELS,
   YIELD,
   limitFor,
   placeById,
+  rankName,
+  rankOf,
   villagerTotal,
 } from '../src/game/config';
+import { BattleSim, autoDeploy } from '../src/game/battle';
+import { createSite } from '../src/game/sites';
 import { formatClock, formatDuration } from '../src/game/format';
 import { Game } from '../src/game/game';
 import { mulberry32 } from '../src/game/rng';
@@ -1525,7 +1531,7 @@ describe('Kaserne und Soldaten', () => {
     // Er gehört weiter zum Dorf und isst mit
     expect(villagerTotal(g.state)).toBe(total);
     expect(g.foodPerMinute()).toBe(4 * FOOD.perVillagerPerMin);
-    expect(toasts().some((t) => t.startsWith('Ein neuer Soldat ist fertig ausgebildet!'))).toBe(true);
+    expect(toasts().some((t) => t.startsWith('Ein neuer Krieger ist fertig ausgebildet!'))).toBe(true);
   });
 
   it('mindestens zwei Bewohner arbeiten weiter, die Kaserne hat nur begrenzt Platz', () => {
@@ -1907,13 +1913,13 @@ describe('Weltkarte', () => {
     delete old.stats.scouts;
     storage.setItem(SAVE_KEY, JSON.stringify(old));
     const a = newGame();
-    expect(a.state.map).toEqual({ opened: false, seen: [], known: [], looted: [], viewed: [], scout: null });
+    expect(a.state.map).toEqual({ opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null });
     expect(a.state.stats.scouts).toBe(0);
 
-    old.map = { opened: 1, seen: [[0, 0, 5, 5, 2], [1, 2], 'x', [0, 0, 0, 0, NaN]], known: ['wolfsbau', 'gibtsnicht', 'eichenau', 'wolfsbau'], looted: [3], viewed: ['wolfsbau', 7, 'wolfsbau'], scout: { x: 1 } };
+    old.map = { opened: 1, seen: [[0, 0, 5, 5, 2], [1, 2], 'x', [0, 0, 0, 0, NaN]], known: ['wolfsbau', 'gibtsnicht', 'eichenau', 'wolfsbau'], looted: [3], viewed: ['wolfsbau', 7, 'wolfsbau'], raided: { wolfsbau: 123, gibtsnicht: 5, hohlweg: 'x', ruine: 9 }, scout: { x: 1 } };
     storage.setItem(SAVE_KEY, JSON.stringify(old));
     const b = newGame();
-    expect(b.state.map).toEqual({ opened: true, seen: [[0, 0, 5, 5, 2]], known: ['wolfsbau'], looted: [], viewed: ['wolfsbau'], scout: null });
+    expect(b.state.map).toEqual({ opened: true, seen: [[0, 0, 5, 5, 2]], known: ['wolfsbau'], looted: [], viewed: ['wolfsbau'], raided: { wolfsbau: 123 }, scout: null });
   });
 
   it('neue Aufgaben nach „Erreiche Level 10“, auch für Spielstände, die schon alles erfüllt hatten', () => {
@@ -1949,7 +1955,7 @@ describe('Weltkarte', () => {
 
   /** Soldaten mit so vielen Übungen dazustellen */
   function enlist(g: Game, ...drills: number[]): void {
-    for (const d of drills) g.state.army.push({ id: g.state.army.length + 1, house: 0, drills: d });
+    for (const d of drills) g.state.army.push({ id: g.state.army.length + 1, house: 0, drills: d, kind: 'krieger' });
   }
 
   it('fremde Orte ansehen: nur entdeckte Dörfer, Lager und Höhlen', () => {
@@ -2004,6 +2010,248 @@ describe('Weltkarte', () => {
     enlist(g, 0);
     run(g, 0.6);
     expect(g.currentQuest()?.title).not.toBe('Erreiche eine Siegchance von 80 %');
+  });
+});
+
+describe('Kampf und Bogenschützen', () => {
+  /** Spiel ab Level 10 mit Kaserne, entdeckten Orten und Soldaten (Übungen je Soldat) */
+  function warGame(drills: number[], kind: 'krieger' | 'bogner' = 'krieger', house = 0): Game {
+    storage = new MemoryStorage();
+    const g = newGame();
+    addDone(g, 'kaserne');
+    g.state.xp = XP_LEVELS[WORLD_MAP.level - 1];
+    g.state.map.known.push('wolfsbau', 'hohlweg', 'weidenfurt');
+    for (const d of drills) g.state.army.push({ id: g.state.nextId++, house, drills: d, kind });
+    g.save();
+    // Neu laden, damit die Soldaten-Figuren entstehen
+    const loaded = newGame();
+    expect(loaded.soldiers).toHaveLength(drills.length);
+    return loaded;
+  }
+  /** Alle Soldaten automatisch vor dem Ort aufstellen */
+  function deploy(g: Game, id: string, side: 0 | 1 | 2 | 3 = 0) {
+    const L = createSite(id)!;
+    return autoDeploy(L, g.state.army.map((a) => ({ soldier: a.id, kind: a.kind, rank: rankOf(a.drills) })), side).map(({ soldier, x, z }) => ({ soldier, x, z }));
+  }
+
+  it('Bogenschützen ausbilden: eigene Kosten, eigene Ränge', () => {
+    const g = newGame();
+    const k = addDone(g, 'kaserne');
+    const res = { ...g.state.res };
+    expect(g.trainSoldier(k.id, 'bogner')).toBe(true);
+    expect(g.state.res.wood).toBe(res.wood - TROOPS.bogner.cost.wood!);
+    expect(g.state.res.gold).toBe(res.gold - TROOPS.bogner.cost.gold!);
+    expect(g.state.res.stone).toBe(res.stone);
+    expect(k.training?.kind).toBe('bogner');
+    expect(toasts().at(-1)).toMatch(/^Ein Bewohner wird zum Bogenschützen ausgebildet/);
+    k.training!.start -= 1e9;
+    run(g, 0.1);
+    expect(g.state.army[0].kind).toBe('bogner');
+    expect(g.state.stats.archers).toBe(1);
+    expect(g.soldiers[0].troop).toBe('bogner');
+    expect(toasts().some((t) => t.startsWith('Ein neuer Bogenschütze ist fertig ausgebildet!'))).toBe(true);
+    expect(g.rankCounts('bogner')).toEqual([1, 0, 0]);
+    expect(g.rankCounts('krieger')).toEqual([0, 0, 0]);
+    expect(rankName('bogner', 1).name).toBe('Schütze');
+    expect(rankName('bogner', 2).name).toBe('Meisterschütze');
+    expect(rankName('krieger', 2).name).toBe('Veteran');
+  });
+
+  it('Bogenschützen üben mit Abstand und zielen auf eine Strohpuppe', () => {
+    const g = newGame();
+    const k = addDone(g, 'kaserne');
+    const u = addDone(g, 'uebungsplatz');
+    u.level = 2;
+    for (let i = 0; i < 3; i++) addDone(g, 'haus');
+    for (const kind of ['bogner', 'krieger', 'bogner'] as const) {
+      expect(g.trainSoldier(k.id, kind)).toBe(true);
+      k.training!.start -= 1e9;
+      run(g, 0.1);
+    }
+    // Wer übt, steht genau auf seinem Platz für Bogenschützen
+    let shooting = 0;
+    run(g, 8, () => {
+      for (const v of g.soldiers) {
+        if (v.troop !== 'bogner' || v.task?.type !== 'drill' || !g.isWorking(v)) continue;
+        const at = g.drillSpot(u, v.task.spot, true).pos;
+        expect(Math.hypot(v.pos.x - at.x, v.pos.z - at.z)).toBeLessThan(0.05);
+        shooting++;
+      }
+    });
+    expect(shooting).toBeGreaterThan(0);
+    const archers = g.soldiers.filter((v) => v.troop === 'bogner');
+    expect(archers).toHaveLength(2);
+    const c = g.centerOf(u);
+    for (const v of archers) {
+      expect(v.task?.type).toBe('drill');
+      if (v.task?.type !== 'drill') continue;
+      expect(v.task.bow).toBe(true);
+      const { pos, face } = g.drillSpot(u, v.task.spot, true);
+      const sword = g.drillSpot(u, v.task.spot);
+      // Weiter weg von der Puppe als ein Krieger und trotzdem auf dem Platz
+      expect(Math.hypot(face.x - pos.x, face.z - pos.z)).toBeGreaterThan(0.75);
+      expect(Math.abs(pos.x - c.x)).toBeLessThan(1);
+      expect(Math.abs(pos.z - c.z)).toBeLessThan(1);
+      expect(face).toEqual(g.drillSpot(u, v.task.spot % 2).face);
+      expect(Math.hypot(pos.x - sword.pos.x, pos.z - sword.pos.z)).toBeGreaterThan(0.2);
+    }
+    expect(g.soldiers.find((v) => v.troop === 'krieger')?.task).toMatchObject({ type: 'drill' });
+    expect(g.soldiers.find((v) => v.troop === 'krieger')?.task).not.toHaveProperty('bow');
+  });
+
+  it('angreifen geht nur mit Soldaten, an entdeckten Orten und außerhalb der Palisade', () => {
+    const empty = warGame([]);
+    expect(empty.attackBlocker('wolfsbau')?.short).toBe('Keine Soldaten');
+    expect(empty.attackBlocker('ruine')?.short).toBe('Nicht möglich');
+    expect(empty.attackBlocker('felsenheim')?.short).toBe('Nicht möglich');
+    const g = warGame([0, 0]);
+    expect(g.attackBlocker('hohlweg')).toBeNull();
+    const L = createSite('hohlweg')!;
+    const id = g.state.army[0].id;
+    expect(g.attack('hohlweg', [{ soldier: id, x: L.core.x0 + 2.5, z: L.core.z0 + 2.5 }])).toBe(false);
+    expect(toasts().at(-1)).toBe('So kannst du deine Truppen nicht aufstellen.');
+    expect(g.attack('hohlweg', [])).toBe(false);
+    const [a] = deploy(g, 'hohlweg');
+    expect(g.attack('hohlweg', [a, { ...a }])).toBe(false);
+    expect(g.attack('hohlweg', [{ ...a, soldier: 9999 }])).toBe(false);
+    expect(g.state.battle).toBeNull();
+    expect(g.soldiers).toHaveLength(2);
+  });
+
+  it('ein starker Trupp siegt: Beute, Erfahrung, Plünderung und Heimkehr', () => {
+    const g = warGame([15, 15, 15, 15, 15, 15]);
+    const k = byType(g, 'kaserne');
+    const { food, gold } = g.state.res;
+    const xp = g.state.xp;
+    const start = clock;
+    expect(g.attack('wolfsbau', deploy(g, 'wolfsbau'))).toBe(true);
+    const b = g.state.battle!;
+    expect(b.won).toBe(true);
+    expect(b.slain).toBe(4);
+    expect(events.some((e) => e.type === 'battleStarted')).toBe(true);
+    // Die Soldaten ziehen aus dem Dorf
+    expect(g.soldiers).toHaveLength(0);
+    expect(g.leavers).toHaveLength(6);
+    expect(g.readyTroops()).toHaveLength(0);
+    expect(g.inBattle(b.troops[0].soldier)).toBe(true);
+    expect(g.attackBlocker('hohlweg')?.short).toBe('Kampf läuft');
+    expect(g.dismissSoldier(k.id)).toBe(false);
+    expect(toasts().at(-1)).toBe('Alle Soldaten sind gerade im Kampf. Warte, bis sie zurück sind.');
+    // Die Grafik spielt mit demselben Startwert genau denselben Kampf ab
+    const again = new BattleSim(createSite('wolfsbau')!, b.troops, b.seed).run();
+    expect(again.won).toBe(true);
+    expect(again.fallen).toEqual(b.fallen);
+    expect(Math.round(again.seconds * 1000) + BATTLE.epilogueMs).toBe(b.dur);
+    expect(g.battleRemainingMs()).toBe(b.dur);
+    // Erst wenn der Kampf vorbei ist, gilt das Ergebnis
+    clock += b.dur - 100;
+    run(g, 0.05);
+    expect(g.state.battle).not.toBeNull();
+    clock += 100;
+    run(g, 0.05);
+    expect(g.state.battle).toBeNull();
+    expect(g.state.res.food).toBe(food + 60);
+    expect(g.state.res.gold).toBe(gold + 10);
+    expect(g.state.xp).toBeGreaterThanOrEqual(xp + BATTLE.xpWin[0]);
+    expect(g.state.stats.wins).toBe(1);
+    expect(g.state.stats.jarls).toBe(0);
+    expect(g.raidedUntil('wolfsbau')).toBe(clock + BATTLE.recoverMs);
+    const until = g.raidedUntil('wolfsbau');
+    expect(g.attackBlocker('wolfsbau')?.short).toBe('Geplündert');
+    expect(g.soldiers).toHaveLength(6 - b.fallen.length);
+    expect(g.state.army).toHaveLength(6 - b.fallen.length);
+    const ended = events.find((e) => e.type === 'battleEnded');
+    expect(ended?.type === 'battleEnded' && ended.loot).toEqual({ food: 60, gold: 10 });
+    expect(toasts().some((t) => t.startsWith('Sieg bei Wolfsbau! Beute: 60 Nahrung und 10 Gold.'))).toBe(true);
+    // Nach einer Weile sind Wölfe und Beute wieder da
+    clock = until;
+    expect(g.attackBlocker('wolfsbau')).toBeNull();
+    expect(clock - start).toBeGreaterThanOrEqual(b.dur + BATTLE.recoverMs);
+  });
+
+  it('Gefallene kommen nicht zurück; ihr Platz im Wohnhaus bleibt leer, bis jemand Neues einzieht', () => {
+    const first = newGame();
+    const house = byType(first, 'haus');
+    const g = warGame([0], 'krieger', house.id);
+    const home = g.getBuilding(house.id)!;
+    const total = villagerTotal(g.state);
+    const workers = g.villagers.length;
+    const gold = g.state.res.gold;
+    // Ein einzelner Rekrut gegen das Räuberlager: Das geht schief
+    expect(g.attack('hohlweg', deploy(g, 'hohlweg'))).toBe(true);
+    const b = g.state.battle!;
+    expect(b.won).toBe(false);
+    expect(b.fallen).toEqual([g.state.army[0].id]);
+    // Überspringen: Das Ergebnis gilt sofort
+    expect(g.finishBattle()).toBe(true);
+    expect(g.finishBattle()).toBe(false);
+    expect(g.state.army).toHaveLength(0);
+    expect(g.soldiers).toHaveLength(0);
+    expect(home.vacant).toBe(1);
+    expect(villagerTotal(g.state)).toBe(total - 1);
+    expect(g.villagers).toHaveLength(workers);
+    expect(g.state.stats.fallen).toBe(1);
+    expect(g.state.stats.losses).toBe(1);
+    expect(g.state.res.gold).toBe(gold);
+    expect(g.raidedUntil('hohlweg')).toBe(0);
+    expect(toasts().at(-1)).toBe('Niederlage bei Räuberlager am Hohlweg. Keiner deiner Soldaten hat überlebt.');
+    // Nach einer Weile zieht jemand Neues ein
+    g.state.res.food = 200;
+    run(g, BATTLE.newcomerMs / 1000 - 1);
+    expect(home.vacant).toBe(1);
+    run(g, 2);
+    expect(home.vacant).toBeUndefined();
+    expect(g.villagers).toHaveLength(workers + 1);
+    expect(villagerTotal(g.state)).toBe(total);
+    expect(toasts()).toContain('Ein neuer Bewohner ist in ein leeres Wohnhaus gezogen.');
+  });
+
+  it('ein laufender Kampf übersteht das Neuladen', () => {
+    const g = warGame([15, 15, 15, 15, 15, 15]);
+    expect(g.attack('wolfsbau', deploy(g, 'wolfsbau', 1))).toBe(true);
+    const b = g.state.battle!;
+    const h = newGame();
+    expect(h.state.battle).toEqual(b);
+    expect(h.soldiers).toHaveLength(0);
+    expect(h.attackBlocker('hohlweg')?.short).toBe('Kampf läuft');
+    clock += b.dur;
+    run(h, 0.05);
+    expect(h.state.battle).toBeNull();
+    expect(h.soldiers).toHaveLength(6 - b.fallen.length);
+    // Ein kaputter Kampf im Spielstand wird verworfen
+    const raw = JSON.parse(storage.getItem(SAVE_KEY)!);
+    raw.battle = { place: 'wolfsbau', seed: 1, start: clock, dur: 1000, troops: [{ soldier: 12345, kind: 'krieger', rank: 0, x: 1, z: 1 }], won: true, fallen: [] };
+    storage.setItem(SAVE_KEY, JSON.stringify(raw));
+    expect(newGame().state.battle).toBeNull();
+  });
+
+  it('ältere Spielstände: alle Soldaten und die laufende Ausbildung sind Krieger', () => {
+    const g = warGame([3, 6]);
+    const k = byType(g, 'kaserne');
+    k.training = { start: clock, house: 0, kind: 'krieger' };
+    g.save();
+    const raw = JSON.parse(storage.getItem(SAVE_KEY)!);
+    for (const a of raw.army) delete a.kind;
+    delete raw.buildings.find((b: BuildingData) => b.type === 'kaserne').training.kind;
+    delete raw.battle;
+    for (const key of ['wins', 'losses', 'fallen', 'archers', 'jarls']) delete raw.stats[key];
+    storage.setItem(SAVE_KEY, JSON.stringify(raw));
+    const h = newGame();
+    expect(h.state.army.map((a) => a.kind)).toEqual(['krieger', 'krieger']);
+    expect(byType(h, 'kaserne').training?.kind).toBe('krieger');
+    expect(h.state.battle).toBeNull();
+    expect(h.state.stats.wins).toBe(0);
+    expect(h.soldiers.map((v) => v.troop)).toEqual(['krieger', 'krieger']);
+  });
+
+  it('neue Aufgaben: Bogenschütze, erster Sieg, ein Jarl und fünf Siege', () => {
+    const titles = QUESTS.slice(-4).map((q) => q.title);
+    expect(titles).toEqual(['Bilde einen Bogenschützen aus', 'Gewinne deinen ersten Kampf', 'Besiege einen Jarl', 'Gewinne 5 Kämpfe']);
+    const s = newGame().state;
+    s.stats.archers = 1;
+    s.stats.wins = 5;
+    s.stats.jarls = 1;
+    for (const q of QUESTS.slice(-4)) expect(q.progress(s)).toBeGreaterThanOrEqual(q.goal);
   });
 });
 

@@ -1,59 +1,237 @@
 /*
- * Karte unten links, solange man einen fremden Ort aus der Nähe ansieht: Name, Anführer,
- * Schwierigkeit, Beute und Siegchance. Dazu die Namensschilder über dem Anführer und der Beute.
+ * Karte unten links, solange man einen fremden Ort aus der Nähe ansieht. Sie hat vier Zustände:
+ * - Ansehen: Name, Anführer, Schwierigkeit, Beute, Siegchance und „Angreifen“.
+ * - Aufstellen: Truppenart wählen, Siegchance der aufgestellten Truppen, „Angreifen!“.
+ * - Kampf: Wer noch steht, Zeit, „Überspringen“.
+ * - Ergebnis: Sieg oder Niederlage, Beute, Gefallene.
+ * Dazu die Namensschilder über dem Anführer und der Beute.
  */
-import { isTarget, placeById } from '../game/config';
+import { TROOPS, TROOP_ORDER, isTarget, placeById, winPercent, type TroopKind } from '../game/config';
+import { formatClock, formatDuration } from '../game/format';
 import type { Game } from '../game/game';
+import type { BattleData, Cost } from '../game/types';
 import type { LabelLayer } from '../render/labels';
-import type { SiteView } from '../render/siteView';
+import type { FightStatus, SiteView } from '../render/siteView';
+import type { Deployment } from './deploy';
 import { byId } from './dom';
 import { icon } from './icons';
 import { chanceClass, difficultyHtml, lootHtml, placeKindText } from './targets';
 
+export type CardMode = 'view' | 'deploy' | 'battle' | 'result';
+
+/** Was die Knöpfe der Karte auslösen */
+export interface SiteActions {
+  /** Zurück zur Weltkarte */
+  back(): void;
+  /** Ins Dorf */
+  home(): void;
+  /** Aufstellen beginnen */
+  deploy(): void;
+  /** Aufstellen abbrechen */
+  cancel(): void;
+  /** Alle übrigen Truppen aufstellen */
+  placeAll(): void;
+  /** Angriff mit den aufgestellten Truppen */
+  launch(): void;
+  /** Kampf überspringen */
+  skip(): void;
+  /** Truppenart zum Aufstellen wählen */
+  pick(kind: TroopKind): void;
+}
+
+/** Ausgang eines Kampfes für die Ergebnis-Karte */
+export interface FightResult {
+  battle: BattleData;
+  loot: Cost;
+  xp: number;
+}
+
 export class SiteCard {
   private readonly el = byId('siteCard');
+  /** Inhalt und Knöpfe getrennt: Die Knöpfe werden nur neu gezeichnet, wenn sie sich ändern */
+  private readonly info = document.createElement('div');
+  private readonly buttons = document.createElement('div');
   private id = '';
-  private key = '';
+  private html = ['', ''];
+  mode: CardMode = 'view';
+  /** Plan beim Aufstellen */
+  deployment: Deployment | null = null;
+  /** Stand des Kampfes (aus der Ansicht) */
+  status: FightStatus | null = null;
+  result: FightResult | null = null;
 
   constructor(
     private readonly game: Game,
-    onBack: () => void,
+    actions: SiteActions,
   ) {
+    this.info.className = 'sc-part';
+    this.buttons.className = 'sc-part';
+    this.el.append(this.info, this.buttons);
     this.el.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).closest('#siteBack')) onBack();
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('button');
+      if (!btn || btn.disabled) return;
+      if (btn.id === 'siteBack') actions.back();
+      else if (btn.id === 'siteHome') actions.home();
+      else if (btn.id === 'siteAttack') actions.deploy();
+      else if (btn.id === 'depBack') actions.cancel();
+      else if (btn.id === 'depAll') actions.placeAll();
+      else if (btn.id === 'depGo') actions.launch();
+      else if (btn.id === 'fightSkip') actions.skip();
+      else if (btn.dataset.kind) actions.pick(btn.dataset.kind as TroopKind);
+      this.render();
     });
   }
 
-  show(id: string): void {
+  show(id: string, mode: CardMode = 'view'): void {
     this.id = id;
-    this.key = '';
-    this.render();
+    this.setMode(mode);
     this.el.hidden = false;
+  }
+
+  setMode(mode: CardMode): void {
+    this.mode = mode;
+    this.render();
   }
 
   hide(): void {
     this.el.hidden = true;
+    this.deployment = null;
+    this.status = null;
+    this.result = null;
   }
 
+  /**
+   * Neu zeichnen, aber nur, was sich geändert hat. Die Uhr im Kampf tickt jede Sekunde;
+   * würden dabei auch die Knöpfe ersetzt, ginge ein Tippen genau in diesem Moment verloren.
+   */
   render(): void {
     const p = placeById(this.id);
     if (!isTarget(p)) return;
+    const [info, buttons] = this.mode === 'deploy' ? this.deployHtml() : this.mode === 'battle' ? this.battleHtml() : this.mode === 'result' ? this.resultHtml() : this.viewHtml();
+    if (info !== this.html[0]) this.info.innerHTML = info;
+    if (buttons !== this.html[1]) this.buttons.innerHTML = buttons;
+    this.html = [info, buttons];
+  }
+
+  /** Ansehen: alles über den Ort und der Knopf zum Angreifen */
+  private viewHtml(): [string, string] {
     const g = this.game;
-    const key = [this.id, g.armyPower(), g.state.army.length].join();
-    if (key === this.key) return;
-    this.key = key;
+    const p = placeById(this.id);
+    if (!isTarget(p)) return ['', ''];
     const percent = g.winPercent(p.id);
     const cls = chanceClass(percent);
-    this.el.innerHTML =
+    const blocker = g.attackBlocker(p.id);
+    const raided = g.raidedUntil(p.id);
+    const note = raided
+      ? `<p class="sc-note">Geplündert: In ${formatDuration(Math.ceil((raided - g.now()) / 60000) * 60)} sind Verteidiger und Beute wieder da.</p>`
+      : blocker && blocker.short !== 'Nicht möglich'
+        ? `<p class="sc-note">${blocker.long}</p>`
+        : '';
+    return [
       `<div class="sc-h"><h2>${p.name}</h2><span class="sc-pct ${cls}">Siegchance <b>${percent} %</b></span></div>` +
-      `<div class="sc-sub">${p.leader ? `<b>${p.leader}</b> · ` : ''}${placeKindText(p)}</div>` +
-      `<div class="sc-row">${difficultyHtml(p.difficulty)}<span class="loot" title="Beute bei einem Sieg">${lootHtml(p.loot)}</span></div>` +
-      `<div class="chance ${cls}"><div class="vbar"><i style="width:${percent}%"></i></div>` +
-      `<div class="ch-sub">${icon('sword', '#5C4632', undefined, 14)} Deine Armee ${g.armyPower()} · Verteidiger ${p.power}</div></div>` +
+        `<div class="sc-sub">${p.leader ? `<b>${p.leader}</b> · ` : ''}${placeKindText(p)}</div>` +
+        `<div class="sc-row">${difficultyHtml(p.difficulty)}<span class="loot" title="Beute bei einem Sieg">${lootHtml(p.loot)}</span></div>` +
+        `<div class="chance ${cls}"><div class="vbar"><i style="width:${percent}%"></i></div>` +
+        `<div class="ch-sub">${icon('sword', '#5C4632', undefined, 14)} Deine Armee ${g.armyPower()} · Verteidiger ${p.power}</div></div>` +
+        note,
       `<div class="two">` +
-      `<button type="button" class="btn gold" id="siteBack">${icon('map', '#2B1D12')}Zur Karte</button>` +
-      `<button type="button" class="btn" disabled title="Kommt mit dem nächsten Update">${icon('sword', '#D9C8A6')}Angreifen <small>bald</small></button>` +
-      `</div>`;
+      `<button type="button" class="btn" id="siteBack">${icon('map', '#2B1D12')}Zur Karte</button>` +
+      (blocker
+        ? `<button type="button" class="btn" disabled title="${blocker.long}">${icon('sword', '#D9C8A6')}${blocker.short}</button>`
+        : `<button type="button" class="btn gold" id="siteAttack">${icon('sword', '#2B1D12')}Angreifen</button>`) +
+        `</div>`,
+    ];
+  }
+
+  /** Aufstellen: Truppenart, Siegchance der Aufgestellten und los */
+  private deployHtml(): [string, string] {
+    const d = this.deployment;
+    const p = placeById(this.id);
+    if (!d || !isTarget(p)) return ['', ''];
+    const placed = d.placed.length;
+    const left = d.left('krieger') + d.left('bogner');
+    const percent = placed ? winPercent(d.power(), p.power) : 0;
+    const cls = chanceClass(percent);
+    const chips = TROOP_ORDER.map((kind) => {
+      const total = d.total(kind);
+      const on = d.kind === kind && total > 0;
+      const sym = kind === 'bogner' ? 'bow' : 'sword';
+      return (
+        `<button type="button" class="chip${on ? ' on' : ''}" data-kind="${kind}" aria-pressed="${on}" ${total ? '' : 'disabled'} ` +
+        `aria-label="${TROOPS[kind].plural}: noch ${d.left(kind)} von ${total}">${icon(sym, on ? '#2B1D12' : '#5C4632', undefined, 16)}${TROOPS[kind].plural}<b>${d.left(kind)}</b></button>`
+      );
+    }).join('');
+    const hint = !placed
+      ? 'Tippe auf die helle Fläche rund um den Ort, dort stellen sich deine Truppen auf. Du kannst von jeder Seite angreifen.'
+      : left
+        ? 'Tippe auf eine Figur, um sie zurückzunehmen.'
+        : 'Alle Truppen stehen bereit. Tippe auf eine Figur, um sie zurückzunehmen.';
+    return [
+      `<div class="sc-h"><h2>Aufstellen</h2><span class="sc-pct ${placed ? cls : ''}">Siegchance <b>${placed ? `${percent} %` : '–'}</b></span></div>` +
+        `<div class="chips" role="group" aria-label="Truppenart zum Aufstellen">${chips}</div>` +
+        `<p class="sc-note">${hint}</p>`,
+      `<div class="three">` +
+      `<button type="button" class="btn" id="depBack">Zurück</button>` +
+      `<button type="button" class="btn" id="depAll" ${left ? '' : 'disabled'}>Alle aufstellen</button>` +
+        `<button type="button" class="btn gold" id="depGo" ${placed ? '' : 'disabled'}>${icon('sword', placed ? '#2B1D12' : '#D9C8A6')}Angreifen!</button>` +
+        `</div>`,
+    ];
+  }
+
+  /** Kampf: wer noch steht und wie lange es schon dauert */
+  private battleHtml(): [string, string] {
+    const p = placeById(this.id);
+    const s = this.status;
+    if (!p) return ['', ''];
+    const time = formatClock((s?.seconds ?? 0) * 1000);
+    const ownShare = s && s.ownTotal ? s.own / s.ownTotal : 1;
+    const foeShare = s && s.foesTotal + s.towersTotal ? (s.foes + s.towers) / (s.foesTotal + s.towersTotal) : 1;
+    return [
+      `<div class="sc-h"><h2>Kampf um ${p.name}</h2><span class="sc-time" aria-label="Kampfdauer">${time}</span></div>` +
+      `<div class="fight">` +
+      `<span class="own">Deine Truppen <b>${s ? `${s.own} / ${s.ownTotal}` : '…'}</b></span>` +
+      `<span class="foe">Verteidiger <b>${s ? `${s.foes} / ${s.foesTotal}` : '…'}</b></span>` +
+      (s?.towersTotal ? `<span class="foe">Türme <b>${s.towers} / ${s.towersTotal}</b></span>` : '') +
+      `</div>` +
+      `<div class="duel" aria-hidden="true"><i class="own" style="width:${Math.round(ownShare * 50)}%"></i><i class="foe" style="width:${Math.round(foeShare * 50)}%"></i></div>` +
+      `<p class="sc-note">${s?.done ? 'Der Kampf ist entschieden …' : 'Deine Truppen kämpfen von selbst. Wer fällt, kommt nicht zurück.'}</p>`,
+      `<div class="two">` +
+        `<button type="button" class="btn" id="siteBack">${icon('map', '#2B1D12')}Zur Karte</button>` +
+        `<button type="button" class="btn gold" id="fightSkip">Überspringen</button>` +
+        `</div>`,
+    ];
+  }
+
+  /** Ergebnis: Sieg oder Niederlage, Beute, Gefallene, Erfahrung */
+  private resultHtml(): [string, string] {
+    const r = this.result;
+    const p = placeById(this.id);
+    if (!r || !p) return ['', ''];
+    const b = r.battle;
+    const fallenText = TROOP_ORDER.map((kind) => {
+      const n = b.troops.filter((t) => t.kind === kind && b.fallen.includes(t.soldier)).length;
+      return n ? `${n} ${n === 1 ? TROOPS[kind].name : TROOPS[kind].plural}` : '';
+    })
+      .filter(Boolean)
+      .join(' und ');
+    const fallen = !b.fallen.length
+      ? 'Keiner deiner Soldaten ist gefallen.'
+      : b.fallen.length === b.troops.length
+        ? `Keiner hat überlebt: ${fallenText} sind gefallen.`
+        : `Gefallen: ${fallenText}. Sie kehren nicht zurück.`;
+    const slain = b.slain === 1 ? '1 Verteidiger besiegt.' : `${b.slain} Verteidiger besiegt.`;
+    const leader = p.leader && b.won ? ` ${p.leader} ist geschlagen.` : '';
+    return [
+      `<div class="sc-h"><h2 class="${b.won ? 'win' : 'loss'}">${b.won ? 'Sieg!' : 'Niederlage'}</h2><span class="sc-pct">${p.name}</span></div>` +
+      (b.won
+        ? `<div class="sc-row"><span>Beute</span><span class="loot">${lootHtml(r.loot)}</span></div>`
+        : `<p class="sc-note">Deine Truppen konnten ${p.name} nicht einnehmen.${b.fallen.length < b.troops.length ? ' Die Überlebenden kehren heim.' : ''}</p>`) +
+      `<p class="sc-note">${slain}${leader} ${fallen}${r.xp ? ` <b>+${r.xp} EP</b>` : ''}</p>`,
+      `<div class="two">` +
+        `<button type="button" class="btn gold" id="siteBack">${icon('map', '#2B1D12')}Zur Karte</button>` +
+        `<button type="button" class="btn" id="siteHome">${icon('home', '#2B1D12')}Ins Dorf</button>` +
+        `</div>`,
+    ];
   }
 }
 

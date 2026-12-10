@@ -1,7 +1,7 @@
 /*
  * Fenster zu einem Ort der Weltkarte: wer dort lebt, wie stark die Verteidiger sind,
  * was es zu holen gibt und wie gut die Siegchance steht. Von hier aus sieht man sich
- * einen Ort aus der Nähe an. Angreifen kommt mit dem nächsten Update.
+ * einen Ort aus der Nähe an, greift ihn an oder schaut einem laufenden Kampf zu.
  */
 import { MOOD_NAMES, PLACES, SCOUT, isTarget, placeById } from '../game/config';
 import { formatDuration } from '../game/format';
@@ -25,6 +25,7 @@ export class PlacePanel {
     private readonly game: Game,
     onHome: () => void,
     onView: (id: string) => void,
+    onAttack: (id: string) => void,
     private readonly onClose: () => void = () => {},
   ) {
     this.sheet.addEventListener('click', (e) => {
@@ -37,10 +38,14 @@ export class PlacePanel {
       if (t.closest('#placeHome')) {
         this.close();
         onHome();
-      } else if (t.closest('#placeView')) {
+      } else if (t.closest('#placeView') || t.closest('#placeLook')) {
         const id = this.id;
         this.close();
         onView(id);
+      } else if (t.closest('#placeAttack')) {
+        const id = this.id;
+        this.close();
+        onAttack(id);
       }
     });
   }
@@ -74,7 +79,8 @@ export class PlacePanel {
     const p = placeById(this.id);
     if (!p) return;
     const s = g.state;
-    const key = [this.id, g.armyPower(), s.army.length, g.isLooted(p.id), g.isCarried(p.id), s.map.known.length, s.level].join();
+    const raided = g.raidedUntil(p.id);
+    const key = [this.id, g.armyPower(), s.army.length, g.isLooted(p.id), g.isCarried(p.id), s.map.known.length, s.level, s.battle?.place, raided && Math.ceil((raided - g.now()) / 60000)].join();
     if (key === this.key) return;
     this.key = key;
     byId('placeT').textContent = p.name;
@@ -117,13 +123,24 @@ export class PlacePanel {
     }
 
     if (isTarget(p)) {
+      const blocker = g.attackBlocker(p.id);
+      const here = s.battle?.place === p.id;
+      const attack = here
+        ? `<button type="button" class="btn gold" id="placeView">${icon('sword', '#2B1D12')}Kampf ansehen</button>`
+        : blocker
+          ? `<button type="button" class="btn" disabled title="${blocker.long}">${icon('sword', '#D9C8A6')}${blocker.short}</button>`
+          : `<button type="button" class="btn gold" id="placeAttack">${icon('sword', '#2B1D12')}Angreifen</button>`;
+      const note = here
+        ? 'Deine Truppen kämpfen gerade hier. Schau zu, wie es steht.'
+        : raided
+          ? `Geplündert: In ${formatDuration(Math.ceil((raided - g.now()) / 60000) * 60)} sind Verteidiger und Beute wieder da.`
+          : blocker && s.army.length && blocker.short !== 'Nicht möglich'
+            ? blocker.long
+            : 'Beim Angriff stellst du deine Truppen selbst rund um den Ort auf, dann kämpfen sie von selbst.';
       out.push(
         chanceHtml(g, p),
-        `<div class="two">` +
-          `<button type="button" class="btn gold" id="placeView">${icon('eye', '#2B1D12')}${viewLabel(p)}</button>` +
-          `<button type="button" class="btn" disabled>${icon('sword', '#D9C8A6')}Angreifen</button>` +
-          `</div>`,
-        `<p class="muted">Angreifen kommt mit dem nächsten Update: Dann stellst du deine Truppen selbst auf.</p>`,
+        `<div class="two">` + `<button type="button" class="btn${here ? '' : ' gold'}" id="${here ? 'placeLook' : 'placeView'}">${icon('eye', '#2B1D12')}${viewLabel(p)}</button>` + attack + `</div>`,
+        `<p class="muted">${note}</p>`,
       );
     } else if (!p.treasure) {
       out.push(`<p class="muted">Ein Kundschafter braucht ${SCOUT.cost.food} Nahrung Proviant.</p>`);

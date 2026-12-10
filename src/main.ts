@@ -11,7 +11,7 @@ import './styles.css';
 import { BUILDINGS, HOME_PLACE, SCOUT, SITE, VILLAGE_NAME, WORLD_MAP, footprint, placeById } from './game/config';
 import { formatClock, formatDuration } from './game/format';
 import { Game } from './game/game';
-import type { BuildingType } from './game/types';
+import type { BattleData, BuildingType, Cost } from './game/types';
 import { createWorld, footprintCenter, worldToTile } from './game/world';
 import { Controls } from './input/controls';
 import { LabelLayer } from './render/labels';
@@ -25,6 +25,7 @@ import { icon } from './ui/icons';
 import { updateMapLabels } from './ui/mapLabels';
 import { BuildSheet, InfoPanel, LevelUpDialog, Menu, ModeBar } from './ui/panels';
 import { PlacePanel } from './ui/placePanel';
+import { Deployment } from './ui/deploy';
 import { SiteCard, updateSiteLabels } from './ui/siteCard';
 import { siteTapText } from './ui/targets';
 import { Toast } from './ui/toast';
@@ -73,6 +74,8 @@ const SELECT_MS = 1200;
 const MAP_RIG = { dist: [44, 24] as [number, number], minZoom: 0.45, maxZoom: 1.7, panLimit: WORLD_MAP.size / 2 - 2 };
 /** Kamera für fremde Orte aus der Nähe: Zu Beginn sieht man den ganzen Ort */
 const SITE_RIG = { dist: [32, 19] as [number, number], minZoom: 0.4, maxZoom: 1.4, panLimit: SITE.size / 2 - 3 };
+/** Zoom beim Aufstellen: der ganze Ort mit dem Rand ringsum */
+const DEPLOY_ZOOM = 1.3;
 
 function start(): void {
   const world = createWorld();
@@ -110,11 +113,31 @@ function start(): void {
   const sitePart = (): SiteParts => {
     if (!sp) {
       const view = new SiteView();
+      view.onHorn = () => toast.show('Alarm! Ein Verteidiger bläst ins Horn, jetzt kommen alle.');
       sp = { view, rig: new CameraRig(view.camera, canvas, SITE.size, { x: SITE.size / 2, z: SITE.size / 2 }, SITE_RIG), labels: new LabelLayer(byId('labels'), view.camera) };
     }
     return sp;
   };
-  const siteCard = new SiteCard(game, () => closeSite());
+  const siteCard = new SiteCard(game, {
+    back: () => closeSite(),
+    home: () => closeMap(),
+    deploy: () => startDeploy(),
+    cancel: () => endDeploy(),
+    placeAll: () => {
+      const d = siteCard.deployment;
+      if (!d) return;
+      if (!d.placeAll()) toast.show('Alle Soldaten stehen schon bereit.');
+      sitePart().view.setPlaced(d.placed);
+    },
+    launch: () => launchAttack(),
+    skip: () => {
+      sp?.view.finishFight();
+      game.finishBattle();
+    },
+    pick: (kind) => {
+      if (siteCard.deployment) siteCard.deployment.kind = kind;
+    },
+  });
   /** Welcher Ort gerade aus der Nähe zu sehen ist */
   let siteId = '';
 
@@ -126,6 +149,7 @@ function start(): void {
     game,
     () => closeMap(),
     (id) => openSite(id),
+    (id) => openSite(id, true),
     () => wm?.view.setSelected(null),
   );
 
@@ -151,6 +175,7 @@ function start(): void {
     else if (e.type === 'float' && screen === 'village') labels.float(e.text, e.at, e.delay);
     else if (e.type === 'levelUp') levelUp.push(e.level, e.unlocks);
     else if (e.type === 'inspect') info.open(e.building.id);
+    else if (e.type === 'battleEnded') showResult(e.battle, e.loot, e.xp);
   });
 
   const tileAt = (cx: number, cy: number): { x: number; z: number } | null => {
@@ -548,8 +573,12 @@ function start(): void {
   const canvasLabel = canvas.getAttribute('aria-label') ?? '';
   const mapLabel = 'Weltkarte rund um dein Dorf. Tippe in den Nebel, um einen Kundschafter loszuschicken, oder auf einen Ort, um mehr zu erfahren.';
 
-  /** Einen entdeckten fremden Ort aus der Nähe ansehen (aus dem Ortsfenster der Weltkarte) */
-  const openSite = (id: string): void => {
+  /**
+   * Einen entdeckten fremden Ort aus der Nähe ansehen (aus dem Ortsfenster der Weltkarte).
+   * Kämpfen dort gerade die eigenen Truppen, sieht man den Kampf; mit deploy geht es gleich
+   * ans Aufstellen.
+   */
+  const openSite = (id: string, deploy = false): void => {
     if (screen !== 'map') return;
     const first = !game.state.map.viewed.includes(id);
     if (!game.viewSite(id)) return;
@@ -572,15 +601,74 @@ function start(): void {
     s.rig.resize(window.innerWidth, window.innerHeight);
     document.body.classList.remove('onmap');
     document.body.classList.add('onsite');
-    siteCard.show(id);
     const p = placeById(id);
     canvas.setAttribute('aria-label', `${p?.name ?? 'Fremder Ort'} aus der Nähe. Tippe auf Gebäude und Verteidiger, um mehr zu erfahren.`);
-    if (first) toast.show('Tippe auf Gebäude und Verteidiger, um mehr über sie zu erfahren.');
+    const battle = game.state.battle;
+    if (battle?.place === id) {
+      s.rig.setZoom(DEPLOY_ZOOM);
+      s.rig.lookAt(0, window.innerWidth < window.innerHeight ? 3.5 : 1.5);
+      s.view.startFight(battle, game.now());
+      siteCard.show(id, 'battle');
+      canvas.setAttribute('aria-label', `Kampf um ${p?.name ?? 'einen fremden Ort'}. Deine Truppen kämpfen von selbst.`);
+      return;
+    }
+    siteCard.show(id);
+    if (deploy) startDeploy();
+    else if (first) toast.show('Tippe auf Gebäude und Verteidiger, um mehr über sie zu erfahren.');
+  };
+
+  /** Truppen rund um den Ort aufstellen */
+  const startDeploy = (): void => {
+    if (screen !== 'site') return;
+    const blocker = game.attackBlocker(siteId);
+    if (blocker) {
+      toast.show(blocker.long);
+      return;
+    }
+    const s = sitePart();
+    const layout = s.view.layout;
+    if (!layout) return;
+    siteCard.deployment = new Deployment(game, layout);
+    s.view.setDeploy(true);
+    // Etwas weiter weg, damit die helle Fläche auf allen Seiten zu sehen ist
+    s.rig.setZoom(DEPLOY_ZOOM);
+    s.rig.lookAt(0, window.innerWidth < window.innerHeight ? 3.5 : 1.5);
+    siteCard.setMode('deploy');
+    canvas.setAttribute('aria-label', `Truppen aufstellen vor ${placeById(siteId)?.name ?? 'dem Ort'}. Tippe auf die helle Fläche, um einen Soldaten hinzustellen, und auf eine Figur, um ihn zurückzunehmen.`);
+  };
+
+  const endDeploy = (): void => {
+    sp?.view.setDeploy(false);
+    siteCard.deployment = null;
+    if (screen === 'site') siteCard.setMode('view');
+  };
+
+  /** Angreifen mit den aufgestellten Truppen: Das Spiel rechnet, die Ansicht spielt ab */
+  const launchAttack = (): void => {
+    const d = siteCard.deployment;
+    if (!d || !game.attack(siteId, d.orders())) return;
+    siteCard.deployment = null;
+    const s = sitePart();
+    s.view.setDeploy(false);
+    const battle = game.state.battle;
+    if (battle) s.view.startFight(battle, game.now());
+    siteCard.setMode('battle');
+    canvas.setAttribute('aria-label', `Kampf um ${placeById(siteId)?.name ?? 'einen fremden Ort'}. Deine Truppen kämpfen von selbst.`);
+  };
+
+  /** Der Kampf ist vorbei: Wer zuschaut, sieht das Ergebnis */
+  const showResult = (battle: BattleData, loot: Cost, xp: number): void => {
+    if (screen !== 'site' || siteId !== battle.place || !sp) return;
+    sp.view.finishFight();
+    siteCard.result = { battle, loot, xp };
+    siteCard.setMode('result');
   };
 
   /** Zurück zur Weltkarte; reopen = das Fenster des Ortes wieder öffnen */
   const closeSite = (reopen = true): void => {
     if (screen !== 'site') return;
+    sp?.view.setDeploy(false);
+    sp?.view.endFight();
     sp?.labels.clear();
     siteCard.hide();
     screen = 'map';
@@ -597,10 +685,25 @@ function start(): void {
     }
   };
 
-  /** Tippen auf einen fremden Ort aus der Nähe: erzählt, was dort steht */
+  /** Tippen auf einen fremden Ort aus der Nähe: Truppen aufstellen oder erzählen, was dort steht */
   const siteTap = (cx: number, cy: number): void => {
     const { view: siteView, rig: siteRig } = sitePart();
-    const pick = siteView.pick(siteRig.rayAt(cx, cy));
+    const ray = siteRig.rayAt(cx, cy);
+    const d = siteCard.deployment;
+    if (siteCard.mode === 'deploy' && d) {
+      const own = siteView.pickPlaced(ray);
+      if (own !== null) d.remove(own);
+      else {
+        const at = siteView.groundAt(ray);
+        const r = at ? d.place(at.x, at.z) : 'bad';
+        if (r === 'bad') toast.show('Hier können deine Truppen nicht stehen. Tippe auf die helle Fläche rund um den Ort.');
+        else if (r === 'none') toast.show('Alle Soldaten stehen schon bereit. Tippe auf „Angreifen!“.');
+      }
+      siteView.setPlaced(d.placed);
+      siteCard.render();
+      return;
+    }
+    const pick = siteView.pick(ray);
     const p = placeById(siteId);
     if (pick && p) toast.show(siteTapText(p, pick));
   };
@@ -781,6 +884,13 @@ function start(): void {
   /** Bei fremden Orten: Hand über allem, was man antippen kann */
   const updateSiteHover = (): void => {
     const { view: siteView, rig: siteRig } = sitePart();
+    const d = siteCard.deployment;
+    if (mouse && d && siteCard.mode === 'deploy') {
+      const ray = siteRig.rayAt(mouse.x, mouse.y);
+      const at = siteView.groundAt(ray);
+      canvas.style.cursor = siteView.pickPlaced(ray) !== null || (at && d.canPlace(at.x, at.z)) ? 'pointer' : '';
+      return;
+    }
     canvas.style.cursor = mouse && siteView.pick(siteRig.rayAt(mouse.x, mouse.y)) ? 'pointer' : '';
   };
 
@@ -819,6 +929,7 @@ function start(): void {
       return;
     }
     if (e.key !== 'Escape') return;
+    if (screen === 'site' && siteCard.mode === 'deploy') return endDeploy();
     if (screen === 'site') return closeSite();
     buildSheet.close();
     menu.close();
@@ -857,6 +968,7 @@ function start(): void {
       updateSiteHover();
       const s = sitePart();
       s.view.update(now);
+      if (siteCard.mode === 'battle') siteCard.status = s.view.fightStatus();
       s.labels.begin();
       updateSiteLabels(s.view, s.labels, siteId);
       renderer.render(s.view.scene, s.view.camera);
@@ -905,6 +1017,12 @@ function start(): void {
     get siteCamera() {
       return sitePart().view.camera;
     },
+    get siteView() {
+      return sitePart().view;
+    },
+    get deployment() {
+      return siteCard.deployment;
+    },
     openMap,
     closeMap,
     openSite,
@@ -922,9 +1040,11 @@ declare global {
       mapCamera: import('three').PerspectiveCamera;
       siteRig: CameraRig;
       siteCamera: import('three').PerspectiveCamera;
+      siteView: SiteView;
+      deployment: Deployment | null;
       openMap: () => void;
       closeMap: () => void;
-      openSite: (id: string) => void;
+      openSite: (id: string, deploy?: boolean) => void;
       closeSite: () => void;
     };
   }

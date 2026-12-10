@@ -7,6 +7,7 @@
 import {
   ARMY,
   BAKERY,
+  BATTLE,
   BUILDINGS,
   BUILD_ORDER,
   DEMOLISH,
@@ -31,6 +32,7 @@ import {
   START_RESOURCES,
   STORAGE_BASE,
   TIMING,
+  TROOPS,
   WORLD_MAP,
   XP_LEVELS,
   YIELD,
@@ -43,14 +45,19 @@ import {
   limitFor,
   nextLimitLevel,
   placeById,
+  rankName,
   rankOf,
   slotsFor,
   type QuestDef,
+  type TroopKind,
   type UpgradeDef,
 } from './config';
+import { BattleSim, canDeploy, deployCells } from './battle';
 import { formatDuration } from './format';
 import { findPath, type Cell, type PathGrid } from './pathfinding';
+import { createSite } from './sites';
 import type {
+  BattleData,
   BuildingData,
   BuildingType,
   Cost,
@@ -65,6 +72,7 @@ import type {
   Task,
   TradeKey,
   TreeState,
+  TroopData,
   Vec2,
   Vec3,
   Villager,
@@ -73,6 +81,11 @@ import { footprintCenter, tileCenter, worldToTile, type World } from './world';
 import { HOME_STRIP, inStrips, onMap, scoutOutMs, scoutPhase, scoutPos, tripMs, tripStrips, type ScoutPhase } from './worldmap';
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>;
+
+/** „a, b und c“ */
+function listText(parts: string[]): string {
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} und ${parts[parts.length - 1]}` : (parts[0] ?? '');
+}
 
 export interface GameOptions {
   /** Uhr (für Tests austauschbar) */
@@ -116,8 +129,9 @@ function emptyState(): GameState {
     paths: [],
     trees: {},
     rocks: {},
-    stats: { chop: 0, harvest: 0, mine: 0, path: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, built: {} },
-    map: { opened: false, seen: [], known: [], looted: [], viewed: [], scout: null },
+    stats: { chop: 0, harvest: 0, mine: 0, path: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, built: {} },
+    map: { opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null },
+    battle: null,
     quest: 0,
     qv: QUEST_VERSION,
     surplus: {},
@@ -151,14 +165,22 @@ export function normalizeState(o: any): GameState | null {
     stats: { ...base.stats, ...(o.stats ?? {}), built: { ...(o.stats?.built ?? {}) } },
     buildings: o.buildings
       .filter((b: BuildingData) => b && b.type in BUILDINGS)
-      .map((b: BuildingData) => ({ ...b, level: b.level ?? 1, rot: (((b.rot ?? 0) % 4) + 4) % 4 })),
+      .map((b: BuildingData) => ({
+        ...b,
+        level: b.level ?? 1,
+        rot: (((b.rot ?? 0) % 4) + 4) % 4,
+        // Vor Version 0.0.11 gab es nur Krieger
+        ...(b.training ? { training: { ...b.training, kind: troopKind(b.training.kind) } } : {}),
+      })),
     army: Array.isArray(o.army)
-      ? o.army.filter((a: SoldierData) => a && typeof a.id === 'number').map((a: SoldierData) => ({ id: a.id, house: a.house ?? 0, drills: a.drills ?? 0 }))
+      ? o.army.filter((a: SoldierData) => a && typeof a.id === 'number').map((a: SoldierData) => ({ id: a.id, house: a.house ?? 0, drills: a.drills ?? 0, kind: troopKind(a.kind) }))
       : [],
     map: normalizeMap(o.map),
+    battle: null,
   };
   // Ohne Kaserne gibt es keine Soldaten: Sie sind wieder Bewohner ihrer Häuser
   if (!s.buildings.some((b) => b.type === 'kaserne')) s.army = [];
+  s.battle = normalizeBattle(o.battle, s.army);
   if (o.v === 1) migrateFromV1(s);
   else shiftQuests(s, o.qv ?? 1);
   s.qv = QUEST_VERSION;
@@ -166,6 +188,19 @@ export function normalizeState(o: any): GameState | null {
 }
 
 const isNum = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+const troopKind = (k: unknown): TroopKind => (k === 'bogner' ? 'bogner' : 'krieger');
+
+/** Laufender Kampf aus einem geladenen Spielstand; Soldaten, die es nicht mehr gibt, fallen weg */
+function normalizeBattle(o: any, army: SoldierData[]): BattleData | null {
+  if (!o || typeof o !== 'object' || typeof o.place !== 'string' || !isTarget(placeById(o.place)) || !isNum(o.seed) || !isNum(o.start) || !isNum(o.dur) || !Array.isArray(o.troops)) return null;
+  const ids = new Set(army.map((a) => a.id));
+  const troops: TroopData[] = o.troops
+    .filter((t: any) => t && ids.has(t.soldier) && isNum(t.x) && isNum(t.z) && isNum(t.rank))
+    .map((t: TroopData) => ({ soldier: t.soldier, kind: troopKind(t.kind), rank: t.rank, x: t.x, z: t.z }));
+  if (!troops.length) return null;
+  const fallen = Array.isArray(o.fallen) ? o.fallen.filter((id: unknown) => troops.some((t) => t.soldier === id)) : [];
+  return { place: o.place, seed: o.seed, start: o.start, dur: Math.max(0, o.dur), troops, won: !!o.won, fallen, slain: isNum(o.slain) ? o.slain : 0 };
+}
 
 /** Weltkarte aus einem geladenen Spielstand; ältere Stände (vor Version 0.0.9) haben noch keine */
 function normalizeMap(o: any): MapState {
@@ -183,6 +218,7 @@ function normalizeMap(o: any): MapState {
     known: ids(m.known),
     looted: ids(m.looted),
     viewed: ids(m.viewed),
+    raided: Object.fromEntries(Object.entries(m.raided && typeof m.raided === 'object' ? m.raided : {}).filter(([id, t]) => isTarget(placeById(id)) && isNum(t))) as Record<string, number>,
     scout,
   };
 }
@@ -247,6 +283,8 @@ export class Game {
   private hungerMs = 0;
   /** Wie lange schon wieder genug Nahrung da ist, damit Fortgezogene zurückkehren */
   private returnMs = 0;
+  /** Wie lange schon ein Wohnhaus leer steht, weil sein Soldat gefallen ist */
+  private newcomerMs = 0;
   private lastFullToast = -Infinity;
 
   constructor(
@@ -538,7 +576,7 @@ export class Game {
   }
   /** Bewohner, die in einem Wohnhaus leben (ohne die Fortgezogenen) */
   residentsOf(b: BuildingData): number {
-    return b.type === 'haus' && b.done ? Math.max(0, atLevel(EFFECTS.houseVillagers, b.level) - (b.away ?? 0)) : 0;
+    return b.type === 'haus' && b.done ? Math.max(0, atLevel(EFFECTS.houseVillagers, b.level) - (b.away ?? 0) - (b.vacant ?? 0)) : 0;
   }
   /** Bewohner eines Wohnhauses, die gerade Soldat sind oder ausgebildet werden */
   draftedFrom(houseId: number): number {
@@ -565,11 +603,19 @@ export class Game {
   armyPower(): number {
     return armyPower(this.state);
   }
-  /** Soldaten je Rang (Index wie RANKS) */
-  rankCounts(): number[] {
+  /** Soldaten je Rang (Index wie RANKS), auf Wunsch nur einer Truppenart */
+  rankCounts(kind?: TroopKind): number[] {
     const counts = RANKS.map(() => 0);
-    for (const sol of this.state.army) counts[rankOf(sol.drills)]++;
+    for (const sol of this.state.army) if (!kind || sol.kind === kind) counts[rankOf(sol.drills)]++;
     return counts;
+  }
+  /** Ist dieser Soldat gerade im Kampf? */
+  inBattle(soldier: number): boolean {
+    return !!this.state.battle?.troops.some((t) => t.soldier === soldier);
+  }
+  /** Soldaten, die zu Hause sind und in den Kampf ziehen können */
+  readyTroops(): SoldierData[] {
+    return this.state.army.filter((sol) => !this.inBattle(sol.id));
   }
   trainMs(b: BuildingData): number {
     return atLevel(ARMY.trainMs, b.level);
@@ -581,7 +627,7 @@ export class Game {
     return b.training ? Math.max(0, b.training.start + this.trainMs(b) - now) : 0;
   }
   /** Warum gerade kein Soldat ausgebildet werden kann, oder null */
-  trainBlocker(b: BuildingData): Blocker | null {
+  trainBlocker(b: BuildingData, kind: TroopKind = 'krieger'): Blocker | null {
     if (!b.done) return { short: 'Wird gebaut', long: 'Die Kaserne wird noch gebaut.' };
     if (b.training) return { short: 'Ausbildung läuft', long: 'In der Kaserne wird gerade ein Soldat ausgebildet. Warte, bis er fertig ist.' };
     const cap = this.armyCapacity();
@@ -593,8 +639,9 @@ export class Game {
       return { short: 'Zu wenig Bewohner', long: `Mindestens ${ARMY.minWorkers} Bewohner müssen weiter für dich arbeiten. Baue mehr Wohnhäuser.` };
     }
     if (!this.villagers.some((v) => !v.task)) return { short: 'Alle beschäftigt', long: 'Alle Bewohner sind gerade beschäftigt. Warte, bis einer frei ist.' };
-    if (!this.canAfford(ARMY.cost)) {
-      const m = this.missing(ARMY.cost);
+    const cost = TROOPS[kind].cost;
+    if (!this.canAfford(cost)) {
+      const m = this.missing(cost);
       return { short: `Fehlt: ${m}`, long: `Für die Ausrüstung fehlt dir: ${m}` };
     }
     return null;
@@ -751,6 +798,30 @@ export class Game {
   canViewSite(id: string): boolean {
     return this.mapUnlocked() && this.isKnown(id) && isTarget(placeById(id));
   }
+  /** Bis zu diesem Zeitpunkt ist ein Ort nach einem Sieg geplündert; 0 = nicht geplündert */
+  raidedUntil(id: string, now = this.now()): number {
+    const t = this.state.map.raided[id] ?? 0;
+    return t > now ? t : 0;
+  }
+  /** Millisekunden, bis der laufende Kampf entschieden ist */
+  battleRemainingMs(now = this.now()): number {
+    const b = this.state.battle;
+    return b ? Math.max(0, b.start + b.dur - now) : 0;
+  }
+  /** Warum man diesen Ort gerade nicht angreifen kann, oder null */
+  attackBlocker(id: string): Blocker | null {
+    const p = placeById(id);
+    if (!this.canViewSite(id) || !isTarget(p)) return { short: 'Nicht möglich', long: 'Diesen Ort kannst du nicht angreifen.' };
+    const b = this.state.battle;
+    if (b) {
+      const where = placeById(b.place)?.name ?? 'einen Ort';
+      return { short: 'Kampf läuft', long: b.place === id ? `Deine Truppen kämpfen gerade um ${where}.` : `Deine Truppen kämpfen gerade um ${where}. Warte, bis sie zurück sind.` };
+    }
+    const until = this.raidedUntil(id);
+    if (until) return { short: 'Geplündert', long: `${p.name} ist geplündert. In ${formatDuration((until - this.now()) / 1000)} sind Verteidiger und Beute wieder da.` };
+    if (!this.state.army.length) return { short: 'Keine Soldaten', long: 'Du hast noch keine Soldaten. Bilde in der Kaserne welche aus.' };
+    return null;
+  }
   /** Alle erkundeten Gebiete, auch das, was der Kundschafter gerade sieht */
   revealStrips(now = this.now()): Strip[] {
     const m = this.state.map;
@@ -812,6 +883,100 @@ export class Game {
       m.viewed.push(id);
       this.save();
     }
+    return true;
+  }
+
+  /**
+   * Angriff auf einen Ort: Die Soldaten stehen an den gewählten Plätzen auf dem Plan des Ortes.
+   * Der Kampf wird sofort ganz ausgerechnet; das Ergebnis gilt, sobald er vorbei ist
+   * (auch bei geschlossener App). Die Grafik spielt ihn mit demselben Startwert ab.
+   */
+  attack(id: string, placed: { soldier: number; x: number; z: number }[]): boolean {
+    const blocker = this.attackBlocker(id);
+    if (blocker) return this.toast(blocker.long);
+    const layout = createSite(id);
+    if (!layout || !placed.length) return this.toast('Stelle zuerst Truppen auf.');
+    const cells = deployCells(layout);
+    const troops: TroopData[] = [];
+    for (const p of placed) {
+      const sol = this.state.army.find((a) => a.id === p.soldier);
+      if (!sol || troops.some((t) => t.soldier === sol.id) || !canDeploy(layout, p.x, p.z, cells)) return this.toast('So kannst du deine Truppen nicht aufstellen.');
+      troops.push({ soldier: sol.id, kind: sol.kind, rank: rankOf(sol.drills), x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 });
+    }
+    const seed = Math.floor(this.random() * 2 ** 31);
+    const result = new BattleSim(layout, troops, seed).run();
+    const battle: BattleData = {
+      place: id,
+      seed,
+      start: this.now(),
+      dur: Math.round(result.seconds * 1000) + BATTLE.epilogueMs,
+      troops,
+      won: result.won,
+      fallen: result.fallen,
+      slain: result.slain,
+    };
+    this.state.battle = battle;
+    // Die Soldaten ziehen aus dem Dorf
+    for (const t of troops) this.marchOut(t.soldier);
+    this.emit({ type: 'battleStarted', battle });
+    this.save();
+    return true;
+  }
+
+  /**
+   * Der Kampf ist entschieden (oder wird übersprungen): Gefallene kommen nicht zurück,
+   * Überlebende kehren in die Kaserne heim, nach einem Sieg kommt die Beute ins Lager.
+   */
+  finishBattle(): boolean {
+    const b = this.state.battle;
+    if (!b) return false;
+    this.state.battle = null;
+    const p = placeById(b.place);
+    const now = this.now();
+    for (const id of b.fallen) {
+      const sol = this.state.army.find((a) => a.id === id);
+      if (!sol) continue;
+      this.state.army.splice(this.state.army.indexOf(sol), 1);
+      // Sein Platz im Wohnhaus bleibt leer, bis jemand Neues einzieht
+      const house = this.getBuilding(sol.house);
+      if (house?.type === 'haus') house.vacant = (house.vacant ?? 0) + 1;
+      this.state.stats.fallen++;
+    }
+    const k = this.barracks();
+    for (const t of b.troops) {
+      const sol = this.state.army.find((a) => a.id === t.soldier);
+      if (sol && k) this.homecoming(sol, k);
+    }
+    const loot: Cost = {};
+    let xp = 0;
+    let lost = false;
+    if (b.won && isTarget(p)) {
+      for (const key of Object.keys(p.loot) as ResKey[]) {
+        const n = p.loot[key] ?? 0;
+        if (n <= 0) continue;
+        loot[key] = n;
+        if (key === 'gold') this.earnGold(n);
+        else {
+          const r = this.store(key, n);
+          if (r.stored + r.sold < n) lost = true;
+        }
+      }
+      xp = BATTLE.xpWin[p.difficulty - 1] ?? 0;
+      this.state.map.raided[p.id] = now + BATTLE.recoverMs;
+      this.state.stats.wins++;
+      if (p.kind === 'volk') this.state.stats.jarls++;
+    } else this.state.stats.losses++;
+    const n = b.fallen.length;
+    const dead = n === 0 ? '' : n === 1 ? ' Ein Soldat ist gefallen.' : ` ${n} Soldaten sind gefallen.`;
+    if (b.won) {
+      const list = listText((Object.keys(loot) as ResKey[]).map((key) => `${loot[key]} ${RES_NAMES[key]}`));
+      this.toast(`Sieg bei ${p?.name ?? 'dem Ort'}! Beute: ${list}.${lost ? ' Leider passte nicht alles ins Lager.' : ''}${dead || ' Alle Soldaten sind heil zurück.'}`);
+    } else {
+      this.toast(`Niederlage bei ${p?.name ?? 'dem Ort'}.${n === b.troops.length ? ' Keiner deiner Soldaten hat überlebt.' : `${dead} Die anderen kehren heim.`}`);
+    }
+    this.emit({ type: 'battleEnded', battle: b, loot, xp });
+    this.gainXP(xp);
+    this.save();
     return true;
   }
 
@@ -934,10 +1099,10 @@ export class Game {
    * Kaserne: Ein freier Bewohner geht zur Kaserne und wird dort zum Soldaten ausgebildet.
    * Die Ausbildung läuft über Zeitpunkte, also auch bei geschlossener App weiter.
    */
-  trainSoldier(id: number): boolean {
+  trainSoldier(id: number, kind: TroopKind = 'krieger'): boolean {
     const b = this.getBuilding(id);
     if (!b || b.type !== 'kaserne') return false;
-    const blocker = this.trainBlocker(b);
+    const blocker = this.trainBlocker(b, kind);
     if (blocker) return this.toast(blocker.long);
     const now = this.now();
     // Der nächste freie Bewohner geht hin
@@ -949,16 +1114,16 @@ export class Game {
       if (r && (!best || r.cost < best.cost)) best = { v, cost: r.cost };
     }
     const v = best?.v ?? free[0];
-    this.pay(ARMY.cost);
+    this.pay(TROOPS[kind].cost);
     this.villagers.splice(this.villagers.indexOf(v), 1);
     v.inside = false;
     v.entering = false;
     v.recruit = true;
-    b.training = { start: now, house: v.house };
+    b.training = { start: now, house: v.house, kind };
     if (this.recruitRoute(v)) this.recruits.push(v);
     else this.emit({ type: 'villagerRemoved', id: v.id });
     this.emit({ type: 'float', text: 'Ausbildung beginnt', at: this.labelAnchor(b) });
-    this.toast(`Ein Bewohner wird zum Soldaten ausgebildet · ${formatDuration(this.trainMs(b) / 1000)}`);
+    this.toast(`Ein Bewohner wird zum ${kind === 'bogner' ? 'Bogenschützen' : 'Krieger'} ausgebildet · ${formatDuration(this.trainMs(b) / 1000)}`);
     this.save();
     return true;
   }
@@ -971,10 +1136,12 @@ export class Game {
     const b = this.getBuilding(id);
     if (!b || b.type !== 'kaserne') return false;
     if (!this.state.army.length) return this.toast('In der Kaserne wohnen keine Soldaten.');
+    const home = this.readyTroops();
+    if (!home.length) return this.toast('Alle Soldaten sind gerade im Kampf. Warte, bis sie zurück sind.');
     const now = this.now();
     // Am liebsten einer, der gerade nicht übt
-    const sol = [...this.state.army].sort((a, c) => a.drills - c.drills || Number(this.isDrilling(a.id)) - Number(this.isDrilling(c.id)))[0];
-    const rank = RANKS[rankOf(sol.drills)];
+    const sol = home.sort((a, c) => a.drills - c.drills || Number(this.isDrilling(a.id)) - Number(this.isDrilling(c.id)))[0];
+    const rank = rankName(sol.kind, rankOf(sol.drills));
     this.state.army.splice(this.state.army.indexOf(sol), 1);
     const w = this.soldiers.find((v) => v.soldier === sol.id);
     const house = this.getBuilding(sol.house);
@@ -1173,6 +1340,7 @@ export class Game {
       else if (b.up && now >= b.up.start + b.up.dur * 1000) this.finishUpgrade(b);
       if (b.training && b.done && now >= b.training.start + this.trainMs(b)) this.finishTraining(b);
     }
+    if (this.state.battle && now >= this.state.battle.start + this.state.battle.dur) this.finishBattle();
     this.eat(dt);
     this.migrate(dt);
     this.updateVillagers(dt, now);
@@ -1224,18 +1392,21 @@ export class Game {
   /** Ein Soldat ist fertig ausgebildet und kommt aus der Kaserne */
   private finishTraining(b: BuildingData): void {
     const house = b.training?.house ?? 0;
+    const kind = b.training?.kind ?? 'krieger';
     delete b.training;
-    const sol: SoldierData = { id: this.state.nextId++, house: this.getBuilding(house) ? house : 0, drills: 0 };
+    const sol: SoldierData = { id: this.state.nextId++, house: this.getBuilding(house) ? house : 0, drills: 0, kind };
     this.state.army.push(sol);
     this.state.stats.recruited++;
+    if (kind === 'bogner') this.state.stats.archers++;
     // Ist der Bewohner noch auf dem Weg zur Kaserne, geht er jetzt hinein
     for (const v of this.recruits) this.emit({ type: 'villagerRemoved', id: v.id });
     this.recruits.length = 0;
     this.spawnSoldier(sol, b, false);
     const at = this.labelAnchor(b);
-    this.emit({ type: 'float', text: '+1 Soldat', at });
+    this.emit({ type: 'float', text: kind === 'bogner' ? '+1 Bogenschütze' : '+1 Krieger', at });
     const ground = this.state.buildings.some((g) => g.type === 'uebungsplatz' && g.done);
-    this.toast(`Ein neuer Soldat ist fertig ausgebildet!${ground ? '' : ' Baue einen Übungsplatz, dort lernt er zu kämpfen.'}`);
+    const who = kind === 'bogner' ? 'Bogenschütze' : 'Krieger';
+    this.toast(`Ein neuer ${who} ist fertig ausgebildet!${ground ? '' : ` Baue einen Übungsplatz, dort lernt er ${kind === 'bogner' ? 'zu schießen' : 'zu kämpfen'}.`}`);
     this.gainXP(ARMY.xpTrain, at, 400);
     this.save();
   }
@@ -1280,6 +1451,7 @@ export class Game {
       return;
     }
     this.hungerMs = 0;
+    this.newcomer(dt);
     const house = this.state.buildings.find((b) => b.type === 'haus' && b.done && (b.away ?? 0) > 0);
     if (!house || this.state.res.food < FOOD.returnFood) {
       this.returnMs = 0;
@@ -1321,10 +1493,34 @@ export class Game {
     else this.emit({ type: 'villagerRemoved', id: v.id });
   }
 
+  /** Für einen gefallenen Soldaten zieht nach einer Weile ein neuer Bewohner ins leere Haus */
+  private newcomer(dt: number): void {
+    const house = this.state.buildings.find((b) => b.type === 'haus' && b.done && (b.vacant ?? 0) > 0);
+    if (!house || this.state.res.food < FOOD.returnFood) {
+      this.newcomerMs = 0;
+      return;
+    }
+    this.newcomerMs += dt * 1000;
+    if (this.newcomerMs < BATTLE.newcomerMs) return;
+    this.newcomerMs = 0;
+    house.vacant = Math.max(0, (house.vacant ?? 0) - 1);
+    if (!house.vacant) delete house.vacant;
+    this.walkIn(house);
+    this.toast('Ein neuer Bewohner ist in ein leeres Wohnhaus gezogen.');
+    this.save();
+  }
+
   /** Ein Fortgezogener kommt vom Kartenrand zurück nach Hause */
   private returnHome(b: BuildingData): void {
     b.away = Math.max(0, (b.away ?? 0) - 1);
     if (!b.away) delete b.away;
+    this.walkIn(b);
+    this.toast('Ein Bewohner ist ins Dorf zurückgekehrt.');
+    this.save();
+  }
+
+  /** Ein Bewohner kommt vom Kartenrand und geht in dieses Wohnhaus */
+  private walkIn(b: BuildingData): void {
     const v = this.newWalker('worker', b.id);
     const home = this.homeCell(v);
     const r = home ? findPath(this.grid, home, this.edgeCells()) : null;
@@ -1338,8 +1534,6 @@ export class Game {
     }
     this.emit({ type: 'villagerAdded', villager: v });
     this.emit({ type: 'float', text: '+1 Bewohner', at: this.labelAnchor(b) });
-    this.toast('Ein Bewohner ist ins Dorf zurückgekehrt.');
-    this.save();
   }
 
   /** Begehbare Felder am Kartenrand */
@@ -1389,11 +1583,43 @@ export class Game {
     if (!silent) this.emit({ type: 'villagerAdded', villager: v });
   }
 
+  /** Ein Soldat zieht in den Kampf: Er geht zum Kartenrand und verschwindet dort */
+  private marchOut(id: number): void {
+    const v = this.soldiers.find((w) => w.soldier === id);
+    if (!v) return;
+    this.soldiers.splice(this.soldiers.indexOf(v), 1);
+    if (v.task) this.release(v.task);
+    v.task = null;
+    v.face = null;
+    v.inside = false;
+    v.entering = false;
+    v.leaving = true;
+    if (this.exitRoute(v)) this.leavers.push(v);
+    else this.emit({ type: 'villagerRemoved', id: v.id });
+  }
+
+  /** Ein Soldat kommt aus dem Kampf zurück: vom Kartenrand zur Kaserne */
+  private homecoming(sol: SoldierData, barracks: BuildingData): void {
+    // Ist er noch auf dem Weg hinaus (Kampf übersprungen), kehrt er gleich um
+    const out = this.leavers.findIndex((w) => w.soldier === sol.id);
+    if (out >= 0) this.emit({ type: 'villagerRemoved', id: this.leavers.splice(out, 1)[0].id });
+    this.spawnSoldier(sol, barracks, true);
+    const v = this.soldiers[this.soldiers.length - 1];
+    const home = this.homeCell(v);
+    const r = home ? findPath(this.gridOf(v), home, this.edgeCells()) : null;
+    if (home && r) {
+      v.pos = this.beyondEdge(r.cells[r.cells.length - 1]);
+      this.goHome(v, this.now());
+    }
+    this.emit({ type: 'villagerAdded', villager: v });
+  }
+
   /** Soldaten-Figur vor der Kaserne aufstellen */
   private spawnSoldier(sol: SoldierData, barracks: BuildingData, silent: boolean): void {
     const v = this.newWalker('soldier', barracks.id);
     v.soldier = sol.id;
     v.rank = rankOf(sol.drills);
+    v.troop = sol.kind;
     this.soldiers.push(v);
     const home = this.homeCell(v);
     v.pos = home ? this.homeSpot(v, home) : this.centerOf(barracks);
@@ -1507,24 +1733,29 @@ export class Game {
     if (!b) return null;
     if (task.type === 'drill') {
       // Soldaten stellen sich auf den Übungsplatz (nur sie dürfen ihn betreten)
-      const spot = this.drillSpot(b, task.spot);
+      const spot = this.drillSpot(b, task.spot, task.bow);
       return { goals: [this.cellOf(spot.pos)], face: spot.face };
     }
     const d = this.dims(b);
     return { goals: this.ring(b.x, b.z, d.w, d.h), face: this.centerOf(b) };
   }
 
-  /** Wo ein Soldat auf dem Übungsplatz steht und wohin er schlägt (mit Drehung des Platzes) */
-  drillSpot(b: BuildingData, spot: number): { pos: Vec2; face: Vec2 } {
+  /**
+   * Wo ein Soldat auf dem Übungsplatz steht und wohin er schlägt (mit Drehung des Platzes).
+   * Bogenschützen stehen weiter hinten und zielen auf die Puppe ihrer Seite.
+   */
+  drillSpot(b: BuildingData, spot: number, bow = false): { pos: Vec2; face: Vec2 } {
     const c = this.centerOf(b);
     const l = DRILL_LAYOUT[spot] ?? DRILL_LAYOUT[0];
+    const at = bow ? l.bow : l.at;
+    const face = bow ? DRILL_LAYOUT[spot % 2].face : l.face;
     // Drehung im Uhrzeigersinn um die Mitte, wie bei der Grafik
     const turn = (x: number, z: number): Vec2 => {
       const r = b.rot % 4;
       const [dx, dz] = r === 0 ? [x, z] : r === 1 ? [-z, x] : r === 2 ? [-x, -z] : [z, -x];
       return { x: c.x + dx, z: c.z + dz };
     };
-    return { pos: turn(l.at[0], l.at[1]), face: turn(l.face[0], l.face[1]) };
+    return { pos: turn(at[0], at[1]), face: turn(face[0], face[1]) };
   }
 
   /** Weg zu einer Aufgabe: Wegpunkte, Laufzeit und Blickrichtung bei der Arbeit, oder null */
@@ -1536,7 +1767,7 @@ export class Game {
     const last = r.cells[r.cells.length - 1];
     if (task.type === 'drill') {
       const b = this.getBuilding(task.building);
-      return b ? { route: this.routeFrom(r.cells, this.drillSpot(b, task.spot).pos), cost: r.cost, face: target.face } : null;
+      return b ? { route: this.routeFrom(r.cells, this.drillSpot(b, task.spot, task.bow).pos), cost: r.cost, face: target.face } : null;
     }
     return { route: this.routeFrom(r.cells, this.workSpot(last, target.face)), cost: r.cost, face: target.face };
   }
@@ -1647,7 +1878,7 @@ export class Game {
       for (const g of grounds) {
         const spot = this.freeDrillSpot(g);
         if (spot < 0) continue;
-        const task: Task = { type: 'drill', building: g.id, spot };
+        const task: Task = { type: 'drill', building: g.id, spot, ...(v.troop === 'bogner' ? { bow: true } : {}) };
         const plan = this.taskRoute(v, task);
         if (plan && (!best || plan.cost < best.plan.cost)) best = { task, plan };
       }
@@ -1675,8 +1906,9 @@ export class Game {
     if (rank !== v.rank) {
       v.rank = rank;
       this.emit({ type: 'soldierPromoted', villager: v });
-      this.emit({ type: 'float', text: `Befördert: ${RANKS[rank].name}`, at: { ...at, y: 1.15 }, delay: 350 });
-      this.toast(`Ein Soldat wurde zum ${RANKS[rank].dative} befördert!${rank === RANKS.length - 1 ? ' Er hat ausgelernt und bewacht jetzt das Dorf.' : ''}`);
+      const name = rankName(sol.kind, rank);
+      this.emit({ type: 'float', text: `Befördert: ${name.name}`, at: { ...at, y: 1.15 }, delay: 350 });
+      this.toast(`Ein ${sol.kind === 'bogner' ? 'Bogenschütze' : 'Soldat'} wurde zum ${name.dative} befördert!${rank === RANKS.length - 1 ? ' Er hat ausgelernt und bewacht jetzt das Dorf.' : ''}`);
     }
     this.save();
   }
@@ -2228,7 +2460,8 @@ export class Game {
       for (let i = 0; i < count; i++) this.spawnVillager(b, true);
     }
     const barracks = this.barracks();
-    if (barracks) for (const sol of this.state.army) this.spawnSoldier(sol, barracks, true);
+    // Wer gerade kämpft, ist nicht im Dorf
+    if (barracks) for (const sol of this.state.army) if (!this.inBattle(sol.id)) this.spawnSoldier(sol, barracks, true);
     this.syncBuilders(true);
     this.dispatchBuilders(true);
   }

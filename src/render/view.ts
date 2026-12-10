@@ -26,6 +26,8 @@ import {
   COLORS,
   box,
   frameGeometry,
+  aimArcher,
+  makeArcher,
   makeBuilder,
   makeBuilding,
   makePathTile,
@@ -39,10 +41,13 @@ import {
   makeVillager,
   makeWaterTile,
   mat,
+  part,
   dustMaterial,
   smokeGeometry,
   smokeMaterial,
+  showArcherRank,
   showRank,
+  type ArcherModel,
   type ModelInfo,
   type SoldierModel,
 } from './models';
@@ -78,8 +83,11 @@ interface WalkerView {
   arm: Group | null;
   plank: Mesh | null;
   lastPhase: number;
-  /** Nur Soldaten: Ausrüstung je Rang */
+  /** Nur Krieger: Ausrüstung je Rang */
   soldier?: SoldierModel;
+  /** Nur Bogenschützen: Bogen und der Pfeil, der zur Strohpuppe fliegt */
+  archer?: ArcherModel;
+  arrow?: Group;
 }
 interface Chip {
   mesh: Mesh;
@@ -99,6 +107,11 @@ const HAMMER_MS = 720;
 const SWING_MS = 900;
 /** Ab diesem Anteil des Hiebs schlägt das Schwert zu */
 const STRIKE_AT = 0.62;
+/** Ein Schuss beim Üben: spannen, loslassen, der Pfeil fliegt und steckt kurz in der Puppe */
+const SHOOT_MS = 2300;
+const RELEASE_AT = 0.58;
+const ARROW_HIT = 0.7;
+const ARROW_GONE = 0.86;
 const CHIP_LIFE = 0.45;
 /** Alle so viele Sekunden ein Rauchwölkchen, wenn jemand zu Hause ist */
 const SMOKE_EVERY = 0.7;
@@ -413,7 +426,14 @@ export class GameView {
 
   private addWalker(v: Villager): void {
     if (this.walkers.has(v.id)) return;
-    if (v.role === 'soldier') {
+    if (v.role === 'soldier' && v.troop === 'bogner') {
+      const archer = makeArcher();
+      showArcherRank(archer, v.rank ?? 0);
+      const arrow = makeFlyingArrow();
+      arrow.visible = false;
+      this.dynamic.add(archer.root, arrow);
+      this.walkers.set(v.id, { root: archer.root, body: archer.body, arm: archer.arm, plank: null, lastPhase: 0, archer, arrow });
+    } else if (v.role === 'soldier') {
       const soldier = makeSoldier();
       showRank(soldier, v.rank ?? 0);
       this.dynamic.add(soldier.root);
@@ -432,8 +452,9 @@ export class GameView {
   /** Soldat befördert: neue Ausrüstung und ein paar goldene Funken */
   private promote(v: Villager): void {
     const view = this.walkers.get(v.id);
-    if (!view?.soldier) return;
-    showRank(view.soldier, v.rank ?? 0);
+    if (!view?.soldier && !view?.archer) return;
+    if (view.soldier) showRank(view.soldier, v.rank ?? 0);
+    if (view.archer) showArcherRank(view.archer, v.rank ?? 0);
     for (let i = 0; i < 10; i++) {
       const mesh = new Mesh(box(0.03, 0.03, 0.03), this.sparkMat);
       mesh.position.set(v.pos.x, 0.45, v.pos.z);
@@ -448,6 +469,7 @@ export class GameView {
     const view = this.walkers.get(id);
     if (!view) return;
     this.dynamic.remove(view.root);
+    if (view.arrow) this.dynamic.remove(view.arrow);
     this.walkers.delete(id);
   }
 
@@ -499,6 +521,10 @@ export class GameView {
       this.animateSoldier(v, view, working, now);
       return;
     }
+    if (view.archer) {
+      this.animateArcher(v, view, working, now);
+      return;
+    }
     if (!view.arm) {
       view.body.rotation.x = working ? Math.sin(now / 70) * 0.25 : 0;
       return;
@@ -535,12 +561,57 @@ export class GameView {
     }
   }
 
-  /** Strohpuppen wackeln, wenn ein Soldat sie trifft */
+  /**
+   * Bogenschütze beim Üben: Pfeil auflegen, Sehne spannen, loslassen. Der Pfeil fliegt im
+   * Bogen zur Strohpuppe und steckt kurz darin. Sonst trägt er den Bogen locker in der Hand.
+   */
+  private animateArcher(v: Villager, view: WalkerView, working: boolean, now: number): void {
+    const m = view.archer!;
+    const arrow = view.arrow!;
+    view.body.rotation.x = 0;
+    const b = working && v.task?.type === 'drill' ? this.game.getBuilding(v.task.building) : undefined;
+    if (!b || v.task?.type !== 'drill') {
+      aimArcher(m, 0, 0, false);
+      arrow.visible = false;
+      return;
+    }
+    const p = shootPhase(v, now);
+    const pull = p < 0.12 ? 0 : p < 0.5 ? Math.sin(((p - 0.12) / 0.38) * (Math.PI / 2)) : p < RELEASE_AT ? 1 : 0;
+    aimArcher(m, 1, pull, p < RELEASE_AT || p > ARROW_GONE);
+    view.body.rotation.x = p < RELEASE_AT ? -0.04 * pull : 0;
+    arrow.visible = p >= RELEASE_AT && p < ARROW_GONE;
+    if (!arrow.visible) return;
+    // Von der Bogenhand zur Puppe, leicht im Bogen
+    const to = this.game.drillSpot(b, v.task.spot, true).face;
+    const dx = to.x - v.pos.x;
+    const dz = to.z - v.pos.z;
+    const len = Math.hypot(dx, dz) || 1;
+    const x0 = v.pos.x + (dx / len) * 0.2;
+    const z0 = v.pos.z + (dz / len) * 0.2;
+    const x1 = to.x - (dx / len) * 0.07;
+    const z1 = to.z - (dz / len) * 0.07;
+    const f = Math.min(1, (p - RELEASE_AT) / (ARROW_HIT - RELEASE_AT));
+    arrow.position.set(x0 + (x1 - x0) * f, 0.3 + Math.sin(f * Math.PI) * 0.1, z0 + (z1 - z0) * f);
+    arrow.rotation.set(0, Math.atan2(dx, dz), 0);
+    arrow.rotateX(f < 1 ? -0.5 * Math.cos(f * Math.PI) : 0);
+  }
+
+  /** Strohpuppen wackeln, wenn ein Krieger sie trifft oder ein Pfeil einschlägt */
   private wobbleDummies(b: BuildingData, dummies: Object3D[], now: number): void {
-    dummies.forEach((d, spot) => {
-      const v = this.game.soldiers.find((s) => s.task?.type === 'drill' && s.task.building === b.id && s.task.spot === spot && this.game.isWorking(s));
-      const p = v ? swingPhase(v, now) : 0;
-      d.rotation.x = p >= STRIKE_AT ? -0.3 * Math.sin(((p - STRIKE_AT) / (1 - STRIKE_AT)) * Math.PI) : 0;
+    dummies.forEach((d, dummy) => {
+      let tilt = 0;
+      for (const s of this.game.soldiers) {
+        if (s.task?.type !== 'drill' || s.task.building !== b.id || !this.game.isWorking(s)) continue;
+        if (s.task.bow && s.task.spot % 2 === dummy) {
+          const p = shootPhase(s, now);
+          const q = (p - ARROW_HIT) / 0.2;
+          if (q >= 0 && q <= 1) tilt = Math.min(tilt, -0.22 * Math.sin(q * Math.PI));
+        } else if (!s.task.bow && s.task.spot === dummy) {
+          const p = swingPhase(s, now);
+          if (p >= STRIKE_AT) tilt = Math.min(tilt, -0.3 * Math.sin(((p - STRIKE_AT) / (1 - STRIKE_AT)) * Math.PI));
+        }
+      }
+      d.rotation.x = tilt;
     });
   }
 
@@ -801,6 +872,21 @@ const rotY = (rot: number): number => (-rot * Math.PI) / 2;
 function swingPhase(v: Villager, now: number): number {
   const offset = v.task?.type === 'drill' ? v.task.spot * (SWING_MS / 2) : 0;
   return ((now + offset) % SWING_MS) / SWING_MS;
+}
+
+/** 0…1 innerhalb eines Schusses; Bogenschützen auf verschiedenen Plätzen schießen versetzt */
+function shootPhase(v: Villager, now: number): number {
+  const offset = v.task?.type === 'drill' ? v.task.spot * (SHOOT_MS * 0.37) : 0;
+  return ((now + offset) % SHOOT_MS) / SHOOT_MS;
+}
+
+/** Fliegender Pfeil: Schaft mit Spitze und Federn, zeigt nach +z */
+function makeFlyingArrow(): Group {
+  const g = new Group();
+  g.add(part(box(0.014, 0.014, 0.3), '#D9C8A6'));
+  g.add(part(box(0.026, 0.026, 0.035), '#55504A', 0, 0, 0.15));
+  g.add(part(box(0.004, 0.04, 0.06), '#E8E0D0', 0, 0, -0.13));
+  return g;
 }
 
 function isShown(o: Object3D | null): boolean {

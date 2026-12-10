@@ -2,7 +2,7 @@
  * Fremde Orte aus der Nähe: der Plan eines Dorfes, Räuberlagers oder einer Tierhöhle.
  * Wo Häuser, Palisade, Türme und Verteidiger stehen, entsteht immer gleich aus dem Schlüssel
  * des Ortes. So sieht ein Dorf beim zweiten Besuch genauso aus wie beim ersten.
- * Später stellt der Spieler am Rand des Plans seine Truppen auf.
+ * Vor einem Angriff stellt der Spieler seine Truppen rund um den Kern (core) auf.
  *
  * Koordinaten: Rasterfelder 0 … size−1 wie im eigenen Dorf. Figuren und Bäume stehen
  * auf Kommazahlen im selben Raster (Feldmitte = Feld + 0,5).
@@ -61,6 +61,8 @@ export interface SiteLayout {
   walls: { x: number; z: number }[];
   /** Tor in der Südseite: Felder x … x+w−1 in Reihe z */
   gate: { x: number; z: number; w: number } | null;
+  /** Kern des Ortes (Palisade samt Innerem, bei Höhlen der Platz davor): Hier darf man keine Truppen aufstellen */
+  core: Rect;
   buildings: SiteBuilding[];
   paths: { x: number; z: number }[];
   water: { x: number; z: number }[];
@@ -109,7 +111,7 @@ class Planner {
     id: string,
   ) {
     this.cells = new Array<Cell>(size * size).fill(Cell.Free);
-    this.layout = { id, size, wall: null, walls: [], gate: null, buildings: [], paths: [], water: [], trees: [], rocks: [], units: [] };
+    this.layout = { id, size, wall: null, walls: [], gate: null, core: { x0: 0, z0: 0, x1: -1, z1: -1 }, buildings: [], paths: [], water: [], trees: [], rocks: [], units: [] };
   }
 
   at(x: number, z: number): Cell {
@@ -162,6 +164,7 @@ class Planner {
   wallRing(r: Rect, kind: 'holz' | 'stein', towers: number): void {
     const L = this.layout;
     L.wall = kind;
+    L.core = { ...r };
     const gx = Math.floor((r.x0 + r.x1) / 2);
     L.gate = { x: gx, z: r.z1, w: 2 };
     // Ecken vorne zuerst: Die sieht man beim Ansehen am besten
@@ -260,7 +263,7 @@ class Planner {
   }
 }
 
-interface Rect {
+export interface Rect {
   x0: number;
   z0: number;
   x1: number;
@@ -363,12 +366,13 @@ function camp(p: Planner, place: PlaceDef, d: number, def: Partial<Record<Defend
 /** Tierhöhle: Felshügel mit Höhle, ringsum Wald und Felsen, kein Zaun */
 function den(p: Planner, def: Partial<Record<DefenderKind, number>>): void {
   const c = p.size / 2;
+  p.layout.core = { x0: c - 4, z0: c - 4, x1: c + 3, z1: c + 4 };
   const cave = p.put('hoehle', c - 2, c - 3);
   p.put('beute', cave.x + cave.w, cave.z + 1);
   const front: Rect = { x0: c - 4, z0: cave.z + cave.h, x1: c + 3, z1: cave.z + cave.h + 4 };
   for (let n = def.wolf ?? 0; n > 0; n--) p.unit('wolf', front, null, n % 2 ? 2 : 0);
   if (def.baer) p.unitAt('baer', c - 1, cave.z + cave.h + 1, 0, 3);
-  p.nature(38, 14, 0.45, { x0: c - 4, z0: c - 4, x1: c + 3, z1: c + 4 }, 1);
+  p.nature(38, 14, 0.45, p.layout.core, 1);
 }
 
 /** Plan eines Ortes, den man angreifen kann; null für alle anderen */

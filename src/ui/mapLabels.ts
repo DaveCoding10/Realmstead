@@ -13,7 +13,9 @@ export function updateMapLabels(game: Game, view: MapView, labels: LabelLayer, n
     if (!game.isKnown(p.id)) continue;
     const power = p.power ? `<small>${icon('sword', '#5C4632', undefined, 13)}${p.power}</small>` : '';
     const loot = p.treasure && !game.isLooted(p.id) ? `<small>${icon('gold', '#B8861C', undefined, 13)}</small>` : '';
-    labels.set(`place-${p.id}`, view.labelAnchor(p.id), `<b>${p.name}</b>${power}${loot}`, `place ${p.kind}`);
+    // Laufender Kampf oder geplündert: statt der Kampfkraft
+    const state = game.state.battle?.place === p.id ? `<small>${icon('sword', '#9B2C22', undefined, 13)}Kampf</small>` : game.raidedUntil(p.id, now) ? '<small>geplündert</small>' : power;
+    labels.set(`place-${p.id}`, view.labelAnchor(p.id), `<b>${p.name}</b>${state}${loot}`, `place ${p.kind}`);
   }
   const pos = game.scoutPos(now);
   if (pos) {
