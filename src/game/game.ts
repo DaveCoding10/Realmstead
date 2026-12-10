@@ -36,6 +36,8 @@ import {
   YIELD,
   armyPower,
   atLevel,
+  isTarget,
+  winPercent,
   bestLevel,
   builtCount,
   limitFor,
@@ -115,7 +117,7 @@ function emptyState(): GameState {
     trees: {},
     rocks: {},
     stats: { chop: 0, harvest: 0, mine: 0, path: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, built: {} },
-    map: { opened: false, seen: [], known: [], looted: [], scout: null },
+    map: { opened: false, seen: [], known: [], looted: [], viewed: [], scout: null },
     quest: 0,
     qv: QUEST_VERSION,
     surplus: {},
@@ -180,6 +182,7 @@ function normalizeMap(o: any): MapState {
     seen: Array.isArray(m.seen) ? m.seen.filter((a: unknown): a is Strip => Array.isArray(a) && a.length === 5 && a.every(isNum)).map((a: Strip) => [...a] as Strip) : [],
     known: ids(m.known),
     looted: ids(m.looted),
+    viewed: ids(m.viewed),
     scout,
   };
 }
@@ -739,6 +742,15 @@ export class Game {
   isCarried(id: string): boolean {
     return !!this.state.map.scout?.carry.includes(id);
   }
+  /** Siegchance der eigenen Armee gegen einen Ort in ganzen Prozent */
+  winPercent(id: string): number {
+    const p = placeById(id);
+    return isTarget(p) ? winPercent(this.armyPower(), p.power) : 0;
+  }
+  /** Lässt sich dieser Ort gerade aus der Nähe ansehen? */
+  canViewSite(id: string): boolean {
+    return this.mapUnlocked() && this.isKnown(id) && isTarget(placeById(id));
+  }
   /** Alle erkundeten Gebiete, auch das, was der Kundschafter gerade sieht */
   revealStrips(now = this.now()): Strip[] {
     const m = this.state.map;
@@ -787,6 +799,17 @@ export class Game {
     if (!this.mapUnlocked()) return this.toast(`Die Weltkarte öffnet sich mit Level ${WORLD_MAP.level}.`);
     if (!this.state.map.opened) {
       this.state.map.opened = true;
+      this.save();
+    }
+    return true;
+  }
+
+  /** Einen entdeckten fremden Ort aus der Nähe ansehen (Dorf, Räuberlager, Höhle) */
+  viewSite(id: string): boolean {
+    if (!this.canViewSite(id)) return false;
+    const m = this.state.map;
+    if (!m.viewed.includes(id)) {
+      m.viewed.push(id);
       this.save();
     }
     return true;
@@ -2015,7 +2038,7 @@ export class Game {
   private pickUp(t: ScoutTrip, now: number): void {
     const strips = tripStrips(t, now);
     for (const p of PLACES) {
-      if (p.loot && this.isKnown(p.id) && !this.isLooted(p.id) && !t.carry.includes(p.id) && inStrips(p.x, p.z, strips)) t.carry.push(p.id);
+      if (p.treasure && this.isKnown(p.id) && !this.isLooted(p.id) && !t.carry.includes(p.id) && inStrips(p.x, p.z, strips)) t.carry.push(p.id);
     }
   }
 
@@ -2045,7 +2068,7 @@ export class Game {
     const brought: string[] = [];
     let lost = false;
     for (const id of t.carry) {
-      const loot = placeById(id)?.loot;
+      const loot = placeById(id)?.treasure;
       if (!loot || this.isLooted(id)) continue;
       m.looted.push(id);
       for (const k of Object.keys(loot) as ResKey[]) {

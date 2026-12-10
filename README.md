@@ -6,7 +6,9 @@ Ein mittelalterliches Aufbauspiel in 3D. Du startest mit zwei kleinen Häusern, 
 einem Lager im Dorf Eichenau. Deine Bewohner hacken Holz, ernten Getreide und brechen Stein. Du
 baust Häuser, Felder und Wege mit echter Bauzeit, wertest Gebäude auf und steigst bis Level 10
 auf. Ab Level 10 erkundest du mit Kundschaftern eine Weltkarte mit fremden Völkern, Räubern und
-Schätzen; Angriffe kommen als Nächstes. Man schaut immer schräg von oben auf das Dorf.
+Schätzen. Jedes fremde Dorf hat einen Jarl, eine Schwierigkeit und Beute; du siehst deine
+Siegchance und kannst dir jeden Ort aus der Nähe ansehen. Angriffe kommen als Nächstes. Man
+schaut immer schräg von oben auf das Dorf.
 
 ## So funktioniert das Spiel
 
@@ -45,6 +47,15 @@ Schätzen; Angriffe kommen als Nächstes. Man schaut immer schräg von oben auf 
   Völker, 3 Räuberlager, 2 Lager wilder Tiere und 3 Fundorte. Jeder entdeckte Ort bringt 15 EP;
   Schätze von Fundorten bringt der Kundschafter mit nach Hause. Tippe auf einen Ort, um zu
   sehen, wer dort lebt und wie stark die Verteidiger im Vergleich zu deiner Armee sind.
+- **Fremde Orte:** Jedes fremde Dorf wird von einem **Jarl** regiert (zum Beispiel Jarl Kalf in
+  Weidenfurt), jedes Räuberlager von einem **Hauptmann**. Jeder Ort hat eine **Schwierigkeit**
+  von 1 (Leicht) bis 5 (Gefährlich): Je schwerer, desto stärker die Verteidiger und desto mehr
+  **Beute**. Die **Siegchance** vergleicht die Kampfkraft deiner Soldaten mit der der Verteidiger
+  (Jarl 5, Krieger 2, Bogenschütze 2, Wachturm 3, Hauptmann 3, Räuber 1, Wolf 1, Bär 10).
+  Mit „Dorf ansehen“ (bei Räubern „Lager ansehen“, bei Tieren „Höhle ansehen“) schaust du dir
+  den Ort aus der Nähe an: Mauern, Türme, Langhaus, Vorratslager und alle Verteidiger. Tippe auf
+  Gebäude und Figuren, um mehr zu erfahren. Angreifen kommt mit dem nächsten Update; dann
+  stellst du deine Truppen selbst auf.
 - **Lager:** Von jedem Rohstoff passt nur so viel hinein, wie das Lager fasst (Stufe 1: 150).
   Werte das Lager auf, um mehr zu horten (bis 1200).
 - **Aufwerten:** Tippe im Dorf auf ein Gebäude. Ein Wohnhaus auf Stufe 2 bringt mehr Bewohner,
@@ -87,7 +98,7 @@ Schätzen; Angriffe kommen als Nächstes. Man schaut immer schräg von oben auf 
   die Taste R) dreht ein Gebäude um eine Vierteldrehung. Die Tür zeigt dann in eine andere
   Richtung, und die Bewohner stehen vor der neuen Tür.
 - **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
-- **Level und Aufgaben:** 53 Aufgaben führen bis Level 10 und weiter über die Weltkarte. Erfahrung gibt es vor allem für
+- **Level und Aufgaben:** 55 Aufgaben führen bis Level 10 und weiter über die Weltkarte. Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
 
 Ziel ist eine App für iPhone (und Android). Bis dahin läuft das Spiel im Browser.
@@ -130,6 +141,7 @@ src/
     format.ts    Zeiten lesbar machen („3 Min.“)
     world.ts     Die Karte: Fluss, Wald, Felsen (aus einem Startwert erzeugt)
     worldmap.ts  Die Weltkarte: Landschaft, erkundete Gebiete, Weg des Kundschafters
+    sites.ts     Pläne der fremden Orte: Mauern, Gebäude, Wege und wo die Verteidiger stehen
     types.ts     Datentypen (Spielstand, Gebäude, Ereignisse …)
   render/        3D-Grafik mit Three.js
     models.ts    Alle 3D-Modelle (noch aus Grundformen)
@@ -138,8 +150,13 @@ src/
     labels.ts    Beschriftungen über der Welt („+5 Holz“, Bauzeit)
     mapView.ts   Die Weltkarte in 3D: eigene Szene, Nebel, Orte, Kundschafter
     mapModels.ts Modelle der Orte auf der Weltkarte
+    siteView.ts  Ein fremder Ort aus der Nähe: eigene Szene, Wachen auf Streife, Antippen
+    siteModels.ts Modelle für fremde Orte: Langhaus, Türme, Mauern, Jarl, Krieger, Tiere
   input/         Tippen, Ziehen, Zoomen
   ui/            Kopfleiste, Baumenü, Gebäude-Fenster, Aufgaben, Hinweise
+    placePanel.ts  Fenster eines Ortes auf der Weltkarte (Jarl, Beute, Siegchance)
+    siteCard.ts    Karte unten beim Ansehen eines fremden Ortes
+    targets.ts     Gemeinsame Texte für Angriffsziele: Schwierigkeit, Beute, Siegchance
   main.ts        Verbindet alles und startet die Spielschleife
   styles.css     Aussehen der Oberfläche
 tests/           Automatische Tests für src/game
@@ -174,7 +191,11 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Ränge der Soldaten und ihre Kampfkraft | `RANKS` |
 | Weltkarte: Größe, Sichtweite rund ums Dorf, EP pro Ort | `WORLD_MAP` |
 | Kundschafter: Proviant, Tempo, Sichtweite | `SCOUT` |
-| Orte der Weltkarte: Lage, Kampfkraft, Schätze | `PLACES` |
+| Orte der Weltkarte: Lage, Anführer, Schwierigkeit, Verteidiger, Beute, Schätze | `PLACES` |
+| Verteidiger und ihre Kampfkraft (Jarl, Krieger, Bär …) | `DEFENDERS` |
+| Namen der Schwierigkeitsstufen | `DIFFICULTY_NAMES` |
+| Wie stark die Siegchance vom Kräfteverhältnis abhängt | `BATTLE` |
+| Größe und Startwert der Ortspläne zum Ansehen | `SITE` |
 | Aufgaben | `QUESTS` |
 
 Nach einer Änderung `npm test` laufen lassen. Ein Test prüft zum Beispiel, dass jede Aufgabe
@@ -217,7 +238,8 @@ richtige Aufgabe zeigen.
 - [x] Höchstzahl an Häusern und Feldern je Level, Bewohner zu Hause, Abreißen
 - [x] Kaserne und Übungsplätze: Bewohner werden Soldaten, üben und werden befördert
 - [x] Weltkarte: Nebel, Kundschafter, fremde Völker, Räuber, wilde Tiere und Schätze
+- [x] Jarle, Schwierigkeit, Beute, Siegchance und fremde Orte aus der Nähe ansehen
+- [ ] Angriffe: Truppen selbst aufstellen und kämpfen
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik
-- [ ] Angriffe auf Räuber, wilde Tiere und Völker
 - [ ] iPhone-App mit Capacitor, Speichern in der Cloud

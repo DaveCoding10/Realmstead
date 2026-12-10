@@ -186,6 +186,49 @@ export const SCOUT = {
 export type PlaceKind = 'heimat' | 'volk' | 'raeuber' | 'tiere' | 'fundort';
 export type Mood = 'friedlich' | 'misstrauisch' | 'feindselig';
 
+/** Wer einen fremden Ort verteidigt. Wachtürme zählen mit, weil von dort Bogenschützen schießen. */
+export type DefenderKind = 'jarl' | 'krieger' | 'bogner' | 'turm' | 'hauptmann' | 'raeuber' | 'wolf' | 'baer';
+
+export const DEFENDERS: Record<DefenderKind, { name: string; plural: string; power: number }> = {
+  jarl: { name: 'Jarl', plural: 'Jarle', power: 5 },
+  krieger: { name: 'Krieger', plural: 'Krieger', power: 2 },
+  bogner: { name: 'Bogenschütze', plural: 'Bogenschützen', power: 2 },
+  turm: { name: 'Wachturm', plural: 'Wachtürme', power: 3 },
+  hauptmann: { name: 'Räuberhauptmann', plural: 'Räuberhauptmänner', power: 3 },
+  raeuber: { name: 'Räuber', plural: 'Räuber', power: 1 },
+  wolf: { name: 'Wolf', plural: 'Wölfe', power: 1 },
+  baer: { name: 'Bär', plural: 'Bären', power: 10 },
+};
+/** Reihenfolge in Listen */
+export const DEFENDER_ORDER: DefenderKind[] = ['jarl', 'hauptmann', 'krieger', 'bogner', 'raeuber', 'wolf', 'baer', 'turm'];
+
+/** Schwierigkeitsgrad 1 bis 5: Je schwerer ein Ort, desto mehr Beute liegt dort */
+export const DIFFICULTY_NAMES = ['Leicht', 'Mittel', 'Schwer', 'Sehr schwer', 'Gefährlich'];
+export const MAX_DIFFICULTY = DIFFICULTY_NAMES.length;
+
+/**
+ * Siegchance = eigene Kampfkraft hoch k geteilt durch (eigene hoch k + Verteidiger hoch k).
+ * Bei gleicher Kampfkraft 50 %, mit anderthalbfacher etwa 77 %, mit doppelter etwa 89 %.
+ */
+export const BATTLE = { steepness: 3 };
+
+/** Siegchance (0 bis 1) einer Armee gegen Verteidiger */
+export function winChance(own: number, enemy: number): number {
+  if (own <= 0) return 0;
+  if (enemy <= 0) return 1;
+  const a = own ** BATTLE.steepness;
+  return a / (a + enemy ** BATTLE.steepness);
+}
+
+/** Siegchance in ganzen Prozent; 0 % nur ohne Soldaten, 100 % nie (ein Kampf ist nie ganz sicher) */
+export function winPercent(own: number, enemy: number): number {
+  const c = winChance(own, enemy);
+  return c <= 0 ? 0 : Math.max(1, Math.min(99, Math.round(c * 100)));
+}
+
+/** Fremde Orte aus der Nähe: so groß ist ein Plan (Felder) und sein Startwert */
+export const SITE = { size: 24, seed: 7331 };
+
 /** Ein Ort auf der Weltkarte */
 export interface PlaceDef {
   /** Fester Schlüssel, so steht er im Spielstand */
@@ -196,59 +239,120 @@ export interface PlaceDef {
   z: number;
   /** Kurze Beschreibung im Fenster des Ortes */
   text: string;
-  /** Kampfkraft der Verteidiger (Völker, Räuber, wilde Tiere) */
-  power?: number;
-  /** Nur Völker: Name des Volkes, Anführer und Haltung gegenüber Eichenau */
+  /** Nur Völker: Name des Volkes und Haltung gegenüber Eichenau */
   people?: string;
-  leader?: string;
   mood?: Mood;
-  /** Nur Fundorte: was der Kundschafter mit nach Hause bringt */
+  /** Anführer mit Titel: In jedem Dorf herrscht ein Jarl, Räuber folgen einem Hauptmann */
+  leader?: string;
+  /** Orte, die man angreifen kann: Schwierigkeit 1 bis 5, Verteidiger und Beute bei einem Sieg */
+  difficulty?: number;
+  defense?: Partial<Record<DefenderKind, number>>;
   loot?: Cost;
+  /** Kampfkraft aller Verteidiger zusammen (wird aus defense berechnet) */
+  power?: number;
+  /** Nur Fundorte: was der Kundschafter mit nach Hause bringt */
+  treasure?: Cost;
 }
 
-export const PLACES: PlaceDef[] = [
+/** Kampfkraft einer Gruppe von Verteidigern */
+export function defensePower(d: Partial<Record<DefenderKind, number>>): number {
+  return (Object.keys(d) as DefenderKind[]).reduce((n, k) => n + (d[k] ?? 0) * DEFENDERS[k].power, 0);
+}
+
+const place = (p: PlaceDef): PlaceDef => (p.defense ? { ...p, power: defensePower(p.defense) } : p);
+
+export const PLACES: PlaceDef[] = (
+  [
   { id: 'eichenau', name: VILLAGE_NAME, kind: 'heimat', x: 0, z: 0, text: 'Dein Dorf. Von hier aus brechen deine Kundschafter auf.' },
-  { id: 'wolfsbau', name: 'Wolfsbau', kind: 'tiere', x: -5, z: 7, power: 4, text: 'Ein Rudel Wölfe haust zwischen den Felsen. Die Bauern fürchten um ihr Vieh.' },
-  { id: 'ruine', name: 'Alte Ruine', kind: 'fundort', x: -9, z: -4, loot: { gold: 40 }, text: 'Mauerreste einer alten Burg. Zwischen den Steinen glänzt etwas.' },
-  { id: 'hohlweg', name: 'Räuberlager am Hohlweg', kind: 'raeuber', x: 8, z: -6, power: 6, text: 'Ein paar Strauchdiebe lauern hier Händlern auf, die zu den Bergen ziehen.' },
-  { id: 'baerenhoehle', name: 'Bärenhöhle', kind: 'tiere', x: 12, z: 7, power: 10, text: 'Ein riesiger Braunbär bewacht seine Höhle. Niemand wagt sich in die Nähe.' },
-  { id: 'hof', name: 'Verlassener Hof', kind: 'fundort', x: -2, z: -13, loot: { wood: 80, food: 50 }, text: 'Die Bauern sind längst fort. In der Scheune liegen noch Holz und Vorräte.' },
+  {
+    id: 'wolfsbau',
+    name: 'Wolfsbau',
+    kind: 'tiere',
+    x: -5,
+    z: 7,
+    difficulty: 1,
+    defense: { wolf: 4 },
+    loot: { food: 60, gold: 10 },
+    text: 'Ein Rudel Wölfe haust zwischen den Felsen. Die Bauern fürchten um ihr Vieh.',
+  },
+  { id: 'ruine', name: 'Alte Ruine', kind: 'fundort', x: -9, z: -4, treasure: { gold: 40 }, text: 'Mauerreste einer alten Burg. Zwischen den Steinen glänzt etwas.' },
+  {
+    id: 'hohlweg',
+    name: 'Räuberlager am Hohlweg',
+    kind: 'raeuber',
+    x: 8,
+    z: -6,
+    leader: 'Hauptmann Lutz',
+    difficulty: 1,
+    defense: { hauptmann: 1, raeuber: 3 },
+    loot: { wood: 40, food: 40, gold: 15 },
+    text: 'Ein paar Strauchdiebe lauern hier Händlern auf, die zu den Bergen ziehen.',
+  },
+  {
+    id: 'baerenhoehle',
+    name: 'Bärenhöhle',
+    kind: 'tiere',
+    x: 12,
+    z: 7,
+    difficulty: 2,
+    defense: { baer: 1 },
+    loot: { food: 120, gold: 25 },
+    text: 'Ein riesiger Braunbär bewacht seine Höhle. Niemand wagt sich in die Nähe.',
+  },
+  { id: 'hof', name: 'Verlassener Hof', kind: 'fundort', x: -2, z: -13, treasure: { wood: 80, food: 50 }, text: 'Die Bauern sind längst fort. In der Scheune liegen noch Holz und Vorräte.' },
   {
     id: 'tannengrund',
     name: 'Tannengrund',
     kind: 'volk',
     x: -14,
     z: -11,
-    power: 20,
     people: 'Grauwälder',
-    leader: 'Häuptling Grimwald',
+    leader: 'Jarl Grimwald',
     mood: 'misstrauisch',
+    difficulty: 3,
+    defense: { jarl: 1, krieger: 4, bogner: 2, turm: 1 },
+    loot: { wood: 200, food: 80, gold: 40 },
     text: 'Holzfäller tief im Tannenwald. Sie mögen keine Fremden, handeln aber gern mit Pelzen.',
   },
-  { id: 'dornwald', name: 'Räuberlager im Dornwald', kind: 'raeuber', x: -17, z: 4, power: 12, text: 'Versteckt zwischen Dornenhecken teilen Räuber ihre Beute.' },
+  {
+    id: 'dornwald',
+    name: 'Räuberlager im Dornwald',
+    kind: 'raeuber',
+    x: -17,
+    z: 4,
+    leader: 'Hauptmann Ekbert',
+    difficulty: 2,
+    defense: { hauptmann: 1, raeuber: 6, turm: 1 },
+    loot: { wood: 80, food: 60, gold: 30 },
+    text: 'Versteckt zwischen Dornenhecken teilen Räuber ihre Beute.',
+  },
   {
     id: 'weidenfurt',
     name: 'Weidenfurt',
     kind: 'volk',
     x: 1.6,
     z: 17,
-    power: 15,
     people: 'Flusshändler',
-    leader: 'Händlerin Alwine',
+    leader: 'Jarl Kalf',
     mood: 'friedlich',
+    difficulty: 2,
+    defense: { jarl: 1, krieger: 3, bogner: 2 },
+    loot: { food: 80, gold: 50 },
     text: 'Ein Handelsdorf an der Furt über den Fluss. Hier kommen Waren aus aller Welt vorbei.',
   },
-  { id: 'mine', name: 'Verlassene Mine', kind: 'fundort', x: 15, z: -13, loot: { stone: 80, gold: 25 }, text: 'Der Stollen ist eingestürzt, doch vor dem Eingang liegen noch Steine und etwas Gold.' },
+  { id: 'mine', name: 'Verlassene Mine', kind: 'fundort', x: 15, z: -13, treasure: { stone: 80, gold: 25 }, text: 'Der Stollen ist eingestürzt, doch vor dem Eingang liegen noch Steine und etwas Gold.' },
   {
     id: 'felsenheim',
     name: 'Felsenheim',
     kind: 'volk',
     x: 19,
     z: -3,
-    power: 40,
     people: 'Bergsippe',
-    leader: 'Fürst Brandolf',
+    leader: 'Jarl Brandolf',
     mood: 'feindselig',
+    difficulty: 5,
+    defense: { jarl: 1, krieger: 8, bogner: 4, turm: 4 },
+    loot: { wood: 150, stone: 300, gold: 120 },
     text: 'Eine Festung hoch in den Bergen. Die Bergsippe verteidigt ihre Pässe gegen jeden.',
   },
   {
@@ -257,19 +361,36 @@ export const PLACES: PlaceDef[] = [
     kind: 'volk',
     x: -17,
     z: 16,
-    power: 30,
-    people: 'Moorvolk',
-    leader: 'Kräuterfrau Morla',
+    people: 'Moorleute',
+    leader: 'Jarl Morla',
     mood: 'misstrauisch',
+    difficulty: 4,
+    defense: { jarl: 1, krieger: 5, bogner: 6, turm: 1 },
+    loot: { wood: 100, food: 200, gold: 80 },
     text: 'Pfahlhütten im ewigen Nebel. Das Moorvolk kennt geheime Pfade durch den Sumpf.',
   },
-  { id: 'raeuberburg', name: 'Räuberburg am Schwarzfels', kind: 'raeuber', x: 17, z: 17, power: 25, text: 'Der Räuberhauptmann Kunz hat sich in einer alten Burg verschanzt.' },
-];
+  {
+    id: 'raeuberburg',
+    name: 'Räuberburg am Schwarzfels',
+    kind: 'raeuber',
+    x: 17,
+    z: 17,
+    leader: 'Hauptmann Kunz',
+    difficulty: 3,
+    defense: { hauptmann: 1, raeuber: 10, turm: 4 },
+    loot: { wood: 100, stone: 100, gold: 70 },
+    text: 'Der Räuberhauptmann Kunz hat sich in einer alten Burg verschanzt.',
+  },
+  ] satisfies PlaceDef[]
+).map(place);
 
 export const KIND_NAMES: Record<PlaceKind, string> = { heimat: 'Dein Dorf', volk: 'Fremdes Volk', raeuber: 'Räuber', tiere: 'Wilde Tiere', fundort: 'Fundort' };
 export const MOOD_NAMES: Record<Mood, string> = { friedlich: 'friedlich', misstrauisch: 'misstrauisch', feindselig: 'feindselig' };
 
 export const placeById = (id: string): PlaceDef | undefined => PLACES.find((p) => p.id === id);
+/** Kann man diesen Ort angreifen (und vorher ansehen)? */
+export const isTarget = (p: PlaceDef | undefined): p is PlaceDef & { difficulty: number; defense: Partial<Record<DefenderKind, number>>; loot: Cost; power: number } =>
+  !!p && !!p.defense && !!p.difficulty && !!p.loot;
 export const HOME_PLACE = PLACES[0];
 
 /** Entdeckte Orte einer Art */
@@ -634,7 +755,31 @@ export const QUESTS: QuestDef[] = [
   { title: 'Entdecke 3 Räuberlager', tip: 'Räuber verstecken sich gern in Wäldern und hinter Felsen.', goal: 3, xp: 70, progress: (s) => knownOf(s, 'raeuber') },
   { title: 'Entdecke alle 4 fremden Völker', tip: 'Die Völker leben weit draußen: im Wald, in den Bergen, am Fluss und im Moor.', goal: 4, xp: 100, progress: (s) => knownOf(s, 'volk') },
   { title: 'Stelle eine Armee mit Kampfkraft 15 auf', tip: 'Bald kannst du Räuber und wilde Tiere angreifen. Kämpfer zählen doppelt, Veteranen dreifach.', goal: 15, xp: 80, progress: armyPower },
+  // Version 0.0.10: fremde Dörfer ansehen und die Siegchance verbessern
+  {
+    title: 'Sieh dir ein fremdes Dorf an',
+    tip: 'Tippe auf der Weltkarte auf ein Dorf und dann auf „Dorf ansehen“. So siehst du, wie es verteidigt wird.',
+    goal: 1,
+    xp: 25,
+    progress: (s) => s.map.viewed.filter((id) => placeById(id)?.kind === 'volk').length,
+  },
+  {
+    title: 'Erreiche eine Siegchance von 80 %',
+    tip: 'Deine Siegchance steht im Fenster jedes Ortes. Mehr Soldaten und Übung erhöhen sie. Fang mit einem leichten Ort an.',
+    goal: 80,
+    xp: 60,
+    progress: bestWinPercent,
+  },
 ];
+
+/** Beste Siegchance (in Prozent) gegen einen entdeckten Ort */
+export function bestWinPercent(s: GameState): number {
+  const own = armyPower(s);
+  return s.map.known.reduce((best, id) => {
+    const p = placeById(id);
+    return isTarget(p) ? Math.max(best, winPercent(own, p.power)) : best;
+  }, 0);
+}
 
 /**
  * Aufgaben, die nachträglich in die Liste eingefügt wurden: ab welchem Stand der Liste,

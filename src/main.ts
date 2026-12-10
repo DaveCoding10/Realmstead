@@ -8,7 +8,7 @@ import '@fontsource/inter/latin-700.css';
 import '@fontsource/inter/latin-800.css';
 import './styles.css';
 
-import { BUILDINGS, HOME_PLACE, SCOUT, VILLAGE_NAME, WORLD_MAP, footprint } from './game/config';
+import { BUILDINGS, HOME_PLACE, SCOUT, SITE, VILLAGE_NAME, WORLD_MAP, footprint, placeById } from './game/config';
 import { formatClock, formatDuration } from './game/format';
 import { Game } from './game/game';
 import type { BuildingType } from './game/types';
@@ -17,6 +17,7 @@ import { Controls } from './input/controls';
 import { LabelLayer } from './render/labels';
 import { MapView } from './render/mapView';
 import { CameraRig, createScene } from './render/scene';
+import { SiteView } from './render/siteView';
 import { GameView, type MarkTarget } from './render/view';
 import { byId } from './ui/dom';
 import { Hud } from './ui/hud';
@@ -24,6 +25,8 @@ import { icon } from './ui/icons';
 import { updateMapLabels } from './ui/mapLabels';
 import { BuildSheet, InfoPanel, LevelUpDialog, Menu, ModeBar } from './ui/panels';
 import { PlacePanel } from './ui/placePanel';
+import { SiteCard, updateSiteLabels } from './ui/siteCard';
+import { siteTapText } from './ui/targets';
 import { Toast } from './ui/toast';
 import { updateWorldLabels } from './ui/worldLabels';
 
@@ -68,6 +71,8 @@ const SELECT_MS = 1200;
 
 /** Kamera der Weltkarte: weiter weg als im Dorf, damit man mehr vom Land sieht */
 const MAP_RIG = { dist: [44, 24] as [number, number], minZoom: 0.45, maxZoom: 1.7, panLimit: WORLD_MAP.size / 2 - 2 };
+/** Kamera für fremde Orte aus der Nähe: Zu Beginn sieht man den ganzen Ort */
+const SITE_RIG = { dist: [32, 19] as [number, number], minZoom: 0.4, maxZoom: 1.4, panLimit: SITE.size / 2 - 3 };
 
 function start(): void {
   const world = createWorld();
@@ -99,13 +104,28 @@ function start(): void {
     }
     return wm;
   };
-  /** Was gerade zu sehen ist: das Dorf oder die Weltkarte */
-  let screen: 'village' | 'map' = 'village';
+  /* ---------- Fremde Orte aus der Nähe: ebenfalls erst beim ersten Mal aufgebaut ---------- */
+  type SiteParts = { view: SiteView; rig: CameraRig; labels: LabelLayer };
+  let sp: SiteParts | null = null;
+  const sitePart = (): SiteParts => {
+    if (!sp) {
+      const view = new SiteView();
+      sp = { view, rig: new CameraRig(view.camera, canvas, SITE.size, { x: SITE.size / 2, z: SITE.size / 2 }, SITE_RIG), labels: new LabelLayer(byId('labels'), view.camera) };
+    }
+    return sp;
+  };
+  const siteCard = new SiteCard(game, () => closeSite());
+  /** Welcher Ort gerade aus der Nähe zu sehen ist */
+  let siteId = '';
+
+  /** Was gerade zu sehen ist: das Dorf, die Weltkarte oder ein fremder Ort aus der Nähe */
+  let screen: 'village' | 'map' | 'site' = 'village';
   /** Gewähltes Ziel für den Kundschafter, solange es noch nicht bestätigt ist */
   let scoutPlan: { x: number; z: number } | null = null;
   const placePanel = new PlacePanel(
     game,
     () => closeMap(),
+    (id) => openSite(id),
     () => wm?.view.setSelected(null),
   );
 
@@ -507,12 +527,13 @@ function start(): void {
     const m = worldMap();
     controls.rig = m.rig;
     document.body.classList.add('onmap');
-    canvas.setAttribute('aria-label', 'Weltkarte rund um dein Dorf. Tippe in den Nebel, um einen Kundschafter loszuschicken, oder auf einen Ort, um mehr zu erfahren.');
+    canvas.setAttribute('aria-label', mapLabel);
     m.rig.resize(window.innerWidth, window.innerHeight);
     if (!game.state.map.known.length && game.scoutPhase() === 'home') toast.show('Tippe in den Nebel, dorthin schickst du deinen Kundschafter.');
   };
 
   const closeMap = (): void => {
+    if (screen === 'site') closeSite(false);
     if (screen !== 'map') return;
     endPlan();
     placePanel.close();
@@ -525,6 +546,64 @@ function start(): void {
     rig.resize(window.innerWidth, window.innerHeight);
   };
   const canvasLabel = canvas.getAttribute('aria-label') ?? '';
+  const mapLabel = 'Weltkarte rund um dein Dorf. Tippe in den Nebel, um einen Kundschafter loszuschicken, oder auf einen Ort, um mehr zu erfahren.';
+
+  /** Einen entdeckten fremden Ort aus der Nähe ansehen (aus dem Ortsfenster der Weltkarte) */
+  const openSite = (id: string): void => {
+    if (screen !== 'map') return;
+    const first = !game.state.map.viewed.includes(id);
+    if (!game.viewSite(id)) return;
+    const s = sitePart();
+    const layout = s.view.show(id);
+    if (!layout) return;
+    endPlan();
+    placePanel.close();
+    wm?.view.setHover(null);
+    wm?.labels.clear();
+    screen = 'site';
+    siteId = id;
+    controls.rig = s.rig;
+    // Größere Orte etwas weiter weg zeigen, damit sie ganz ins Bild passen
+    const xs = layout.walls.map((w) => w.x);
+    const half = xs.length ? (Math.max(...xs) - Math.min(...xs) + 1) / 2 : 4;
+    s.rig.setZoom(0.5 + half * 0.1);
+    // Im Hochformat liegt unten die Karte des Ortes: Blick etwas weiter nach vorne
+    s.rig.lookAt(0, window.innerWidth < window.innerHeight ? 2 : 0.5);
+    s.rig.resize(window.innerWidth, window.innerHeight);
+    document.body.classList.remove('onmap');
+    document.body.classList.add('onsite');
+    siteCard.show(id);
+    const p = placeById(id);
+    canvas.setAttribute('aria-label', `${p?.name ?? 'Fremder Ort'} aus der Nähe. Tippe auf Gebäude und Verteidiger, um mehr zu erfahren.`);
+    if (first) toast.show('Tippe auf Gebäude und Verteidiger, um mehr über sie zu erfahren.');
+  };
+
+  /** Zurück zur Weltkarte; reopen = das Fenster des Ortes wieder öffnen */
+  const closeSite = (reopen = true): void => {
+    if (screen !== 'site') return;
+    sp?.labels.clear();
+    siteCard.hide();
+    screen = 'map';
+    const m = worldMap();
+    controls.rig = m.rig;
+    document.body.classList.remove('onsite');
+    document.body.classList.add('onmap');
+    canvas.setAttribute('aria-label', mapLabel);
+    canvas.style.cursor = '';
+    m.rig.resize(window.innerWidth, window.innerHeight);
+    if (reopen) {
+      m.view.setSelected(siteId);
+      placePanel.open(siteId);
+    }
+  };
+
+  /** Tippen auf einen fremden Ort aus der Nähe: erzählt, was dort steht */
+  const siteTap = (cx: number, cy: number): void => {
+    const { view: siteView, rig: siteRig } = sitePart();
+    const pick = siteView.pick(siteRig.rayAt(cx, cy));
+    const p = placeById(siteId);
+    if (pick && p) toast.show(siteTapText(p, pick));
+  };
 
   /** Ziel für den Kundschafter wählen: Fähnchen setzen und in der Leiste nachfragen */
   let planKey = '';
@@ -594,8 +673,9 @@ function start(): void {
     mapBtnKey = key;
     document.body.classList.toggle('mapready', unlocked);
     mapBtn.classList.toggle('locked', !unlocked);
-    mapBtn.classList.toggle('gold', screen === 'map');
-    if (screen === 'map') mapBtn.innerHTML = `${icon('home', '#2B1D12')}Ins Dorf`;
+    mapBtn.classList.toggle('gold', screen !== 'village');
+    if (screen === 'site') mapBtn.innerHTML = `${icon('map', '#2B1D12')}Zur Karte`;
+    else if (screen === 'map') mapBtn.innerHTML = `${icon('home', '#2B1D12')}Ins Dorf`;
     else if (!unlocked) mapBtn.innerHTML = `${icon('lock', '#D9C8A6', undefined, 16)}Weltkarte <small>ab Level ${WORLD_MAP.level}</small>`;
     else mapBtn.innerHTML = `${icon('map', '#2B1D12')}Weltkarte${away ? ` <small title="Kundschafter unterwegs">${icon('eye', '#5C4632', 'Kundschafter unterwegs', 14)}${remain}</small>` : ''}`;
   };
@@ -604,6 +684,7 @@ function start(): void {
 
   const controls = new Controls(canvas, rig, {
     tap(cx, cy) {
+      if (screen === 'site') return siteTap(cx, cy);
       if (screen === 'map') return mapTap(cx, cy);
       if (mode?.kind === 'place') return placeAt(cx, cy, true);
       if (mode?.kind === 'move') return tapMove(cx, cy);
@@ -633,8 +714,8 @@ function start(): void {
       }
     },
     paintStart(cx, cy) {
-      // Auf der Weltkarte verschiebt Ziehen immer die Karte
-      if (screen === 'map') return false;
+      // Auf der Weltkarte und bei fremden Orten verschiebt Ziehen immer die Ansicht
+      if (screen !== 'village') return false;
       if (mode?.kind === 'path') {
         paintAt(cx, cy, true);
         return true;
@@ -679,7 +760,7 @@ function start(): void {
     },
     hover(cx, cy) {
       mouse = { x: cx, y: cy };
-      if (screen === 'map') return;
+      if (screen !== 'village') return;
       // Vorschau und angehobenes Gebäude folgen der Maus
       placeAt(cx, cy, false);
       heldTo(cx, cy);
@@ -695,6 +776,12 @@ function start(): void {
     const id = mouse && !scoutPlan ? mapView.pick(mapRig.rayAt(mouse.x, mouse.y), mapRig.groundAt(mouse.x, mouse.y)) : null;
     mapView.setHover(id);
     canvas.style.cursor = id ? 'pointer' : '';
+  };
+
+  /** Bei fremden Orten: Hand über allem, was man antippen kann */
+  const updateSiteHover = (): void => {
+    const { view: siteView, rig: siteRig } = sitePart();
+    canvas.style.cursor = mouse && siteView.pick(siteRig.rayAt(mouse.x, mouse.y)) ? 'pointer' : '';
   };
 
   /** Was unter der Maus liegt, wird hell markiert */
@@ -725,13 +812,14 @@ function start(): void {
   pathBtn.addEventListener('click', () => (mode?.kind === 'path' ? endMode() : startPath()));
   moveBtn.addEventListener('click', () => (mode?.kind === 'move' ? endMode() : startMove()));
   byId('menuBtn').addEventListener('click', () => menu.open());
-  mapBtn.addEventListener('click', () => (screen === 'map' ? closeMap() : openMap()));
+  mapBtn.addEventListener('click', () => (screen === 'site' ? closeSite() : screen === 'map' ? closeMap() : openMap()));
   document.addEventListener('keydown', (e) => {
     if (e.key === 'r' || e.key === 'R') {
       if (!e.ctrlKey && !e.metaKey && !e.altKey && screen === 'village') rotateAny();
       return;
     }
     if (e.key !== 'Escape') return;
+    if (screen === 'site') return closeSite();
     buildSheet.close();
     menu.close();
     info.close();
@@ -747,6 +835,7 @@ function start(): void {
     renderer.setSize(w, h, false);
     rig.resize(w, h);
     wm?.rig.resize(w, h);
+    sp?.rig.resize(w, h);
     toast.placeBelow(header);
   };
   window.addEventListener('resize', resize);
@@ -764,7 +853,16 @@ function start(): void {
     last = pnow;
     const now = game.now();
     game.update(dt);
-    if (screen === 'map') {
+    if (screen === 'site') {
+      updateSiteHover();
+      const s = sitePart();
+      s.view.update(now);
+      s.labels.begin();
+      updateSiteLabels(s.view, s.labels, siteId);
+      renderer.render(s.view.scene, s.view.camera);
+      s.labels.end();
+      siteCard.render();
+    } else if (screen === 'map') {
       updateMapHover();
       const m = worldMap();
       m.view.update(now);
@@ -801,8 +899,16 @@ function start(): void {
     get mapCamera() {
       return worldMap().view.camera;
     },
+    get siteRig() {
+      return sitePart().rig;
+    },
+    get siteCamera() {
+      return sitePart().view.camera;
+    },
     openMap,
     closeMap,
+    openSite,
+    closeSite,
   };
 }
 
@@ -814,8 +920,12 @@ declare global {
       camera: import('three').PerspectiveCamera;
       mapRig: CameraRig;
       mapCamera: import('three').PerspectiveCamera;
+      siteRig: CameraRig;
+      siteCamera: import('three').PerspectiveCamera;
       openMap: () => void;
       closeMap: () => void;
+      openSite: (id: string) => void;
+      closeSite: () => void;
     };
   }
 }

@@ -123,6 +123,8 @@ export interface MapState {
   known: string[];
   /** Fundorte, deren Schatz schon zu Hause ist */
   looted: string[];
+  /** Fremde Orte, die man sich schon aus der Nähe angesehen hat */
+  viewed: string[];
   /** Der Kundschafter, solange er unterwegs ist */
   scout: ScoutTrip | null;
 }

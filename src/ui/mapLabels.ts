@@ -12,7 +12,7 @@ export function updateMapLabels(game: Game, view: MapView, labels: LabelLayer, n
   for (const p of PLACES) {
     if (!game.isKnown(p.id)) continue;
     const power = p.power ? `<small>${icon('sword', '#5C4632', undefined, 13)}${p.power}</small>` : '';
-    const loot = p.loot && !game.isLooted(p.id) ? `<small>${icon('gold', '#B8861C', undefined, 13)}</small>` : '';
+    const loot = p.treasure && !game.isLooted(p.id) ? `<small>${icon('gold', '#B8861C', undefined, 13)}</small>` : '';
     labels.set(`place-${p.id}`, view.labelAnchor(p.id), `<b>${p.name}</b>${power}${loot}`, `place ${p.kind}`);
   }
   const pos = game.scoutPos(now);

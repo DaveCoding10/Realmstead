@@ -922,3 +922,202 @@ body.onmap #pathBtn, body.onmap #moveBtn, body.onmap #buildBtn {
 .verdict.bad {
   color: #9B2C22;
 }
+
+/* ---------- Fremde Orte: Schwierigkeit, Beute, Siegchance, Ansicht aus der Nähe ---------- */
+/* Aus der Nähe: unten nur die Karte des Ortes (mit „Zur Karte“) */
+body.onsite .actions, body.onsite .quest {
+  display: none;
+}
+.dl {
+  white-space: nowrap;
+}
+.diff {
+  display: inline-flex;
+  gap: 3px;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.diff i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #E2D2B2;
+  border: 1px solid #B8A27E;
+}
+.diff i.on {
+  background: #B0413E;
+  border-color: #7A2A28;
+}
+.loot {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.lootitem {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.chance {
+  display: grid;
+  gap: 5px;
+  padding-top: 10px;
+  border-top: 1px solid #D8C3A0;
+}
+.ch-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 14px;
+}
+.ch-top span {
+  color: var(--muted);
+  font-weight: 600;
+}
+.ch-top b {
+  font: 700 21px Cinzel, Georgia, serif;
+  font-variant-numeric: tabular-nums;
+}
+.chance.good .ch-top b {
+  color: #3F7A2A;
+}
+.chance.mid .ch-top b {
+  color: #9A5F12;
+}
+.chance.bad .ch-top b {
+  color: #9B2C22;
+}
+.chance .vbar {
+  height: 12px;
+  border-radius: 6px;
+}
+.chance.good .vbar i {
+  background: #5E8F2F;
+}
+.chance.mid .vbar i {
+  background: #D9A93B;
+}
+.chance.bad .vbar i {
+  background: #B0413E;
+}
+.ch-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.chance p.verdict {
+  margin: 2px 0 0;
+}
+.two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.two .btn {
+  padding: 0 10px;
+}
+.sitecard {
+  display: grid;
+  gap: 7px;
+  width: min(360px, 100%);
+  background: var(--parch);
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.sitecard[hidden] {
+  display: none;
+}
+.sc-h {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sc-h h2 {
+  margin: 0;
+  font: 700 17px Cinzel, Georgia, serif;
+}
+.sc-pct {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sc-pct b {
+  font: 700 19px Cinzel, Georgia, serif;
+}
+.sc-pct.good b {
+  color: #3F7A2A;
+}
+.sc-pct.mid b {
+  color: #9A5F12;
+}
+.sc-pct.bad b {
+  color: #9B2C22;
+}
+.sc-sub {
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sc-sub b {
+  color: var(--ink);
+}
+.sc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.sitecard .chance {
+  gap: 4px;
+  padding-top: 0;
+  border-top: 0;
+}
+.sitecard .vbar {
+  height: 9px;
+}
+.sitecard .btn {
+  min-height: 42px;
+}
+.lb.leader {
+  padding: 3px 8px;
+  background: #2B1D12;
+  border-color: #E3B04B;
+  color: #F3D58A;
+}
+.lb.leader b {
+  margin: 0;
+  font-size: 12px;
+}
+.lb.loot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  font-size: 12px;
+}
+.lb.loot b {
+  margin: 0;
+  font-size: 12px;
+}
+@media (max-width: 640px) {
+  .sitecard {
+    width: 100%;
+    gap: 5px;
+    padding: 8px 10px;
+  }
+  .sitecard .ch-sub {
+    display: none;
+  }
+}
