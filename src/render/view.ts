@@ -11,6 +11,7 @@ import {
   Object3D,
   Plane,
   PlaneGeometry,
+  RingGeometry,
   Vector3,
   type LineSegments,
   type Material,
@@ -83,6 +84,8 @@ interface WalkerView {
   arm: Group | null;
   plank: Mesh | null;
   lastPhase: number;
+  /** Was beim Arbeiten aufspritzt: Holzspäne, Steinsplitter oder Stroh */
+  chipMat?: Material;
   /** Nur Krieger: Ausrüstung je Rang */
   soldier?: SoldierModel;
   /** Nur Bogenschützen: Bogen und der Pfeil, der zur Strohpuppe fliegt */
@@ -113,6 +116,8 @@ const RELEASE_AT = 0.58;
 const ARROW_HIT = 0.7;
 const ARROW_GONE = 0.86;
 const CHIP_LIFE = 0.45;
+/** So nah muss ein Tippen an der Mittellinie einer Figur liegen */
+const FIGURE_PICK = 0.2;
 /** Alle so viele Sekunden ein Rauchwölkchen, wenn jemand zu Hause ist */
 const SMOKE_EVERY = 0.7;
 const SMOKE_LIFE = 2.4;
@@ -145,6 +150,10 @@ export class GameView {
   private readonly chipMat = mat(COLORS.chip);
   private readonly sparkMat = mat('#E8C547');
   private readonly tmp = new Vector3();
+  private readonly tmp2 = new Vector3();
+  /** Angetippte Figur (0 = keine) und der goldene Ring zu ihren Füßen */
+  private figure = 0;
+  private readonly figureRing: Mesh;
   /** Zeit seit dem letzten Rauchwölkchen, je Wohnhaus */
   private readonly smokeTimers = new Map<number, number>();
 
@@ -157,6 +166,12 @@ export class GameView {
     this.buildDynamic();
     this.hoverFrame = this.makeFrameMesh(COLORS.hover, 0.85);
     this.selFrame = this.makeFrameMesh(COLORS.selected, 1);
+    const ring = new RingGeometry(0.17, 0.23, 28);
+    ring.rotateX(-Math.PI / 2);
+    this.figureRing = new Mesh(ring, new MeshBasicMaterial({ color: COLORS.selected, transparent: true, opacity: 0.95, depthWrite: false }));
+    this.figureRing.renderOrder = 2;
+    this.figureRing.visible = false;
+    scene.add(this.figureRing);
     game.on((e) => this.onEvent(e));
   }
 
@@ -283,6 +298,12 @@ export class GameView {
         break;
       case 'soldierPromoted':
         this.promote(e.villager);
+        break;
+      case 'villagerChanged':
+        // Neuer Beruf oder neue Stufe: neue Kleidung, bei einer Beförderung mit Funken
+        this.removeWalker(e.villager.id);
+        this.addWalker(e.villager);
+        if (e.promoted) this.sparkle(e.villager);
         break;
       case 'reset':
         this.clearDynamic();
@@ -443,9 +464,14 @@ export class GameView {
       this.dynamic.add(root);
       this.walkers.set(v.id, { root, body, arm, plank, lastPhase: 0 });
     } else {
-      const { root, body } = makeVillager(v.id);
+      const { root, body, arm } = makeVillager(v.id, { job: v.job, rank: v.jobRank, f: this.game.personOf(v)?.f });
       this.dynamic.add(root);
-      this.walkers.set(v.id, { root, body, arm: null, plank: null, lastPhase: 0 });
+      const chipMat = v.job === 'steinhauer' ? mat(COLORS.rock) : v.job === 'bauer' ? mat(COLORS.cropGold) : undefined;
+      this.walkers.set(v.id, { root, body, arm, plank: null, lastPhase: 0, chipMat });
+      // Gleich an die richtige Stelle, damit die neue Kleidung nicht kurz in der Mitte erscheint
+      root.position.set(v.pos.x, 0, v.pos.z);
+      root.rotation.y = v.heading;
+      root.visible = !v.inside;
     }
   }
 
@@ -455,6 +481,11 @@ export class GameView {
     if (!view?.soldier && !view?.archer) return;
     if (view.soldier) showRank(view.soldier, v.rank ?? 0);
     if (view.archer) showArcherRank(view.archer, v.rank ?? 0);
+    this.sparkle(v);
+  }
+
+  /** Ein paar goldene Funken über einer Figur */
+  private sparkle(v: Villager): void {
     for (let i = 0; i < 10; i++) {
       const mesh = new Mesh(box(0.03, 0.03, 0.03), this.sparkMat);
       mesh.position.set(v.pos.x, 0.45, v.pos.z);
@@ -505,6 +536,7 @@ export class GameView {
       }
     }
     for (const v of this.allWalkers()) this.updateWalker(v, now);
+    this.updateFigureRing(now);
     this.updateChips(dt);
     if (this.selFrame.visible) (this.selFrame.material as MeshBasicMaterial).opacity = 0.75 + 0.25 * Math.sin(now / 160);
   }
@@ -536,7 +568,7 @@ export class GameView {
       // Langsam ausholen, schnell zuschlagen
       view.arm.rotation.x = p < 0.72 ? -1.1 - 2.2 * Math.sin((p / 0.72) * (Math.PI / 2)) : -3.3 + 2.2 * ((p - 0.72) / 0.28);
       view.body.rotation.x = 0.12;
-      if (p < view.lastPhase) this.spawnChips(view.arm);
+      if (p < view.lastPhase) this.spawnChips(view.arm, view.chipMat);
       view.lastPhase = p;
     } else {
       view.arm.rotation.x = v.walking ? -0.3 + Math.sin(now / 90) * 0.35 : -0.35;
@@ -634,10 +666,10 @@ export class GameView {
   }
 
   /** Ein paar Späne fliegen, wenn der Hammer auftrifft */
-  private spawnChips(arm: Group): void {
+  private spawnChips(arm: Group, material: Material = this.chipMat): void {
     const at = arm.localToWorld(this.tmp.set(0, -0.3, 0));
     for (let i = 0; i < 3; i++) {
-      const mesh = new Mesh(box(0.035, 0.035, 0.035), this.chipMat);
+      const mesh = new Mesh(box(0.035, 0.035, 0.035), material);
       mesh.position.copy(at);
       mesh.rotation.set(Math.random() * 3, Math.random() * 3, 0);
       this.scene.add(mesh);
@@ -671,6 +703,39 @@ export class GameView {
   pick(ray: Raycaster): PickResult | null {
     const hit = ray.intersectObjects(this.pickables, false).find((h) => isShown(h.object));
     return hit ? (hit.object.userData.pick as PickResult) : null;
+  }
+
+  /**
+   * Bewohner, Baumeister oder Soldat unter dem Finger: Id der Figur, sonst 0.
+   * Die Figuren sind klein, deshalb zählt der Abstand des Strahls zu ihrer Mittellinie.
+   */
+  pickFigure(ray: Raycaster): number {
+    const g = this.game;
+    let best = 0;
+    let bestDist = FIGURE_PICK * FIGURE_PICK;
+    for (const v of [...g.villagers, ...g.builders, ...g.soldiers]) {
+      if (v.inside || !this.walkers.has(v.id)) continue;
+      const d = ray.ray.distanceSqToSegment(this.tmp.set(v.pos.x, 0.05, v.pos.z), this.tmp2.set(v.pos.x, 0.48, v.pos.z));
+      if (d < bestDist) {
+        bestDist = d;
+        best = v.id;
+      }
+    }
+    return best;
+  }
+
+  /** Angetippte Figur mit einem goldenen Ring markieren (0 = keine) */
+  selectFigure(id: number): void {
+    this.figure = id;
+    this.updateFigureRing(0);
+  }
+
+  private updateFigureRing(now: number): void {
+    const v = this.figure ? this.game.figure(this.figure) : undefined;
+    this.figureRing.visible = !!v && !v.inside;
+    if (!v) return;
+    this.figureRing.position.set(v.pos.x, 0.04, v.pos.z);
+    this.figureRing.scale.setScalar(1 + 0.06 * Math.sin(now / 200));
   }
 
   /* ---------- Markierungen: Überfahren mit der Maus und Antippen ---------- */

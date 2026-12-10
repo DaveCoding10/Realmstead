@@ -26,6 +26,7 @@ import {
   TorusGeometry,
 } from 'three';
 import { BUILDINGS, DRILL_LAYOUT } from '../game/config';
+import type { JobKind } from '../game/config';
 import type { BuildingType } from '../game/types';
 import type { TreeDef } from '../game/world';
 
@@ -308,7 +309,83 @@ function banner(info: ModelInfo, x: number, y: number, z: number, color: string)
   return g;
 }
 
+/** Farben der Berufe: Fahnen am Zunfthaus und Kleidung der Bewohner */
+export const JOB_COLORS = { holzfaeller: '#4F7A3A', bauer: '#D9A93B', steinhauer: '#7D7A86', baecker: '#F1E4C6' } as const;
+
+/** Schmales Tuch, das von einer Stange hängt (Zunftfahnen) */
+function cloth(color: string, x: number, y: number, z: number): Group {
+  const g = new Group();
+  g.position.set(x, y, z);
+  g.add(part(box(0.13, 0.02, 0.02), '#6B4A2F', 0, 0, 0));
+  g.add(part(box(0.1, 0.2, 0.012), color, 0, -0.11, 0));
+  const tip = part(cone(0.05, 0.06, 3), color, 0, -0.24, 0);
+  tip.rotation.z = Math.PI;
+  tip.scale.z = 0.25;
+  g.add(tip);
+  return g;
+}
+
 const MAKERS: Partial<Record<BuildingType, Maker>> = {
+  zunfthaus(_info, level) {
+    const g = new Group();
+    const wall = '#E6D3AE';
+    const beam = '#6B4A2F';
+    const tiles = '#8E3B2B';
+    // Pflaster, Eingang nach vorne (+z)
+    g.add(part(box(1.9, 0.04, 0.92), '#B9A88A', 0, 0.02, 0));
+    // Erdgeschoss aus Stein, darüber ein vorkragendes Fachwerkgeschoss
+    g.add(part(box(1.5, 0.32, 0.56), '#A39C90', 0, 0.18, -0.1));
+    g.add(part(box(1.6, 0.3, 0.64), wall, 0, 0.49, -0.1));
+    const front = 0.225;
+    for (const y of [0.35, 0.63]) g.add(part(box(1.62, 0.04, 0.02), beam, 0, y, front));
+    for (const x of [-0.79, -0.5, -0.24, 0.24, 0.5, 0.79]) g.add(part(box(0.04, 0.3, 0.02), beam, x, 0.49, front));
+    for (const [x, r] of [[-0.645, 0.75], [0.645, -0.75]]) {
+      const brace = part(box(0.03, 0.36, 0.02), beam, x, 0.49, front + 0.002);
+      brace.rotation.z = r;
+      g.add(brace);
+    }
+    for (const x of [-0.37, 0.37]) g.add(part(box(0.13, 0.12, 0.02), '#F3D58A', x, 0.5, front + 0.005));
+    // Satteldach entlang der Front, kaum Überstand, damit man das Fachwerk sieht
+    const rf = part(roof(0.7, 0.4, 1.72), tiles, 0, 0.64, -0.1);
+    rf.rotation.y = Math.PI / 2;
+    g.add(rf);
+    // Giebel über der Tür mit dem Zunftschild: Hammer und Axt über Kreuz
+    g.add(part(box(0.44, 0.24, 0.34), wall, 0, 0.76, 0.055));
+    g.add(part(box(0.46, 0.03, 0.02), beam, 0, 0.65, front + 0.002));
+    g.add(part(roof(0.54, 0.28, 0.4), tiles, 0, 0.87, 0.045));
+    const shield = part(cyl(0.08, 0.08, 0.02, 10), '#2F5E8E', 0, 0.77, front + 0.012);
+    shield.rotation.x = Math.PI / 2;
+    g.add(shield);
+    for (const r of [0.75, -0.75]) {
+      const tool = part(box(0.02, 0.12, 0.01), '#E8C547', 0, 0.77, front + 0.026);
+      tool.rotation.z = r;
+      g.add(tool);
+    }
+    // Dachreiter mit Glocke
+    g.add(part(box(0.15, 0.18, 0.15), wall, 0.5, 0.98, -0.1));
+    g.add(part(ico(0.04), '#C9A33A', 0.5, 0.99, -0.02));
+    const spire = part(cone(0.14, 0.24, 4), '#5E5A7A', 0.5, 1.19, -0.1);
+    spire.rotation.y = Math.PI / 4;
+    g.add(spire);
+    // Tür mit Treppe, Fenster unten und die vier Zunftfahnen in den Farben der Berufe
+    g.add(part(box(0.24, 0.27, 0.03), '#5B3A22', 0, 0.155, 0.19));
+    g.add(part(box(0.34, 0.04, 0.12), '#8A847A', 0, 0.06, 0.26));
+    for (const x of [-0.5, 0.5]) g.add(part(box(0.14, 0.1, 0.03), '#3B2A1C', x, 0.2, 0.19));
+    const colors = Object.values(JOB_COLORS);
+    [-0.64, -0.13, 0.13, 0.64].forEach((x, i) => g.add(cloth(colors[i], x, 0.62, front + 0.03)));
+    if (level >= 2) {
+      // Gaube im Dach (links, gegenüber dem Dachreiter), Bänke vor dem Haus und der Wimpel der Stufe
+      g.add(part(box(0.2, 0.15, 0.16), wall, -0.5, 0.74, 0.08));
+      g.add(part(box(0.11, 0.08, 0.02), '#F3D58A', -0.5, 0.74, 0.165));
+      g.add(part(roof(0.26, 0.14, 0.2), tiles, -0.5, 0.815, 0.07));
+      for (const x of [-0.6, 0.6]) {
+        g.add(part(box(0.3, 0.04, 0.1), '#8B5E3C', x, 0.13, 0.36));
+        for (const dx of [-0.12, 0.12]) g.add(part(box(0.04, 0.11, 0.08), beam, x + dx, 0.06, 0.36));
+      }
+      g.add(pennant(level, 0.88, -0.36));
+    }
+    return g;
+  },
   kaserne(info, level) {
     const g = new Group();
     // Hof aus gestampfter Erde, Eingang nach vorne (+z)
@@ -679,7 +756,7 @@ export function makeBuilding(type: BuildingType, level = 1): { model: Group; inf
 }
 
 /** Höhe des Baugerüsts je Gebäude; beim Aufwerten etwas höher, weil das Gebäude wächst */
-const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0, kaserne: 1.15, uebungsplatz: 0.5 };
+const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0, kaserne: 1.15, uebungsplatz: 0.5, zunfthaus: 1.2 };
 const SCAFFOLD_UPGRADE_EXTRA: Partial<Record<BuildingType, number>> = { haus: 0.4, feld: 0.15 };
 const scaffoldMat = new LineBasicMaterial({ color: '#4A3524' });
 
@@ -730,16 +807,83 @@ export function frameGeometry(w: number, h: number): BufferGeometry {
 /* ---------- Bewohner ---------- */
 
 const SHIRTS = ['#2F4F7F', '#7F2F2F', '#4F6F2F', '#6F4F8F', '#8F6F2F'];
+/** Kragen je Stufe im Beruf: Lehrling ohne, Geselle Silber, Meister Gold */
+const RANK_COLLAR = [null, '#C9CDD2', '#E8C547'];
 
-/** Bewohner; der Körper sitzt in einer eigenen Gruppe, damit er wippen kann */
-export function makeVillager(seed: number): { root: Group; body: Group } {
+/** Wie ein Bewohner aussieht: Helfer in bunten Hemden, Leute mit Beruf in ihrer Arbeitskleidung */
+export interface VillagerLook {
+  job?: JobKind;
+  /** Stufe im Beruf (Index in JOB_RANKS) */
+  rank?: number;
+  /** Frau: Rock und Zopf */
+  f?: boolean;
+}
+
+/** Werkzeug am rechten Arm: Axt, Heugabel oder Spitzhacke */
+function tool(job: JobKind): Group | null {
+  if (job === 'baecker') return null;
+  const t = new Group();
+  t.add(part(box(0.022, 0.22, 0.022), '#7A5233', 0, -0.2, 0));
+  if (job === 'holzfaeller') t.add(part(box(0.02, 0.07, 0.09), '#8C9096', 0, -0.29, 0.045));
+  else if (job === 'steinhauer') {
+    const head = part(box(0.02, 0.025, 0.2), '#6E6E76', 0, -0.3, 0);
+    head.rotation.x = 0.15;
+    t.add(head);
+  } else {
+    t.add(part(box(0.02, 0.02, 0.08), '#8C9096', 0, -0.31, 0));
+    for (const z of [-0.03, 0, 0.03]) t.add(part(box(0.012, 0.06, 0.012), '#8C9096', 0, -0.35, z));
+  }
+  return t;
+}
+
+/** Kopfbedeckung je Beruf */
+function headwear(body: Group, job: JobKind | undefined, color: string): void {
+  if (job === 'holzfaeller') {
+    body.add(part(cone(0.1, 0.16, 7), '#3F6230', 0, 0.47, -0.01));
+    body.add(part(box(0.15, 0.05, 0.1), '#3F6230', 0, 0.3, -0.04));
+  } else if (job === 'bauer') {
+    body.add(part(cyl(0.17, 0.17, 0.015, 10), '#E2C56A', 0, 0.42, 0));
+    body.add(part(cone(0.085, 0.09, 8), '#D9B44A', 0, 0.47, 0));
+  } else if (job === 'steinhauer') {
+    body.add(part(geo('cap', () => new SphereGeometry(0.09, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2)), '#55525C', 0, 0.38, 0));
+    body.add(part(box(0.1, 0.015, 0.06), '#55525C', 0, 0.385, 0.08));
+  } else if (job === 'baecker') {
+    body.add(part(cyl(0.075, 0.07, 0.08, 8), '#FAF6EC', 0, 0.45, 0));
+    const puff = part(ico(0.09), '#FAF6EC', 0, 0.51, 0);
+    puff.scale.y = 0.6;
+    body.add(puff);
+  } else body.add(part(cone(0.1, 0.1, 7), color, 0, 0.46, 0));
+}
+
+/**
+ * Bewohner; der Körper sitzt in einer eigenen Gruppe, damit er wippen kann.
+ * Wer einen Beruf hat, trägt Arbeitskleidung und hält sein Werkzeug am Arm (arm),
+ * ab Geselle mit farbigem Kragen.
+ */
+export function makeVillager(seed: number, look: VillagerLook = {}): { root: Group; body: Group; arm: Group | null } {
   const root = new Group();
   const body = new Group();
-  body.add(part(cyl(0.07, 0.11, 0.28, 7), SHIRTS[seed % SHIRTS.length], 0, 0.14, 0));
+  const { job, rank = 0, f } = look;
+  const shirt = job ? JOB_COLORS[job] : SHIRTS[seed % SHIRTS.length];
+  body.add(part(cyl(0.07, f ? 0.13 : 0.11, 0.28, 7), shirt, 0, 0.14, 0));
+  if (job === 'baecker' || job === 'bauer') body.add(part(box(0.12, 0.16, 0.02), job === 'baecker' ? '#FAF6EC' : '#8B6A3E', 0, 0.12, f ? 0.105 : 0.095));
+  if (job === 'holzfaeller' || job === 'steinhauer') body.add(part(box(0.15, 0.03, 0.15), '#4A3524', 0, 0.12, 0));
+  const collar = RANK_COLLAR[job ? rank : 0];
+  if (collar) body.add(part(cyl(0.075, 0.08, 0.03, 8), collar, 0, 0.28, 0));
   body.add(part(geo('head', () => new SphereGeometry(0.085, 8, 6)), '#F1D2B0', 0, 0.36, 0));
-  body.add(part(cone(0.1, 0.1, 7), '#6B4A2F', 0, 0.46, 0));
+  if (f) body.add(part(box(0.04, 0.16, 0.04), '#8A5A34', 0, 0.3, -0.08));
+  headwear(body, job, '#6B4A2F');
+  let arm: Group | null = null;
+  const held = job ? tool(job) : null;
+  if (held) {
+    arm = new Group();
+    arm.position.set(0.1, 0.26, 0);
+    arm.add(part(box(0.045, 0.14, 0.045), shirt, 0, -0.06, 0));
+    arm.add(held);
+    body.add(arm);
+  }
   root.add(body);
-  return { root, body };
+  return { root, body, arm };
 }
 
 /**

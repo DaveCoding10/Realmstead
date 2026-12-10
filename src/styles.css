@@ -532,6 +532,57 @@ body.moding .bottom {
   min-width: 34px;
 }
 
+.lb.figure {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-top: -9px;
+  padding: 5px 11px 6px;
+  border-color: var(--gold);
+  box-shadow: 0 3px 10px rgba(43, 29, 18, 0.35);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.lb.figure::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -8px;
+  margin-left: -7px;
+  border: 7px solid transparent;
+  border-bottom: 0;
+  border-top-color: var(--gold);
+}
+
+.lb.figure b {
+  margin: 0;
+  font-size: 15px;
+}
+
+.lb.figure .ti {
+  font-weight: 700;
+  color: var(--line);
+}
+
+.lb.figure .do {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.lb.figure .pb {
+  align-self: stretch;
+  min-width: 120px;
+  margin-top: 5px;
+}
+
+.lb.figure small {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
 .ft {
   position: absolute;
   left: 0;
@@ -1235,6 +1286,113 @@ body.onsite .actions, body.onsite .quest {
   min-height: 42px;
   padding: 0 8px;
   font-size: 14px;
+}
+
+/* ---------- Zunfthaus: je Beruf eine Karte mit Plätzen und Namen ---------- */
+.jobs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.job {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid #D8C3A0;
+  border-radius: 10px;
+  background: #F6EAD2;
+}
+.job-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.job-h b {
+  flex: 1;
+  font: 700 15px Cinzel, Georgia, serif;
+}
+.jd {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid rgba(43, 29, 18, 0.45);
+}
+.jd.holzfaeller {
+  background: #4F7A3A;
+}
+.jd.bauer {
+  background: #D9A93B;
+}
+.jd.steinhauer {
+  background: #7D7A86;
+}
+.jd.baecker {
+  background: #F1E4C6;
+}
+.job p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+.body .who {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 2px 0 4px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.body .job .who {
+  flex: 1;
+}
+.body .who li {
+  display: block;
+  line-height: 1.25;
+}
+.who small {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+.who .none {
+  color: var(--muted);
+  font-style: italic;
+}
+.job .why {
+  font-size: 12px;
+  line-height: 1.3;
+  color: #8E4A2F;
+}
+.jobctl {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 6px;
+}
+.jobctl .slots {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.jobctl .slots b {
+  font-size: 15px;
+  white-space: nowrap;
+}
+.jobctl .slots small {
+  font-size: 10px;
+  color: var(--muted);
+}
+.jobctl .btn {
+  min-height: 42px;
+  padding: 0;
+  font-size: 22px;
+  font-weight: 800;
 }
 
 /* ---------- Aufstellen, Kampf und Ergebnis auf der Karte des Ortes ---------- */

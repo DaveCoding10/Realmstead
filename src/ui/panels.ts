@@ -2,10 +2,32 @@
  * Fenster und Leisten: Baumenü, Gebäude-Fenster mit Aufwertung, Menü,
  * Level-Aufstieg und die Leiste für den Bau- oder Wegemodus.
  */
-import { BAKERY, BUILDINGS, BUILD_ORDER, FOOD, RANKS, RES_NAMES, TRADE_GOODS, TROOPS, TROOP_ORDER, effectText, limitFor, maxLevelOf, placeById, rankName, type TroopKind } from '../game/config';
+import {
+  BAKERY,
+  BUILDINGS,
+  BUILD_ORDER,
+  FOOD,
+  GUILD,
+  JOBS,
+  JOB_ORDER,
+  JOB_RANKS,
+  RANKS,
+  RES_NAMES,
+  TRADE_GOODS,
+  TROOPS,
+  TROOP_ORDER,
+  effectText,
+  limitFor,
+  maxLevelOf,
+  placeById,
+  rankName,
+  titleFor,
+  type JobKind,
+  type TroopKind,
+} from '../game/config';
 import { formatClock, formatDuration } from '../game/format';
 import type { Game } from '../game/game';
-import type { BuildingType, Cost, ResKey, TradeKey } from '../game/types';
+import type { BuildingType, Cost, PersonData, ResKey, TradeKey } from '../game/types';
 import { byId, morph } from './dom';
 import { buildingIcon, icon } from './icons';
 
@@ -163,6 +185,12 @@ export class InfoPanel {
         this.render();
       } else if (target.closest('#dismissBtn')) {
         this.dismiss();
+      } else if (target.closest('[data-job]')) {
+        this.game.assignJob(target.closest<HTMLElement>('[data-job]')?.dataset.job as JobKind);
+        this.render();
+      } else if (target.closest('[data-unjob]')) {
+        this.game.unassignJob(target.closest<HTMLElement>('[data-unjob]')?.dataset.unjob as JobKind);
+        this.render();
       }
     });
   }
@@ -440,6 +468,59 @@ export class InfoPanel {
     return out.join('');
   }
 
+  /** Name mit Stufe im Beruf, z. B. „Grete · Gesellin“ */
+  private personText(p: PersonData, k: JobKind): string {
+    const g = this.game;
+    const r = g.jobRank(p, k);
+    const left = g.worksToNextRank(p, k);
+    const next = JOB_RANKS[r + 1];
+    const hint = next && left !== null ? `<small>noch ${left} ${left === 1 ? 'Arbeit' : 'Arbeiten'} bis ${titleFor(next.name, p.f)}</small>` : '<small>hat ausgelernt</small>';
+    return `<li><b>${p.name}</b> · ${titleFor(JOB_RANKS[r].name, p.f)}${hint}</li>`;
+  }
+
+  /** Zunfthaus: Für jeden Beruf die Plätze, wer ihn hat, und Knöpfe zum Vergeben */
+  private guildHtml(): string {
+    const g = this.game;
+    const helpers = g.helpers().length;
+    const working = g.state.people.filter((p) => p.job && !p.away).length;
+    const cards = JOB_ORDER.map((k) => {
+      const def = JOBS[k];
+      const slots = g.jobSlots(k);
+      const holders = g.jobHolders(k);
+      const blocker = g.jobBlocker(k);
+      const list = holders.length ? holders.map((p) => this.personText(p, k)).join('') : '<li class="none">Noch niemand</li>';
+      const why = blocker && blocker.short !== 'Alle Plätze besetzt' && blocker.short !== 'Zu wenig Helfer' ? `<small class="why">${blocker.long}</small>` : '';
+      return (
+        `<div class="job">` +
+        `<div class="job-h"><i class="jd ${k}"></i><b>${def.name}</b></div>` +
+        `<p>${def.text}</p>` +
+        `<ul class="who">${list}</ul>${why}` +
+        `<div class="jobctl">` +
+        `<button type="button" class="btn jbtn" data-unjob="${k}" aria-label="Einen ${def.name} wieder zum Helfer machen" ${holders.length ? '' : 'disabled'}>−</button>` +
+        `<span class="slots" title="Plätze für ${def.plural}"><b>${holders.length} / ${slots}</b><small>Plätze</small></span>` +
+        `<button type="button" class="btn jbtn gold" data-job="${k}" aria-label="Einem Helfer den Beruf ${def.name} geben" ${blocker ? `disabled title="${blocker.long}"` : ''}>+</button>` +
+        `</div></div>`
+      );
+    }).join('');
+    const few = helpers <= GUILD.minHelpers;
+    return (
+      `<div class="stat">${icon('people', '#5C4632')} ${helpers} Helfer · ${working} mit Beruf${few ? ` · ${GUILD.minHelpers} Helfer bleiben immer` : ''}</div>` +
+      `<div class="jobs">${cards}</div>` +
+      (few && working < g.state.people.length ? `<p class="muted">Mindestens ${GUILD.minHelpers} Bewohner bleiben Helfer, die machen, was du antippst. Für mehr Berufe brauchst du mehr Wohnhäuser.</p>` : '') +
+      `<p class="muted">Wer einen Beruf hat, arbeitet von selbst und macht nach jeder Arbeit eine Pause. Mit der Zeit wird aus dem Lehrling ein Geselle und dann ein Meister: Die Arbeit geht etwas schneller, die Pausen werden kürzer. Tippe auf einen Bewohner, um seinen Namen und Beruf zu sehen.</p>`
+    );
+  }
+
+  /** Arbeitsstätte (Sägewerk, Mühle …): Wer hier seinen Beruf hat */
+  private workplaceHtml(k: JobKind): string {
+    const g = this.game;
+    const def = JOBS[k];
+    const holders = g.jobHolders(k);
+    if (!g.guildHall()) return `<div class="stat">Baue ein Zunfthaus, dann können hier ${def.plural} von selbst arbeiten.</div>`;
+    if (!holders.length) return `<div class="stat">Hier arbeitet noch niemand. Im Zunfthaus gibst du einem Helfer den Beruf ${def.name}.</div>`;
+    return `<div class="stat">${holders.length === 1 ? 'Hier arbeitet' : 'Hier arbeiten'} (${holders.length} von ${g.jobSlots(k)}):</div><ul class="who">${holders.map((p) => this.personText(p, k)).join('')}</ul>`;
+  }
+
   /** Übungsplatz: wer gerade übt */
   private yardHtml(): string {
     const g = this.game;
@@ -482,7 +563,7 @@ export class InfoPanel {
     const d = BUILDINGS[b.type];
     const s = g.state;
     const sec = (ms: number) => Math.ceil(ms / 1000);
-    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), s.army.length, g.armyPower(), g.rankCounts('bogner').join('-'), s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : ''].join();
+    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), s.army.length, g.armyPower(), g.rankCounts('bogner').join('-'), s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : '', JSON.stringify(s.people), g.learnFactor()].join();
     if (key === this.key) return;
     this.key = key;
 
@@ -524,6 +605,9 @@ export class InfoPanel {
       parts.push(`<div class="stat">${text}</div>`);
     }
     if (b.type === 'markt' && b.done) parts.push(this.tradeHtml());
+    if (b.type === 'zunfthaus' && b.done) parts.push(this.guildHtml());
+    const job = JOB_ORDER.find((k) => JOBS[k].work === b.type);
+    if (job && b.done) parts.push(this.workplaceHtml(job));
     if (b.type === 'kaserne' && b.done) parts.push(this.barracksHtml());
     if (b.type === 'uebungsplatz' && b.done) parts.push(this.yardHtml());
     if (b.type === 'lager') {

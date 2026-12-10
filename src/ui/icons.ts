@@ -62,6 +62,10 @@ export function buildingIcon(type: BuildingType): string {
     // Wehrturm mit Zinnen und rotem Banner
     return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M7 25V10h3V7h3v3h2V7h3v3h3v15z" fill="#A9A49A" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 25v-6a2 2 0 0 1 4 0v6" fill="#5B3A22" stroke="#3B2A1C" stroke-width="1.2"/><path d="M14 7V2" stroke="#6B4A2F" stroke-width="1.5"/><path d="M14 2.5h6l-1.5 2 1.5 2h-6z" fill="#B0413E"/></svg>';
   }
+  if (type === 'zunfthaus') {
+    // Fachwerkhaus mit Dachreiter und blauem Zunftschild
+    return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><rect x="4" y="14" width="20" height="10" fill="#E6D3AE" stroke="#6B4A2F" stroke-width="1.5"/><path d="M2 15L14 6l12 9z" fill="#8E3B2B" stroke="#6B4A2F" stroke-width="1.5" stroke-linejoin="round"/><path d="M17 8V4h3v6" fill="#E6D3AE" stroke="#6B4A2F" stroke-width="1.2"/><path d="M16.5 4l2-2.5 2 2.5z" fill="#5E5A7A"/><path d="M4 19h20M9 14v10M19 14v10" stroke="#6B4A2F" stroke-width="1.2"/><circle cx="14" cy="18" r="2.6" fill="#2F5E8E" stroke="#1F3F60" stroke-width="1"/><rect x="12.5" y="21" width="3" height="3" fill="#5B3A22"/></svg>';
+  }
   if (type === 'uebungsplatz') {
     // Strohpuppe und gekreuzte Schwerter
     return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M3 25h22" stroke="#B89B62" stroke-width="2.5" stroke-linecap="round"/><path d="M10 24V8M5 13h10" stroke="#6B4A2F" stroke-width="1.8" stroke-linecap="round"/><rect x="7.5" y="10" width="5" height="8" rx="2" fill="#D9C27A" stroke="#8A7233" stroke-width="1.2"/><circle cx="10" cy="6.5" r="2.5" fill="#E2CD8A" stroke="#8A7233" stroke-width="1.2"/><path d="M17 22l8-12M25 22l-8-12" stroke="#8C9096" stroke-width="2" stroke-linecap="round"/><path d="M18 18l3 2M24 18l-3 2" stroke="#6B4A2F" stroke-width="1.6" stroke-linecap="round"/></svg>';

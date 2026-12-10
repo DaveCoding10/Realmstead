@@ -14,8 +14,30 @@ von oben auf das Dorf.
 ## So funktioniert das Spiel
 
 - **Rohstoffe:** Tippe auf einen Baum (Holz), auf ein goldenes Feld (Nahrung) oder auf einen
-  Felsen im Südosten (Stein, sobald ein Steinbruch steht). Ein freier Bewohner geht hin. Ein
+  Felsen im Südosten (Stein, sobald ein Steinbruch steht). Ein freier Helfer geht hin. Ein
   Baumstumpf lässt sich nicht antippen; dort wächst nach einer Weile ein neuer Baum.
+- **Namen:** Jeder Bewohner hat einen eigenen Namen. Tippe auf einen Bewohner, einen Baumeister
+  oder einen Soldaten: Ein goldener Ring markiert ihn, und ein Schild zeigt Namen, Beruf mit
+  Stufe, was er gerade tut und wie weit es bis zur nächsten Stufe ist. Tippe woanders hin, dann
+  verschwindet das Schild. Wer fortzieht, Soldat wird oder aus der Kaserne entlassen wird,
+  behält seinen Namen.
+- **Zunfthaus und Berufe** (ab Level 3, nur einmal): Im Fenster des Zunfthauses gibst du mit
+  „+“ einem Helfer einen Beruf, mit „−“ wird der mit der wenigsten Erfahrung wieder Helfer:
+  - **Holzfäller** (braucht ein Sägewerk): fällt Bäume bis 10 Felder um das Sägewerk.
+  - **Bauer** (Mühle): erntet reife Felder.
+  - **Steinhauer** (Steinbruch): baut Stein an den Felsen ab.
+  - **Bäcker** (Bäckerei, 1 Platz): holt das fertige Brot.
+
+  Jede Arbeitsstätte hat 2 Plätze (Stufe 2: 3). Leute mit Beruf arbeiten von selbst, ganz
+  gemächlich: Nach jeder Arbeit machen sie eine Pause (Lehrling 20 Sekunden). Ist das Lager
+  voll und kein Markt da, warten sie. Mindestens 2 Bewohner bleiben Helfer und machen, was du
+  antippst; oben in der Leiste zählt „frei“ nur die Helfer.
+- **Stufen im Beruf:** Jede Arbeit bringt Erfahrung (beim Bäcker dreifach, weil es seltener Brot
+  gibt). Nach 60 Arbeiten wird aus dem Lehrling ein Geselle (10 % schneller, 14 Sekunden Pause),
+  nach 200 ein Meister (20 % schneller, 9 Sekunden Pause). Ein Zunfthaus auf Stufe 2 lässt alle
+  50 % schneller lernen. Gesellen tragen einen silbernen Kragen, Meister einen goldenen. Wer den
+  Beruf wechselt, behält seine Erfahrung und bekommt den alten Beruf beim nächsten Mal zuerst.
+  Wird das Zunfthaus oder die Arbeitsstätte abgerissen, werden die Leute wieder Helfer.
 - **Felsen:** Ein Felsen reicht für 5 Gänge und wird dabei kleiner. Danach bleibt Geröll liegen,
   über das man laufen kann. Wer darauf baut oder einen Weg legt, räumt den Platz für immer frei;
   sonst wächst nach 4 Minuten ein neuer Felsen nach.
@@ -29,7 +51,7 @@ von oben auf das Dorf.
 - **Schmiede** (ab Level 6): Werkzeuge lassen Bewohner 15 % schneller arbeiten und Baumeister
   15 % schneller bauen (Stufe 2: 30 %).
 - **Kaserne** (ab Level 8): Im Fenster der Kaserne wählst du die Truppenart und tippst
-  „Ausbilden“. Ein freier Bewohner geht zur Kaserne und ist nach 1:30 Minuten fertig (Stufe 2:
+  „Ausbilden“. Ein freier Helfer geht zur Kaserne und ist nach 1:30 Minuten fertig (Stufe 2:
   1:10, Stufe 3: 0:50).
   - **Krieger** (20 Holz, 10 Stein, 5 Gold): kämpfen mit Schwert und Schild, halten viel aus und
     brechen Palisaden auf.
@@ -38,8 +60,8 @@ von oben auf das Dorf.
 
   Es wird immer nur einer gleichzeitig ausgebildet, 2 Bewohner arbeiten immer weiter. Platz ist für 4 Soldaten (Stufe 2: 8,
   Stufe 3: 12). Soldaten zählen weiter als Bewohner und essen mit, arbeiten aber nicht.
-  „Soldat entlassen“ macht den Soldaten mit den wenigsten Übungen wieder zum Bewohner seines
-  Hauses. Die Kaserne lässt sich erst abreißen, wenn niemand mehr darin wohnt.
+  „Soldat entlassen“ macht den Soldaten mit den wenigsten Übungen wieder zum Helfer in seinem
+  Haus. Die Kaserne lässt sich erst abreißen, wenn niemand mehr darin wohnt.
 - **Übungsplatz** (ab Level 8, braucht eine Kaserne, höchstens 2): Soldaten gehen von selbst
   dorthin und ruhen sich nach jeder Übung kurz aus. Krieger schlagen auf Strohpuppen ein (ab
   Stufe 2 kämpfen zusätzlich zwei gegeneinander). Bogenschützen stehen weiter hinten und
@@ -128,7 +150,7 @@ von oben auf das Dorf.
   die Taste R) dreht ein Gebäude um eine Vierteldrehung. Die Tür zeigt dann in eine andere
   Richtung, und die Bewohner stehen vor der neuen Tür.
 - **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
-- **Level und Aufgaben:** 59 Aufgaben führen bis Level 10 und weiter über die Weltkarte. Erfahrung gibt es vor allem für
+- **Level und Aufgaben:** 63 Aufgaben führen bis Level 10 und weiter über die Weltkarte. Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
 
 Ziel ist eine App für iPhone (und Android). Bis dahin läuft das Spiel im Browser.
@@ -221,6 +243,10 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Verbrauch an Nahrung, Hunger, Fortziehen und Rückkehr | `FOOD` |
 | Kaserne und Übungsplatz: Platz, Ausbildung, Übungen | `ARMY` |
 | Ränge der Krieger und Bogenschützen und ihre Kampfkraft | `RANKS`, `BOW_RANKS` |
+| Berufe: Arbeitsstätte, Plätze, Erfahrung pro Arbeit | `JOBS` |
+| Stufen im Beruf: ab wie viel Erfahrung, Arbeitstempo, Pause | `JOB_RANKS` |
+| Zunfthaus: Helfer, die immer bleiben, Lerntempo, Reichweite der Holzfäller | `GUILD` |
+| Namen der Bewohner und der Baumeister | `NAMES`, `BUILDER_NAMES` |
 | Truppenarten: Namen und Kosten | `TROOPS` |
 | Wo auf dem Übungsplatz geübt und geschossen wird | `DRILL_LAYOUT` |
 | Weltkarte: Größe, Sichtweite rund ums Dorf, EP pro Ort | `WORLD_MAP` |
@@ -254,7 +280,8 @@ Dorfkarte (`MAP_SEED`) und mit ihr die Baum-Nummern im Spielstand unverändert b
 
 Ältere Spielstände werden beim Start übernommen: Ein Stand aus Version 0.1 behält sein Level
 und bekommt das neue Lager dazu; die Erfahrung beginnt am Anfang dieses Levels. Auch ein Stand
-aus dem ersten Browser-Prototyp funktioniert noch.
+aus dem ersten Browser-Prototyp funktioniert noch. Bewohner und Soldaten älterer Stände
+bekommen beim Laden Namen (`state.people` speichert Name, Beruf und Erfahrung jedes Bewohners).
 
 Gespeichert wird nur die Nummer der aktuellen Aufgabe. Wer neue Aufgaben mitten in die Liste
 einfügt, trägt sie in `QUEST_INSERTS` (`config.ts`) ein, damit alte Spielstände weiter auf die
@@ -275,6 +302,7 @@ richtige Aufgabe zeigen.
 - [x] Weltkarte: Nebel, Kundschafter, fremde Völker, Räuber, wilde Tiere und Schätze
 - [x] Jarle, Schwierigkeit, Beute, Siegchance und fremde Orte aus der Nähe ansehen
 - [x] Angriffe: Truppen selbst aufstellen und kämpfen, Bogenschützen, Gefallene
+- [x] Namen, Zunfthaus und Berufe mit Stufen; Markt mit Menge und Bestätigen
 - [ ] Befehle im Kampf und weitere Truppenarten
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik
