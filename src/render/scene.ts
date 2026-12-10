@@ -100,12 +100,21 @@ export function createScene(canvas: HTMLCanvasElement, world: World): SceneParts
   return { renderer, scene, camera, grid, ground };
 }
 
+/** Abstand, Zoom und Grenzen einer Kamera */
+export interface RigOptions {
+  /** Abstand zum Blickpunkt bei Zoom 1: Hochformat und Querformat */
+  dist: [number, number];
+  minZoom: number;
+  maxZoom: number;
+  /** So weit darf der Blickpunkt von der Mitte weg (in jede Richtung) */
+  panLimit: number;
+}
+
 /** Kamera, die schräg von oben auf einen Punkt schaut; verschieben und zoomen */
 export class CameraRig {
   readonly target: Vector3;
   zoom = 1;
-  static readonly MIN_ZOOM = 0.45;
-  static readonly MAX_ZOOM = 1.8;
+  private readonly opts: RigOptions;
   private readonly pitch = (56 * Math.PI) / 180;
   private readonly raycaster = new Raycaster();
   private readonly ndc = new Vector2();
@@ -114,16 +123,18 @@ export class CameraRig {
   constructor(
     readonly camera: PerspectiveCamera,
     private readonly canvas: HTMLCanvasElement,
-    private readonly worldSize: number,
+    worldSize: number,
     start: { x: number; z: number },
+    opts: Partial<RigOptions> = {},
   ) {
+    this.opts = { dist: [24, 14], minZoom: 0.45, maxZoom: 1.8, panLimit: worldSize / 2 - 2, ...opts };
     const c = tileCenter(start.x, start.z, worldSize);
     this.target = new Vector3(c.x, 0, c.z);
   }
 
   apply(): void {
     const portrait = this.canvas.clientWidth < this.canvas.clientHeight;
-    const d = (portrait ? 24 : 14) * this.zoom;
+    const d = this.opts.dist[portrait ? 0 : 1] * this.zoom;
     this.camera.position.set(this.target.x, d * Math.sin(this.pitch), this.target.z + d * Math.cos(this.pitch));
     this.camera.lookAt(this.target);
   }
@@ -135,15 +146,20 @@ export class CameraRig {
   }
 
   setZoom(z: number): void {
-    this.zoom = Math.max(CameraRig.MIN_ZOOM, Math.min(CameraRig.MAX_ZOOM, z));
+    this.zoom = Math.max(this.opts.minZoom, Math.min(this.opts.maxZoom, z));
     this.apply();
   }
 
   /** Karte um einen Abstand auf dem Boden verschieben */
   pan(dx: number, dz: number): void {
-    const lim = this.worldSize / 2 - 2;
-    this.target.x = Math.max(-lim, Math.min(lim, this.target.x + dx));
-    this.target.z = Math.max(-lim, Math.min(lim, this.target.z + dz));
+    this.lookAt(this.target.x + dx, this.target.z + dz);
+  }
+
+  /** Blickpunkt auf einen Punkt am Boden setzen (innerhalb der Grenzen) */
+  lookAt(x: number, z: number): void {
+    const lim = this.opts.panLimit;
+    this.target.x = Math.max(-lim, Math.min(lim, x));
+    this.target.z = Math.max(-lim, Math.min(lim, z));
     this.apply();
   }
 

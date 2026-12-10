@@ -14,20 +14,24 @@ import {
   EFFECTS,
   EXTRA_UNLOCKS,
   FOOD,
+  HOME_PLACE,
   IDLE,
   footprint,
   LEGACY_SAVE_KEY,
   MARKET,
+  PLACES,
   QUESTS,
   QUEST_INSERTS,
   QUEST_VERSION,
   RANKS,
   RES_NAMES,
   SAVE_KEY,
+  SCOUT,
   START_LAYOUT,
   START_RESOURCES,
   STORAGE_BASE,
   TIMING,
+  WORLD_MAP,
   XP_LEVELS,
   YIELD,
   armyPower,
@@ -36,6 +40,7 @@ import {
   builtCount,
   limitFor,
   nextLimitLevel,
+  placeById,
   rankOf,
   slotsFor,
   type QuestDef,
@@ -43,8 +48,27 @@ import {
 } from './config';
 import { formatDuration } from './format';
 import { findPath, type Cell, type PathGrid } from './pathfinding';
-import type { BuildingData, BuildingType, Cost, GameEvent, GameState, ResKey, RockState, SoldierData, Task, TradeKey, TreeState, Vec2, Vec3, Villager } from './types';
+import type {
+  BuildingData,
+  BuildingType,
+  Cost,
+  GameEvent,
+  GameState,
+  MapState,
+  ResKey,
+  RockState,
+  ScoutTrip,
+  SoldierData,
+  Strip,
+  Task,
+  TradeKey,
+  TreeState,
+  Vec2,
+  Vec3,
+  Villager,
+} from './types';
 import { footprintCenter, tileCenter, worldToTile, type World } from './world';
+import { HOME_STRIP, inStrips, onMap, scoutOutMs, scoutPhase, scoutPos, tripMs, tripStrips, type ScoutPhase } from './worldmap';
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>;
 
@@ -90,7 +114,8 @@ function emptyState(): GameState {
     paths: [],
     trees: {},
     rocks: {},
-    stats: { chop: 0, harvest: 0, mine: 0, path: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, built: {} },
+    stats: { chop: 0, harvest: 0, mine: 0, path: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, built: {} },
+    map: { opened: false, seen: [], known: [], looted: [], scout: null },
     quest: 0,
     qv: QUEST_VERSION,
     surplus: {},
@@ -128,6 +153,7 @@ export function normalizeState(o: any): GameState | null {
     army: Array.isArray(o.army)
       ? o.army.filter((a: SoldierData) => a && typeof a.id === 'number').map((a: SoldierData) => ({ id: a.id, house: a.house ?? 0, drills: a.drills ?? 0 }))
       : [],
+    map: normalizeMap(o.map),
   };
   // Ohne Kaserne gibt es keine Soldaten: Sie sind wieder Bewohner ihrer Häuser
   if (!s.buildings.some((b) => b.type === 'kaserne')) s.army = [];
@@ -135,6 +161,27 @@ export function normalizeState(o: any): GameState | null {
   else shiftQuests(s, o.qv ?? 1);
   s.qv = QUEST_VERSION;
   return s;
+}
+
+const isNum = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+
+/** Weltkarte aus einem geladenen Spielstand; ältere Stände (vor Version 0.0.9) haben noch keine */
+function normalizeMap(o: any): MapState {
+  const m = o && typeof o === 'object' ? o : {};
+  const ids = (list: unknown): string[] =>
+    Array.isArray(list) ? [...new Set(list.filter((id): id is string => typeof id === 'string' && id !== HOME_PLACE.id && !!placeById(id)))] : [];
+  const t = m.scout;
+  const scout: ScoutTrip | null =
+    t && isNum(t.x) && isNum(t.z) && isNum(t.start) && isNum(t.out)
+      ? { x: t.x, z: t.z, start: t.start, out: Math.max(0, t.out), seen: !!t.seen, carry: ids(t.carry) }
+      : null;
+  return {
+    opened: !!m.opened,
+    seen: Array.isArray(m.seen) ? m.seen.filter((a: unknown): a is Strip => Array.isArray(a) && a.length === 5 && a.every(isNum)).map((a: Strip) => [...a] as Strip) : [],
+    known: ids(m.known),
+    looted: ids(m.looted),
+    scout,
+  };
 }
 
 /**
@@ -676,7 +723,87 @@ export class Game {
     return list;
   }
 
+  /* ---------------- Abfragen: Weltkarte ---------------- */
+
+  mapUnlocked(): boolean {
+    return this.state.level >= WORLD_MAP.level;
+  }
+  /** Entdeckter Ort? Eichenau kennt man immer. */
+  isKnown(id: string): boolean {
+    return id === HOME_PLACE.id || this.state.map.known.includes(id);
+  }
+  isLooted(id: string): boolean {
+    return this.state.map.looted.includes(id);
+  }
+  /** Bringt der Kundschafter den Schatz dieses Fundorts gerade nach Hause? */
+  isCarried(id: string): boolean {
+    return !!this.state.map.scout?.carry.includes(id);
+  }
+  /** Alle erkundeten Gebiete, auch das, was der Kundschafter gerade sieht */
+  revealStrips(now = this.now()): Strip[] {
+    const m = this.state.map;
+    const live = m.scout && !m.scout.seen ? tripStrips(m.scout, now) : [];
+    return [HOME_STRIP, ...m.seen, ...live];
+  }
+  isRevealed(x: number, z: number, now = this.now()): boolean {
+    return inStrips(x, z, this.revealStrips(now));
+  }
+  /** Was der Kundschafter gerade tut; 'home' = er ist zu Hause */
+  scoutPhase(now = this.now()): ScoutPhase {
+    const t = this.state.map.scout;
+    return t ? scoutPhase(t, now) : 'home';
+  }
+  /** Wo der Kundschafter ist; null = zu Hause */
+  scoutPos(now = this.now()): Vec2 | null {
+    const t = this.state.map.scout;
+    return t ? scoutPos(t, now) : null;
+  }
+  /** Bis der Kundschafter wieder zu Hause ist */
+  scoutRemainingMs(now = this.now()): number {
+    const t = this.state.map.scout;
+    return t ? Math.max(0, t.start + tripMs(t) - now) : 0;
+  }
+  /** Ganze Reise zu einem Ziel: hin, umschauen und zurück */
+  scoutTripMs(x: number, z: number): number {
+    return scoutOutMs(x, z) * 2 + SCOUT.lookMs;
+  }
+  /** Warum der Kundschafter gerade nicht (zu diesem Ziel) aufbrechen kann */
+  scoutBlocker(x?: number, z?: number): Blocker | null {
+    if (!this.mapUnlocked()) return { short: `ab Level ${WORLD_MAP.level}`, long: `Die Weltkarte öffnet sich mit Level ${WORLD_MAP.level}.` };
+    if (this.state.map.scout) {
+      return { short: 'Unterwegs', long: `Dein Kundschafter ist noch unterwegs. In ${formatDuration(this.scoutRemainingMs() / 1000)} ist er zurück.` };
+    }
+    if (x !== undefined && z !== undefined) {
+      if (!onMap(x, z, SCOUT.margin)) return { short: 'Zu weit', long: 'Dort endet die bekannte Welt.' };
+      if (this.isRevealed(x, z)) return { short: 'Schon erkundet', long: 'Diese Gegend kennst du schon. Tippe in den Nebel, dorthin schickst du deinen Kundschafter.' };
+    }
+    return this.costBlocker(SCOUT.cost);
+  }
+
   /* ---------------- Aktionen des Spielers ---------------- */
+
+  /** Weltkarte öffnen; false, solange sie noch gesperrt ist */
+  openMap(): boolean {
+    if (!this.mapUnlocked()) return this.toast(`Die Weltkarte öffnet sich mit Level ${WORLD_MAP.level}.`);
+    if (!this.state.map.opened) {
+      this.state.map.opened = true;
+      this.save();
+    }
+    return true;
+  }
+
+  /** Kundschafter zu einem Punkt der Weltkarte schicken */
+  sendScout(x: number, z: number): boolean {
+    const blocker = this.scoutBlocker(x, z);
+    if (blocker) return this.toast(blocker.long);
+    this.pay(SCOUT.cost);
+    this.state.map.scout = { x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, start: this.now(), out: scoutOutMs(x, z), seen: false, carry: [] };
+    this.state.stats.scouts++;
+    this.emit({ type: 'scoutChanged' });
+    this.toast(`Dein Kundschafter bricht auf. In ${formatDuration(this.scoutRemainingMs() / 1000)} ist er zurück.`);
+    this.save();
+    return true;
+  }
 
   tapTree(i: number): boolean {
     if (!this.treeAlive(i)) return this.toast('Hier wächst bald ein neuer Baum.');
@@ -1034,6 +1161,7 @@ export class Game {
       this.checkQuest();
       this.dispatchBuilders();
       this.dispatchSoldiers(now);
+      this.updateScout(now);
     }
     this.saveAcc += dt;
     if (this.saveAcc >= 4) {
@@ -1856,6 +1984,86 @@ export class Game {
       this.showGain('food', r, at);
       this.gainXP(YIELD.xpHarvest, at, 380);
     }
+    this.save();
+  }
+
+  /* ---------------- Weltkarte ---------------- */
+
+  /** Kundschafter unterwegs: Orte entdecken, Gesehenes eintragen, Heimkehr */
+  private updateScout(now: number): void {
+    const m = this.state.map;
+    const t = m.scout;
+    if (!t) {
+      // Auch ohne Reise: Orte, die schon aufgedeckt sind, gelten als entdeckt
+      this.discover(now);
+      return;
+    }
+    const phase = scoutPhase(t, now);
+    if (!t.seen && (phase === 'back' || phase === 'home')) {
+      // Fertig umgeschaut: Was er gesehen hat, bleibt für immer auf der Karte
+      this.discover(now);
+      this.pickUp(t, now);
+      m.seen.push(...tripStrips(t, t.start + t.out + SCOUT.lookMs));
+      t.seen = true;
+    }
+    this.discover(now);
+    this.pickUp(t, now);
+    if (phase === 'home') this.scoutReturned(t);
+  }
+
+  /** Schätze bekannter Fundorte, an denen der Kundschafter vorbeikommt, nimmt er mit */
+  private pickUp(t: ScoutTrip, now: number): void {
+    const strips = tripStrips(t, now);
+    for (const p of PLACES) {
+      if (p.loot && this.isKnown(p.id) && !this.isLooted(p.id) && !t.carry.includes(p.id) && inStrips(p.x, p.z, strips)) t.carry.push(p.id);
+    }
+  }
+
+  /** Neu sichtbare Orte eintragen; Schätze nimmt der Kundschafter mit */
+  private discover(now: number): void {
+    if (!this.mapUnlocked()) return;
+    const m = this.state.map;
+    const strips = this.revealStrips(now);
+    const found: string[] = [];
+    for (const p of PLACES) {
+      if (this.isKnown(p.id) || !inStrips(p.x, p.z, strips)) continue;
+      m.known.push(p.id);
+      found.push(p.name);
+      this.emit({ type: 'placeFound', id: p.id });
+    }
+    if (!found.length) return;
+    const list = found.length === 1 ? found[0] : `${found.slice(0, -1).join(', ')} und ${found[found.length - 1]}`;
+    this.toast(`Dein Kundschafter hat ${list} entdeckt!`);
+    this.gainXP(WORLD_MAP.xpFind * found.length);
+    this.save();
+  }
+
+  /** Der Kundschafter ist zurück und liefert ab, was er gefunden hat */
+  private scoutReturned(t: ScoutTrip): void {
+    const m = this.state.map;
+    m.scout = null;
+    const brought: string[] = [];
+    let lost = false;
+    for (const id of t.carry) {
+      const loot = placeById(id)?.loot;
+      if (!loot || this.isLooted(id)) continue;
+      m.looted.push(id);
+      for (const k of Object.keys(loot) as ResKey[]) {
+        const n = loot[k] ?? 0;
+        if (n <= 0) continue;
+        brought.push(`${n} ${RES_NAMES[k]}`);
+        if (k === 'gold') this.earnGold(n);
+        else {
+          const r = this.store(k, n);
+          if (r.stored + r.sold < n) lost = true;
+        }
+      }
+    }
+    this.emit({ type: 'scoutChanged' });
+    const list = brought.length > 1 ? `${brought.slice(0, -1).join(', ')} und ${brought[brought.length - 1]}` : brought[0];
+    this.toast(
+      list ? `Dein Kundschafter ist zurück und bringt ${list} mit!${lost ? ' Leider passte nicht alles ins Lager.' : ''}` : 'Dein Kundschafter ist wieder zu Hause.',
+    );
     this.save();
   }
 

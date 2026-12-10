@@ -794,3 +794,131 @@ body.moding .bottom {
   color: #A8987A;
   border-color: #D3C2A2;
 }
+
+/* ---------- Weltkarte ---------- */
+.btn.locked {
+  background: rgba(43,29,18,.88);
+  color: #D9C8A6;
+  border-color: #5A4330;
+}
+.btn small svg {
+  vertical-align: -2px;
+  margin-right: 2px;
+}
+/* Auf der Weltkarte gibt es nichts zu bauen */
+body.onmap #pathBtn, body.onmap #moveBtn, body.onmap #buildBtn {
+  display: none;
+}
+@media (max-width: 480px) {
+  /* Auf dem Handy erst sichtbar, wenn die Weltkarte offen ist */
+  body.mapready #mapBtn, body.onmap #mapBtn {
+    display: inline-flex;
+  }
+}
+.lb.place {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  background: rgba(251,243,226,.95);
+  font-size: 12px;
+}
+.lb.place b {
+  margin: 0;
+  font-size: 12px;
+}
+.lb.place small {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.lb.place.raeuber, .lb.place.tiere {
+  border-color: #7A2A28;
+}
+.lb.place.heimat {
+  background: var(--gold);
+  border-color: var(--wood);
+}
+.lb.scout {
+  padding: 3px 7px;
+  background: #3E6B3A;
+  border-color: #24401F;
+  color: #F6EBD3;
+  font-size: 12px;
+}
+.lb.scout b {
+  font-size: 12px;
+}
+#place .body {
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+.facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 14px;
+  font-size: 14px;
+}
+.facts span {
+  color: var(--muted);
+}
+.facts b {
+  font-weight: 600;
+}
+.mood.friedlich {
+  color: #3F7A2A;
+}
+.mood.misstrauisch {
+  color: #9A5F12;
+}
+.mood.feindselig {
+  color: #9B2C22;
+}
+.versus {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 6px 10px;
+  padding-top: 10px;
+  border-top: 1px solid #D8C3A0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.versus span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.vbar {
+  height: 10px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #E2D2B2;
+}
+.vbar i {
+  display: block;
+  height: 100%;
+}
+.vbar.enemy i {
+  background: #B0413E;
+}
+.vbar.own i {
+  background: #3F6FB0;
+}
+.body p.verdict {
+  font-size: 14px;
+  font-weight: 700;
+}
+.verdict.good {
+  color: #3F7A2A;
+}
+.verdict.mid {
+  color: #9A5F12;
+}
+.verdict.bad {
+  color: #9B2C22;
+}

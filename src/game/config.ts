@@ -145,6 +145,138 @@ export function rankOf(drills: number): number {
   return r;
 }
 
+/* ---------- Weltkarte ---------- */
+
+/**
+ * Die Weltkarte: ein eigenes Land rund um Eichenau, gemessen in Karten-Einheiten.
+ * Eichenau liegt in der Mitte (0, 0), x wächst nach Osten, z nach Süden.
+ */
+export const WORLD_MAP = {
+  /** Ab diesem Level lässt sich die Weltkarte öffnen */
+  level: 10,
+  /** Breite und Höhe der Karte */
+  size: 48,
+  /**
+   * Startwert für Wälder, Berge und Seen. Absichtlich nicht MAP_SEED:
+   * So bleibt die Dorfkarte (und mit ihr die Baum-Nummern im Spielstand) unverändert.
+   */
+  seed: 1503,
+  /** So weit sieht man rund um Eichenau auch ohne Kundschafter */
+  homeSight: 7,
+  /** Erfahrung für jeden entdeckten Ort */
+  xpFind: 15,
+};
+
+/** Der Kundschafter erkundet die Weltkarte: Er läuft hin, schaut sich um und kommt zurück */
+export const SCOUT = {
+  /** Proviant für eine Reise */
+  cost: { food: 25 } as Cost,
+  /** Millisekunden pro Karten-Einheit, hin wie zurück */
+  msPerUnit: 3500,
+  /** So lange schaut er sich am Ziel um */
+  lookMs: 4000,
+  /** So weit sieht er unterwegs links und rechts vom Weg … */
+  trailSight: 2.2,
+  /** … und am Ziel ringsum */
+  sight: 5,
+  /** Abstand der Ziele zum Kartenrand */
+  margin: 1,
+};
+
+export type PlaceKind = 'heimat' | 'volk' | 'raeuber' | 'tiere' | 'fundort';
+export type Mood = 'friedlich' | 'misstrauisch' | 'feindselig';
+
+/** Ein Ort auf der Weltkarte */
+export interface PlaceDef {
+  /** Fester Schlüssel, so steht er im Spielstand */
+  id: string;
+  name: string;
+  kind: PlaceKind;
+  x: number;
+  z: number;
+  /** Kurze Beschreibung im Fenster des Ortes */
+  text: string;
+  /** Kampfkraft der Verteidiger (Völker, Räuber, wilde Tiere) */
+  power?: number;
+  /** Nur Völker: Name des Volkes, Anführer und Haltung gegenüber Eichenau */
+  people?: string;
+  leader?: string;
+  mood?: Mood;
+  /** Nur Fundorte: was der Kundschafter mit nach Hause bringt */
+  loot?: Cost;
+}
+
+export const PLACES: PlaceDef[] = [
+  { id: 'eichenau', name: VILLAGE_NAME, kind: 'heimat', x: 0, z: 0, text: 'Dein Dorf. Von hier aus brechen deine Kundschafter auf.' },
+  { id: 'wolfsbau', name: 'Wolfsbau', kind: 'tiere', x: -5, z: 7, power: 4, text: 'Ein Rudel Wölfe haust zwischen den Felsen. Die Bauern fürchten um ihr Vieh.' },
+  { id: 'ruine', name: 'Alte Ruine', kind: 'fundort', x: -9, z: -4, loot: { gold: 40 }, text: 'Mauerreste einer alten Burg. Zwischen den Steinen glänzt etwas.' },
+  { id: 'hohlweg', name: 'Räuberlager am Hohlweg', kind: 'raeuber', x: 8, z: -6, power: 6, text: 'Ein paar Strauchdiebe lauern hier Händlern auf, die zu den Bergen ziehen.' },
+  { id: 'baerenhoehle', name: 'Bärenhöhle', kind: 'tiere', x: 12, z: 7, power: 10, text: 'Ein riesiger Braunbär bewacht seine Höhle. Niemand wagt sich in die Nähe.' },
+  { id: 'hof', name: 'Verlassener Hof', kind: 'fundort', x: -2, z: -13, loot: { wood: 80, food: 50 }, text: 'Die Bauern sind längst fort. In der Scheune liegen noch Holz und Vorräte.' },
+  {
+    id: 'tannengrund',
+    name: 'Tannengrund',
+    kind: 'volk',
+    x: -14,
+    z: -11,
+    power: 20,
+    people: 'Grauwälder',
+    leader: 'Häuptling Grimwald',
+    mood: 'misstrauisch',
+    text: 'Holzfäller tief im Tannenwald. Sie mögen keine Fremden, handeln aber gern mit Pelzen.',
+  },
+  { id: 'dornwald', name: 'Räuberlager im Dornwald', kind: 'raeuber', x: -17, z: 4, power: 12, text: 'Versteckt zwischen Dornenhecken teilen Räuber ihre Beute.' },
+  {
+    id: 'weidenfurt',
+    name: 'Weidenfurt',
+    kind: 'volk',
+    x: 1.6,
+    z: 17,
+    power: 15,
+    people: 'Flusshändler',
+    leader: 'Händlerin Alwine',
+    mood: 'friedlich',
+    text: 'Ein Handelsdorf an der Furt über den Fluss. Hier kommen Waren aus aller Welt vorbei.',
+  },
+  { id: 'mine', name: 'Verlassene Mine', kind: 'fundort', x: 15, z: -13, loot: { stone: 80, gold: 25 }, text: 'Der Stollen ist eingestürzt, doch vor dem Eingang liegen noch Steine und etwas Gold.' },
+  {
+    id: 'felsenheim',
+    name: 'Felsenheim',
+    kind: 'volk',
+    x: 19,
+    z: -3,
+    power: 40,
+    people: 'Bergsippe',
+    leader: 'Fürst Brandolf',
+    mood: 'feindselig',
+    text: 'Eine Festung hoch in den Bergen. Die Bergsippe verteidigt ihre Pässe gegen jeden.',
+  },
+  {
+    id: 'nebelmoor',
+    name: 'Nebelmoor',
+    kind: 'volk',
+    x: -17,
+    z: 16,
+    power: 30,
+    people: 'Moorvolk',
+    leader: 'Kräuterfrau Morla',
+    mood: 'misstrauisch',
+    text: 'Pfahlhütten im ewigen Nebel. Das Moorvolk kennt geheime Pfade durch den Sumpf.',
+  },
+  { id: 'raeuberburg', name: 'Räuberburg am Schwarzfels', kind: 'raeuber', x: 17, z: 17, power: 25, text: 'Der Räuberhauptmann Kunz hat sich in einer alten Burg verschanzt.' },
+];
+
+export const KIND_NAMES: Record<PlaceKind, string> = { heimat: 'Dein Dorf', volk: 'Fremdes Volk', raeuber: 'Räuber', tiere: 'Wilde Tiere', fundort: 'Fundort' };
+export const MOOD_NAMES: Record<Mood, string> = { friedlich: 'friedlich', misstrauisch: 'misstrauisch', feindselig: 'feindselig' };
+
+export const placeById = (id: string): PlaceDef | undefined => PLACES.find((p) => p.id === id);
+export const HOME_PLACE = PLACES[0];
+
+/** Entdeckte Orte einer Art */
+export function knownOf(s: GameState, kind: PlaceKind): number {
+  return s.map.known.filter((id) => placeById(id)?.kind === kind).length;
+}
+
 /** Platz je Rohstoff, solange es kein Lager gibt */
 export const STORAGE_BASE = 100;
 
@@ -390,7 +522,7 @@ export function effectText(type: BuildingType, level: number): string {
 export const EXTRA_UNLOCKS: Record<number, string[]> = {
   3: ['Zweiter Baumeister: 2 Bauten gleichzeitig'],
   7: ['Dritter Baumeister: 3 Bauten gleichzeitig'],
-  10: ['Die Weltkarte (kommt in einer späteren Version)'],
+  10: ['Die Weltkarte: Schicke Kundschafter aus und entdecke fremde Völker'],
 };
 
 /* ---------- Hilfen, um den Spielstand für Aufgaben auszuwerten ---------- */
@@ -487,7 +619,21 @@ export const QUESTS: QuestDef[] = [
   { title: 'Befördere einen Rekruten zum Kämpfer', tip: `Soldaten üben von selbst auf dem Übungsplatz. Nach ${RANKS[1].drills} Übungen wird ein Rekrut zum Kämpfer.`, goal: 1, xp: 60, progress: (s) => soldiersAtRank(s, 1) },
   { title: 'Werte die Kaserne auf Stufe 2 auf', tip: 'Eine größere Kaserne hat Platz für mehr Soldaten und bildet schneller aus.', goal: 2, xp: 80, progress: (s) => bestLevel(s, 'kaserne') },
   { title: 'Baue das Lager auf Stufe 5 aus', tip: 'Das größte Lager des Reiches.', goal: 5, xp: 100, progress: (s) => bestLevel(s, 'lager') },
-  reachLevel(10, 0, 'Mit Level 10 öffnet sich bald die Weltkarte.'),
+  reachLevel(10, 0, 'Mit Level 10 öffnet sich die Weltkarte.'),
+  // Version 0.0.9: Weltkarte (neue Aufgaben am Ende brauchen keinen Eintrag in QUEST_INSERTS)
+  { title: 'Öffne die Weltkarte', tip: 'Tippe unten rechts auf „Weltkarte“.', goal: 1, xp: 20, progress: (s) => (s.map.opened ? 1 : 0) },
+  {
+    title: 'Schicke einen Kundschafter los',
+    tip: `Tippe auf der Weltkarte in den Nebel und dann auf „Losschicken“. Er braucht ${SCOUT.cost.food} Nahrung als Proviant.`,
+    goal: 1,
+    xp: 30,
+    progress: (s) => s.stats.scouts,
+  },
+  { title: 'Entdecke 4 Orte', tip: 'Was dein Kundschafter unterwegs sieht, steht danach auf der Karte. Schicke ihn in alle Richtungen.', goal: 4, xp: 50, progress: (s) => s.map.known.length },
+  { title: 'Finde einen Schatz', tip: 'In Ruinen und verlassenen Orten liegt oft noch etwas. Dein Kundschafter bringt es mit nach Hause.', goal: 1, xp: 50, progress: (s) => s.map.looted.length },
+  { title: 'Entdecke 3 Räuberlager', tip: 'Räuber verstecken sich gern in Wäldern und hinter Felsen.', goal: 3, xp: 70, progress: (s) => knownOf(s, 'raeuber') },
+  { title: 'Entdecke alle 4 fremden Völker', tip: 'Die Völker leben weit draußen: im Wald, in den Bergen, am Fluss und im Moor.', goal: 4, xp: 100, progress: (s) => knownOf(s, 'volk') },
+  { title: 'Stelle eine Armee mit Kampfkraft 15 auf', tip: 'Bald kannst du Räuber und wilde Tiere angreifen. Kämpfer zählen doppelt, Veteranen dreifach.', goal: 15, xp: 80, progress: armyPower },
 ];
 
 /**

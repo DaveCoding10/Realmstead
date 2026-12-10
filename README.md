@@ -5,8 +5,8 @@
 Ein mittelalterliches Aufbauspiel in 3D. Du startest mit zwei kleinen Häusern, einem Feld und
 einem Lager im Dorf Eichenau. Deine Bewohner hacken Holz, ernten Getreide und brechen Stein. Du
 baust Häuser, Felder und Wege mit echter Bauzeit, wertest Gebäude auf und steigst bis Level 10
-auf. Später kommen Handel, eine Weltkarte und Angriffe auf computergesteuerte Völker dazu. Man
-schaut immer schräg von oben auf das Dorf.
+auf. Ab Level 10 erkundest du mit Kundschaftern eine Weltkarte mit fremden Völkern, Räubern und
+Schätzen; Angriffe kommen als Nächstes. Man schaut immer schräg von oben auf das Dorf.
 
 ## So funktioniert das Spiel
 
@@ -36,7 +36,15 @@ schaut immer schräg von oben auf das Dorf.
   ruhen sich danach kurz aus. Eine Übung dauert 30 Sekunden (Stufe 2: 20). Nach 5 Übungen wird
   ein Rekrut zum Kämpfer (mit Schwert und Schild), nach 15 zum Veteranen (mit Helmbusch).
   Veteranen haben ausgelernt. Die **Kampfkraft** zählt Rekruten einfach, Kämpfer doppelt und
-  Veteranen dreifach. Angriffe kommen mit der Weltkarte in einer späteren Version.
+  Veteranen dreifach. Angriffe kommen mit dem nächsten Update.
+- **Weltkarte** (ab Level 10): Der Knopf „Weltkarte“ zeigt das Land rund um Eichenau. Nur die
+  nähere Umgebung ist bekannt, alles andere liegt unter Nebel. Tippe in den Nebel und schicke
+  einen **Kundschafter** los (25 Nahrung Proviant, immer nur einer). Er läuft in Echtzeit hin
+  (3,5 Sekunden pro Kartenfeld), schaut sich um und kommt zurück; auch dann, wenn das Spiel
+  geschlossen ist. Was er unterwegs sieht, bleibt aufgedeckt. Auf der Karte gibt es 4 fremde
+  Völker, 3 Räuberlager, 2 Lager wilder Tiere und 3 Fundorte. Jeder entdeckte Ort bringt 15 EP;
+  Schätze von Fundorten bringt der Kundschafter mit nach Hause. Tippe auf einen Ort, um zu
+  sehen, wer dort lebt und wie stark die Verteidiger im Vergleich zu deiner Armee sind.
 - **Lager:** Von jedem Rohstoff passt nur so viel hinein, wie das Lager fasst (Stufe 1: 150).
   Werte das Lager auf, um mehr zu horten (bis 1200).
 - **Aufwerten:** Tippe im Dorf auf ein Gebäude. Ein Wohnhaus auf Stufe 2 bringt mehr Bewohner,
@@ -79,7 +87,7 @@ schaut immer schräg von oben auf das Dorf.
   die Taste R) dreht ein Gebäude um eine Vierteldrehung. Die Tür zeigt dann in eine andere
   Richtung, und die Bewohner stehen vor der neuen Tür.
 - **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
-- **Level und Aufgaben:** 46 Aufgaben führen bis Level 10. Erfahrung gibt es vor allem für
+- **Level und Aufgaben:** 53 Aufgaben führen bis Level 10 und weiter über die Weltkarte. Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
 
 Ziel ist eine App für iPhone (und Android). Bis dahin läuft das Spiel im Browser.
@@ -121,12 +129,15 @@ src/
     pathfinding.ts  Wegfindung (A*): kürzester Weg um Hindernisse, Wege zählen weniger
     format.ts    Zeiten lesbar machen („3 Min.“)
     world.ts     Die Karte: Fluss, Wald, Felsen (aus einem Startwert erzeugt)
+    worldmap.ts  Die Weltkarte: Landschaft, erkundete Gebiete, Weg des Kundschafters
     types.ts     Datentypen (Spielstand, Gebäude, Ereignisse …)
   render/        3D-Grafik mit Three.js
     models.ts    Alle 3D-Modelle (noch aus Grundformen)
     view.ts      Zeigt den Spielstand in 3D an, inklusive Markierungen und Bauvorschau
     scene.ts     Licht, Boden, Kamera
     labels.ts    Beschriftungen über der Welt („+5 Holz“, Bauzeit)
+    mapView.ts   Die Weltkarte in 3D: eigene Szene, Nebel, Orte, Kundschafter
+    mapModels.ts Modelle der Orte auf der Weltkarte
   input/         Tippen, Ziehen, Zoomen
   ui/            Kopfleiste, Baumenü, Gebäude-Fenster, Aufgaben, Hinweise
   main.ts        Verbindet alles und startet die Spielschleife
@@ -148,7 +159,7 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 
 | Was | Wo in `config.ts` |
 | --- | --- |
-| Erfahrung pro Level (Level 2 bei 60 EP, Level 10 bei 5000 EP) | `XP_LEVELS` |
+| Erfahrung pro Level (Level 2 bei 60 EP, Level 10 bei 3800 EP) | `XP_LEVELS` |
 | Kosten, Bauzeit und Stufen jedes Gebäudes | `BUILDINGS` |
 | Was eine Stufe bringt (Bewohner, Lagerplatz, Wachstum …) | `EFFECTS` |
 | Arbeits- und Laufzeiten | `TIMING` |
@@ -161,7 +172,10 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Verbrauch an Nahrung, Hunger, Fortziehen und Rückkehr | `FOOD` |
 | Kaserne und Übungsplatz: Platz, Ausbildung, Übungen | `ARMY` |
 | Ränge der Soldaten und ihre Kampfkraft | `RANKS` |
-| Aufgaben bis Level 10 | `QUESTS` |
+| Weltkarte: Größe, Sichtweite rund ums Dorf, EP pro Ort | `WORLD_MAP` |
+| Kundschafter: Proviant, Tempo, Sichtweite | `SCOUT` |
+| Orte der Weltkarte: Lage, Kampfkraft, Schätze | `PLACES` |
+| Aufgaben | `QUESTS` |
 
 Nach einer Änderung `npm test` laufen lassen. Ein Test prüft zum Beispiel, dass jede Aufgabe
 erfüllbar ist und alle Kosten ins Lager passen.
@@ -176,8 +190,11 @@ Die Dateien selbst kommen später nach `public/models/`.
 ## Spielstand
 
 Der Spielstand wird automatisch im Browser gespeichert (`localStorage`). Bauzeiten, Aufwertungen
-und Felder laufen mit der echten Uhrzeit weiter, auch wenn das Spiel geschlossen ist. Nahrung
-wird nur verbraucht, solange das Spiel offen ist.
+und Felder laufen mit der echten Uhrzeit weiter, auch wenn das Spiel geschlossen ist, genau wie
+der Kundschafter auf der Weltkarte. Nahrung wird nur verbraucht, solange das Spiel offen ist.
+
+Die Landschaft der Weltkarte entsteht aus einem eigenen Startwert (`WORLD_MAP.seed`), damit die
+Dorfkarte (`MAP_SEED`) und mit ihr die Baum-Nummern im Spielstand unverändert bleiben.
 
 Ältere Spielstände werden beim Start übernommen: Ein Stand aus Version 0.1 behält sein Level
 und bekommt das neue Lager dazu; die Erfahrung beginnt am Anfang dieses Levels. Auch ein Stand
@@ -199,7 +216,8 @@ richtige Aufgabe zeigen.
 - [x] Bäckerei und Schmiede, Felsen abbauen, Hunger vertreibt Bewohner, Verschieben mit Abstellen
 - [x] Höchstzahl an Häusern und Feldern je Level, Bewohner zu Hause, Abreißen
 - [x] Kaserne und Übungsplätze: Bewohner werden Soldaten, üben und werden befördert
+- [x] Weltkarte: Nebel, Kundschafter, fremde Völker, Räuber, wilde Tiere und Schätze
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik
-- [ ] Weltkarte mit computergesteuerten Völkern und Angriffe
+- [ ] Angriffe auf Räuber, wilde Tiere und Völker
 - [ ] iPhone-App mit Capacitor, Speichern in der Cloud

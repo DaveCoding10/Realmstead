@@ -45,7 +45,8 @@ export class Controls {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    private readonly rig: CameraRig,
+    /** Kamera, die Ziehen und Zoomen bewegt; Dorf und Weltkarte haben je eine eigene */
+    public rig: CameraRig,
     private readonly handlers: PointerHandlers,
   ) {
     canvas.addEventListener('pointerdown', this.onDown);
