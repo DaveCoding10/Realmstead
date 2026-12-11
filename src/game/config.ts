@@ -52,6 +52,19 @@ export const TIMING = {
   pathBonus: 1.75,
 };
 
+/**
+ * Zäune: Holzzäune auf einzelnen Feldern, die sich mit Nachbarzäunen verbinden. Sie sind Schmuck:
+ * Bewohner gehen außen herum, steigen aber darüber, wenn es nicht anders geht. So sperrt kein Zaun jemanden ein.
+ */
+export const FENCE = {
+  /** Holz pro Zaunfeld */
+  cost: 2,
+  /** Ab diesem Level */
+  level: 2,
+  /** So viel länger dauert es, über einen Zaun zu steigen, als ein Feld zu durchqueren */
+  climb: 6,
+};
+
 export const YIELD = {
   woodPerChop: 5,
   /** So oft lässt sich ein Baum hacken, bevor ein Stumpf bleibt */
@@ -260,6 +273,22 @@ export const GUILD = {
   reach: 10,
 };
 
+/**
+ * Lohn: Wer einen Beruf hat, bekommt Gold. Ist die bezahlte Zeit um, zahlt das Dorf von selbst
+ * den nächsten Lohn. Fehlt das Gold, legt er die Arbeit nieder, bis wieder genug da ist.
+ * Gezahlt wird nur, solange das Spiel offen ist.
+ */
+export const WAGES = {
+  /** So lange reicht ein Lohn */
+  periodMs: 5 * 60 * 1000,
+  /** Gold je Lohn, nach Stufe im Beruf (Lehrling, Geselle, Meister) */
+  gold: [1, 2, 3],
+  /** Kasse des neuen Zunfthauses: Damit sind die ersten Löhne bezahlt, bis es einen Markt gibt */
+  startGold: 20,
+};
+/** Lohnzeit in Minuten, für Texte */
+export const WAGE_MINUTES = Math.round(WAGES.periodMs / 60000);
+
 /** Stufe im Beruf (Index in JOB_RANKS) bei so viel Erfahrung */
 export function jobRankOf(exp: number): number {
   let r = 0;
@@ -393,11 +422,22 @@ export const BATTLE = {
   recoverMs: 30 * 60 * 1000,
   /** Erfahrung für einen Sieg je Schwierigkeit 1 … 5 */
   xpWin: [30, 50, 80, 120, 180],
+  /** Ein Dorf samt Jarl zu besiegen bringt so viel mal mehr Erfahrung als ein Räuberlager oder eine Höhle */
+  xpVillage: 2,
+  /** Erfahrung für jeden besiegten Verteidiger, auch wenn der Kampf verloren geht */
+  xpSlain: 2,
   /** Nach dem letzten Schlag noch so lange zusehen, bevor das Ergebnis kommt */
   epilogueMs: 1500,
   /** Für einen gefallenen Soldaten zieht nach so langer Zeit ein neuer Bewohner ins leere Haus */
   newcomerMs: 2 * 60 * 1000,
 };
+
+/** Erfahrung aus einem Kampf: für den Sieg und für jeden besiegten Verteidiger */
+export function battleXp(p: PlaceDef & { difficulty: number }, won: boolean, slain: number): { win: number; slain: number; total: number } {
+  const win = won ? (BATTLE.xpWin[p.difficulty - 1] ?? 0) * (p.kind === 'volk' ? BATTLE.xpVillage : 1) : 0;
+  const forSlain = Math.max(0, slain) * BATTLE.xpSlain;
+  return { win, slain: forSlain, total: win + forSlain };
+}
 
 /** Siegchance (0 bis 1) einer Armee gegen Verteidiger */
 export function winChance(own: number, enemy: number): number {
@@ -882,7 +922,7 @@ export function effectText(type: BuildingType, level: number): string {
       return `Bewohner bauen an den Felsen ${atLevel(EFFECTS.quarryStone, level)} Stein pro Gang ab`;
     case 'zunfthaus': {
       const learn = atLevel(GUILD.learn, level);
-      return `Hier vergibst du Berufe. Wer einen hat, arbeitet von selbst${learn > 1 ? ` und lernt ${pct(learn)} % schneller` : ''}`;
+      return `Hier vergibst du Berufe. Wer einen hat, arbeitet von selbst für Lohn${learn > 1 ? ` und lernt ${pct(learn)} % schneller` : ''}`;
     }
     case 'fischerhuette':
       return `Platz für ${atLevel(JOBS.fischer.slots, level)} Fischer · ${atLevel(FISHING.catch, level)} Nahrung je Fang`;
@@ -903,6 +943,7 @@ export function effectText(type: BuildingType, level: number): string {
 
 /** Zusätzliche Freischaltungen, die kein Gebäude sind */
 export const EXTRA_UNLOCKS: Record<number, string[]> = {
+  2: ['Zäune: Schmücke dein Dorf mit Holzzäunen'],
   3: ['Zweiter Baumeister: 2 Bauten gleichzeitig'],
   7: ['Dritter Baumeister: 3 Bauten gleichzeitig'],
   10: ['Die Weltkarte: Schicke Kundschafter aus und entdecke fremde Völker'],
@@ -978,10 +1019,10 @@ export const QUESTS: QuestDef[] = [
   { title: 'Baue 10 Mal Stein ab', tip: 'Tippe auf einen Felsen. Nach ein paar Gängen ist er abgebaut und der Platz frei.', goal: 10, xp: 25, progress: (s) => s.stats.mine },
   { title: 'Baue eine Mühle', tip: 'Die Mühle bringt mehr Nahrung pro Ernte.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'muehle') },
   // Version 0.0.12: Zunfthaus und Berufe (siehe QUEST_INSERTS)
-  { title: 'Baue ein Zunfthaus', tip: 'Im Zunfthaus gibst du Bewohnern einen Beruf. Dann arbeiten sie von selbst.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'zunfthaus') },
+  { title: 'Baue ein Zunfthaus', tip: 'Im Zunfthaus gibst du Bewohnern einen Beruf. Dann arbeiten sie von selbst und bekommen dafür Lohn in Gold.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'zunfthaus') },
   {
     title: 'Gib einem Bewohner einen Beruf',
-    tip: 'Tippe auf das Zunfthaus und dann beim Holzfäller auf „+“. Er braucht ein Sägewerk als Arbeitsstätte.',
+    tip: 'Tippe auf das Zunfthaus und dann beim Holzfäller auf „+“. Er braucht ein Sägewerk. Seinen Lohn zahlst du anfangs aus der Kasse der Zunft.',
     goal: 1,
     xp: 25,
     progress: (s) => s.stats.jobs,
@@ -998,7 +1039,7 @@ export const QUESTS: QuestDef[] = [
   { title: 'Werte ein Feld auf Stufe 2 auf', tip: 'Tippe auf ein Feld, das gerade wächst, und dann auf „Aufwerten“.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'feld', 2) },
   reachLevel(4, 20),
   { title: 'Baue einen Markt', tip: 'Am Markt tauschst du Holz, Nahrung und Stein gegen Gold. Gold brauchst du für die großen Aufwertungen.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'markt') },
-  { title: 'Verdiene 15 Gold', tip: 'Tippe auf den Markt und verkaufe, was du übrig hast. Ist das Lager voll, verkauft der Markt den Rest von selbst.', goal: 15, xp: 30, progress: (s) => s.stats.gold },
+  { title: 'Verdiene 15 Gold', tip: 'Tippe auf den Markt und verkaufe, was du übrig hast. Ist das Lager voll, verkauft der Markt den Rest von selbst. Gold brauchst du auch für den Lohn deiner Arbeiter.', goal: 15, xp: 30, progress: (s) => s.stats.gold },
   { title: 'Werte ein Wohnhaus auf Stufe 2 auf', tip: 'Ein größeres Haus bringt einen weiteren Bewohner.', goal: 1, xp: 40, progress: (s) => builtCount(s, 'haus', 2) },
   { title: 'Baue das Lager auf Stufe 3 aus', tip: 'Für größere Bauten brauchst du mehr Platz im Lager.', goal: 3, xp: 40, progress: (s) => bestLevel(s, 'lager') },
   { title: 'Habe 4 Felder', tip: 'Mehr Bewohner brauchen mehr Felder.', goal: 4, xp: 30, progress: (s) => builtCount(s, 'feld') },

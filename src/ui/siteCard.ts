@@ -6,7 +6,7 @@
  * - Ergebnis: Sieg oder Niederlage, Beute, Gefallene.
  * Dazu die Namensschilder über dem Anführer und der Beute.
  */
-import { TROOPS, TROOP_ORDER, isTarget, placeById, winPercent, type TroopKind } from '../game/config';
+import { BATTLE, TROOPS, TROOP_ORDER, battleXp, isTarget, placeById, winPercent, type TroopKind } from '../game/config';
 import { formatClock, formatDuration } from '../game/format';
 import type { Game } from '../game/game';
 import type { BattleData, Cost } from '../game/types';
@@ -130,7 +130,7 @@ export class SiteCard {
     return [
       `<div class="sc-h"><h2>${p.name}</h2><span class="sc-pct ${cls}">Siegchance <b>${percent} %</b></span></div>` +
         `<div class="sc-sub">${p.leader ? `<b>${p.leader}</b> · ` : ''}${placeKindText(p)}</div>` +
-        `<div class="sc-row">${difficultyHtml(p.difficulty)}<span class="loot" title="Beute bei einem Sieg">${lootHtml(p.loot)}</span></div>` +
+        `<div class="sc-row">${difficultyHtml(p.difficulty)}<span class="loot" title="Beute bei einem Sieg">${lootHtml(p.loot)}<span class="xp" title="Erfahrung bei einem Sieg, dazu ${BATTLE.xpSlain} EP für jeden besiegten Verteidiger">+${battleXp(p, true, 0).win} EP</span></span></div>` +
         `<div class="chance ${cls}"><div class="vbar"><i style="width:${percent}%"></i></div>` +
         `<div class="ch-sub">${icon('sword', '#5C4632', undefined, 14)} Deine Armee ${g.armyPower()} · Verteidiger ${p.power}</div></div>` +
         note,
@@ -221,12 +221,16 @@ export class SiteCard {
         : `Gefallen: ${fallenText}. Sie kehren nicht zurück.`;
     const slain = b.slain === 1 ? '1 Verteidiger besiegt.' : `${b.slain} Verteidiger besiegt.`;
     const leader = p.leader && b.won ? ` ${p.leader} ist geschlagen.` : '';
+    const xp = isTarget(p) ? battleXp(p, b.won, b.slain) : { win: 0, slain: 0, total: r.xp };
+    const parts = [xp.win ? `${xp.win} für den Sieg` : '', xp.slain ? `${xp.slain} für ${b.slain} besiegte Verteidiger` : ''].filter(Boolean);
+    const xpRow = r.xp ? `<div class="sc-row"><span>Erfahrung</span><span class="xp-got"><b>+${r.xp} EP</b>${parts.length > 1 ? `<small>${parts.join(' · ')}</small>` : ''}</span></div>` : '';
     return [
       `<div class="sc-h"><h2 class="${b.won ? 'win' : 'loss'}">${b.won ? 'Sieg!' : 'Niederlage'}</h2><span class="sc-pct">${p.name}</span></div>` +
       (b.won
         ? `<div class="sc-row"><span>Beute</span><span class="loot">${lootHtml(r.loot)}</span></div>`
         : `<p class="sc-note">Deine Truppen konnten ${p.name} nicht einnehmen.${b.fallen.length < b.troops.length ? ' Die Überlebenden kehren heim.' : ''}</p>`) +
-      `<p class="sc-note">${slain}${leader} ${fallen}${r.xp ? ` <b>+${r.xp} EP</b>` : ''}</p>`,
+      xpRow +
+      `<p class="sc-note">${slain}${leader} ${fallen}</p>`,
       `<div class="two">` +
         `<button type="button" class="btn gold" id="siteBack">${icon('map', '#2B1D12')}Zur Karte</button>` +
         `<button type="button" class="btn" id="siteHome">${icon('home', '#2B1D12')}Ins Dorf</button>` +

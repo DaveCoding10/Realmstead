@@ -2,7 +2,7 @@
  * Kopfleiste (Level, Erfahrung, Rohstoffe) und Aufgabenkarte unten links.
  * Wird jedes Bild aufgerufen, schreibt aber nur bei Änderungen ins HTML.
  */
-import { RES_NAMES } from '../game/config';
+import { RES_NAMES, WAGE_MINUTES } from '../game/config';
 import type { Game } from '../game/game';
 import type { ResKey } from '../game/types';
 import { byId } from './dom';
@@ -35,7 +35,9 @@ export class Hud {
     const total = this.game.helperCount();
     const jobs = this.game.villagers.length - total;
     const hungry = this.game.isHungry();
-    const key = [s.res.wood, s.res.food, s.res.stone, s.res.gold, free, total, jobs, s.xp, s.level, this.game.capacity('wood'), hungry].join();
+    const unpaid = this.game.unpaidWorkers().length;
+    const wages = this.game.wageTotal();
+    const key = [s.res.wood, s.res.food, s.res.stone, s.res.gold, free, total, jobs, s.xp, s.level, this.game.capacity('wood'), hungry, unpaid, wages].join();
     if (key !== this.key) {
       this.key = key;
       for (const k of RES_ORDER) {
@@ -55,6 +57,10 @@ export class Hud {
       const food = byId('p-food');
       food.classList.toggle('warn', hungry);
       food.title = `Nahrung: ${s.res.food} von ${this.game.capacity('food')} · Deine Bewohner essen ${this.game.foodPerMinute()} pro Minute${hungry ? ' · Sie hungern!' : ''}`;
+      // Gold: Lohn der Bewohner mit Beruf; fehlt er, arbeiten sie nicht
+      const gold = byId('p-gold');
+      gold.classList.toggle('warn', unpaid > 0);
+      gold.title = `Gold: ${s.res.gold}${wages ? ` · Lohn: ${wages} Gold alle ${WAGE_MINUTES} Minuten` : ''}${unpaid ? ` · ${unpaid} ${unpaid === 1 ? 'Bewohner wartet' : 'Bewohner warten'} auf Lohn!` : ''}`;
       byId('v-people').textContent = `${free}/${total}`;
       byId('p-people').title = `Freie Helfer: ${free} von ${total}${jobs ? ` · ${jobs} ${jobs === 1 ? 'Bewohner arbeitet' : 'Bewohner arbeiten'} im Beruf von selbst` : ''}`;
       byId('lvl').textContent = String(s.level);

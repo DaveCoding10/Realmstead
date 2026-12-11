@@ -37,6 +37,8 @@ export const COLORS = {
   water: '#5E9BC0',
   rock: '#8E8A80',
   path: '#C2A06A',
+  fencePost: '#6E4B2C',
+  fenceRail: '#A47A4C',
   cropGreen: '#7FB347',
   cropGold: '#E2B84A',
   ghostOk: '#7CD15A',

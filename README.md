@@ -34,12 +34,23 @@ von oben auf das Dorf.
   gemächlich: Nach jeder Arbeit machen sie eine Pause (Lehrling 20 Sekunden). Ist das Lager
   voll und kein Markt da, warten sie. Mindestens 2 Bewohner bleiben Helfer und machen, was du
   antippst; oben in der Leiste zählt „frei“ nur die Helfer.
+- **Lohn:** Wer einen Beruf hat, bekommt Gold, alle 5 Minuten 1 Gold als Lehrling, 2 als Geselle
+  und 3 als Meister. Den ersten Lohn gibt es gleich beim Vergeben des Berufs; ohne Gold dafür
+  bleibt „+“ gesperrt. Danach zahlt das Dorf von selbst aus dem Vorrat, die Günstigsten zuerst,
+  aber nur, solange das Spiel offen ist. Fehlt das Gold, legt der Bewohner die Arbeit nieder
+  („wartet auf Lohn“), das Gold oben blinkt rot, und sobald wieder Gold da ist, geht es weiter.
+  Das erste Zunfthaus bringt eine Kasse mit 20 Gold für die ersten Löhne mit (auch ältere
+  Spielstände mit Zunfthaus bekommen sie einmal). Danach kommt das Gold vom Markt.
 - **Stufen im Beruf:** Jede Arbeit bringt Erfahrung (beim Bäcker dreifach, weil es seltener Brot
   gibt). Nach 60 Arbeiten wird aus dem Lehrling ein Geselle (10 % schneller, 14 Sekunden Pause),
   nach 200 ein Meister (20 % schneller, 9 Sekunden Pause). Ein Zunfthaus auf Stufe 2 lässt alle
   50 % schneller lernen. Gesellen tragen einen silbernen Kragen, Meister einen goldenen. Wer den
   Beruf wechselt, behält seine Erfahrung und bekommt den alten Beruf beim nächsten Mal zuerst.
   Wird das Zunfthaus oder die Arbeitsstätte abgerissen, werden die Leute wieder Helfer.
+- **Zäune** (ab Level 2, 2 Holz je Feld): Im Baumenü „Zaun“ wählen und über freie Felder tippen
+  oder ziehen; Tippen auf einen Zaun baut ihn ab. Nebeneinander (auch über Eck) verbinden sich
+  die Zäune mit Latten. Auf einem Zaun steht kein Gebäude und kein Weg. Bewohner gehen außen
+  herum; nur wenn es gar nicht anders geht, steigen sie darüber. So sperrt kein Zaun jemanden ein.
 - **Fischerhütte** (ab Level 3, braucht das Zunfthaus, 60 Holz): steht direkt am Fluss und an
   einem Weg. Davor liegt ein Steg mit Ruderboot. Fischer in blauer Kleidung mit Strickmütze und
   Fischkorb setzen sich mit der Angel ans Ufer; die rote Pose wippt, bis etwas anbeißt.
@@ -110,10 +121,13 @@ von oben auf das Dorf.
     tippen oder zur Karte gehen; der Kampf läuft weiter, auch wenn das Spiel geschlossen ist.
     Wer im Kampf fällt, ist tot und kommt nicht zurück. Sein Platz im Wohnhaus bleibt leer;
     nach 2 Minuten zieht dort ein neuer Bewohner ein.
-  - **Sieg:** Ein Sieg bringt die Beute des Ortes und Erfahrung (30 bis 180 EP je nach
-    Schwierigkeit). Danach ist der Ort 30 Minuten geplündert, erst dann sind Verteidiger und
-    Beute wieder da.
-  - **Niederlage:** Nach 3 Minuten ohne Sieg ziehen sich die Überlebenden zurück.
+  - **Sieg:** Ein Sieg bringt die Beute des Ortes und Erfahrung: 30 bis 180 EP je nach
+    Schwierigkeit, bei einem Dorf mit Jarl doppelt so viel (100 bis 360 EP). Dazu gibt es 2 EP
+    für jeden besiegten Verteidiger. Die EP stehen schon im Fenster des Ortes, im Ergebnis und
+    in der Meldung und steigen über der Kaserne auf. Danach ist der Ort 30 Minuten geplündert,
+    erst dann sind Verteidiger und Beute wieder da.
+  - **Niederlage:** Nach 3 Minuten ohne Sieg ziehen sich die Überlebenden zurück. Für jeden
+    besiegten Verteidiger gibt es trotzdem 2 EP.
 - **Lager:** Von jedem Rohstoff passt nur so viel hinein, wie das Lager fasst (Stufe 1: 150).
   Werte das Lager auf, um mehr zu horten (bis 1200).
 - **Aufwerten:** Tippe im Dorf auf ein Gebäude. Ein Wohnhaus auf Stufe 2 bringt mehr Bewohner,
@@ -258,6 +272,8 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Stufen im Beruf: ab wie viel Erfahrung, Arbeitstempo, Pause | `JOB_RANKS` |
 | Zunfthaus: Helfer, die immer bleiben, Lerntempo, Reichweite der Holzfäller | `GUILD` |
 | Fischer: Dauer eines Fangs, Nahrung je Fang, Reichweite am Ufer | `FISHING` |
+| Lohn: wie oft, wie viel je Stufe, Kasse des ersten Zunfthauses | `WAGES` |
+| Zäune: Holz je Feld, ab welchem Level, wie ungern Bewohner darüber steigen | `FENCE` |
 | Namen der Bewohner und der Baumeister | `NAMES`, `BUILDER_NAMES` |
 | Truppenarten: Namen, Kosten und ab welcher Stufe der Kaserne | `TROOPS` |
 | Wo auf dem Übungsplatz geübt und geschossen wird | `DRILL_LAYOUT` |
@@ -266,7 +282,7 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Orte der Weltkarte: Lage, Anführer, Schwierigkeit, Verteidiger, Beute, Schätze | `PLACES` |
 | Verteidiger und ihre Kampfkraft (Jarl, Krieger, Bär …) | `DEFENDERS` |
 | Namen der Schwierigkeitsstufen | `DIFFICULTY_NAMES` |
-| Siegchance, Plünderzeit, EP für einen Sieg, Nachzügler für Gefallene | `BATTLE` |
+| Siegchance, Plünderzeit, EP für Sieg, Dorf und besiegte Verteidiger, Nachzügler für Gefallene | `BATTLE` |
 | Kampfwerte: Lebenspunkte, Schaden, Reichweite, Mauern, Türme | `COMBAT` |
 | Größe und Startwert der Ortspläne zum Ansehen | `SITE` |
 | Aufgaben | `QUESTS` |
@@ -295,7 +311,8 @@ und bekommt das neue Lager dazu; die Erfahrung beginnt am Anfang dieses Levels. 
 aus dem ersten Browser-Prototyp funktioniert noch. Bewohner und Soldaten älterer Stände
 bekommen beim Laden Namen (`state.people` speichert Name, Beruf und Erfahrung jedes Bewohners). Eine Reise des
 Kundschafters speichert ihren Weg (`map.scout.route`); ältere Reisen ohne Weg laufen geradeaus zu
-Ende.
+Ende. Zäune stehen in `state.fences`, bezahlter Lohn in `people[].paid` (Zeitpunkt, bis zu dem
+der Lohn reicht).
 
 Gespeichert wird nur die Nummer der aktuellen Aufgabe. Wer neue Aufgaben mitten in die Liste
 einfügt, trägt sie in `QUEST_INSERTS` (`config.ts`) ein, damit alte Spielstände weiter auf die
@@ -318,6 +335,8 @@ richtige Aufgabe zeigen.
 - [x] Angriffe: Truppen selbst aufstellen und kämpfen, Bogenschützen, Gefallene
 - [x] Namen, Zunfthaus und Berufe mit Stufen; Markt mit Menge und Bestätigen
 - [x] Bauen nur an Wegen, Fischerhütte und Fischer, Kundschafter mit Umweg
+- [x] Lohn in Gold für Berufe, Erfahrung für Siege, Zäune
+- [ ] Besseres Baumenü mit Kategorien
 - [ ] Befehle im Kampf und weitere Truppenarten
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik

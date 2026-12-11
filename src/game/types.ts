@@ -64,6 +64,8 @@ export interface PersonData extends Identity {
   job?: JobKind;
   /** Wegen Hunger fortgezogen; kommt zurück, sobald wieder Nahrung da ist */
   away?: boolean;
+  /** Lohn bezahlt bis zu diesem Zeitpunkt; fehlt oder vorbei = ohne Lohn, er arbeitet nicht */
+  paid?: number;
 }
 
 /** Ein Soldat. Gespeichert, weil er mit jeder Übung besser wird. */
@@ -131,6 +133,8 @@ export interface Stats {
   harvest: number;
   mine: number;
   path: number;
+  /** Gebaute Zaunfelder */
+  fence: number;
   /** Am Markt verdientes Gold */
   gold: number;
   /** Abgeholte Bleche Brot */
@@ -158,6 +162,8 @@ export interface Stats {
   jarls: number;
   /** Gefangene Fische (jeder Fang zählt einmal) */
   fish: number;
+  /** Gold, das insgesamt als Lohn gezahlt wurde */
+  wages: number;
   built: Partial<Record<BuildingType, number>>;
 }
 
@@ -219,6 +225,8 @@ export interface GameState {
   /** Der laufende Kampf, oder null */
   battle: BattleData | null;
   paths: [number, number][];
+  /** Zaunfelder */
+  fences: [number, number][];
   trees: Record<number, TreeState>;
   rocks: Record<number, RockState>;
   stats: Stats;
@@ -305,6 +313,7 @@ export type GameEvent =
   | { type: 'fishCaught'; x: number; z: number }
   | { type: 'pathAdded'; x: number; z: number }
   | { type: 'pathRemoved'; x: number; z: number }
+  | { type: 'fenceChanged' }
   | { type: 'villagerAdded'; villager: Villager }
   /** Ein Bewohner hat das Dorf verlassen (die Figur ist schon vom Spielfeld gegangen) */
   | { type: 'villagerRemoved'; id: number }

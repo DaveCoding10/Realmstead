@@ -3,7 +3,7 @@
  * was es zu holen gibt und wie gut die Siegchance steht. Von hier aus sieht man sich
  * einen Ort aus der Nähe an, greift ihn an oder schaut einem laufenden Kampf zu.
  */
-import { MOOD_NAMES, PLACES, SCOUT, isTarget, placeById } from '../game/config';
+import { BATTLE, MOOD_NAMES, PLACES, SCOUT, battleXp, isTarget, placeById } from '../game/config';
 import { formatDuration } from '../game/format';
 import type { Game } from '../game/game';
 import { scoutOutMs } from '../game/worldmap';
@@ -108,6 +108,7 @@ export class PlacePanel {
     if (isTarget(p)) {
       facts.push(`<span>Verteidiger</span><b>${defenseText(p)}</b>`);
       facts.push(`<span>Beute</span><b class="loot">${lootHtml(p.loot)}</b>`);
+      facts.push(`<span>Erfahrung</span><b>+${battleXp(p, true, 0).win} EP für den Sieg, dazu ${BATTLE.xpSlain} je besiegtem Verteidiger</b>`);
     }
     out.push(`<div class="facts">${facts.join('')}</div>`);
 
