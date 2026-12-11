@@ -369,6 +369,8 @@ body.moding .bottom {
   padding: 12px;
   display: grid;
   grid-template-columns: repeat(auto-fill,minmax(min(310px,100%),1fr));
+  /* Jede Zeile so hoch wie ihr Text, sonst überlappen lange Einträge auf dem Handy */
+  grid-auto-rows: min-content;
   gap: 8px;
 }
 
@@ -1204,6 +1206,22 @@ body.onsite .actions, body.onsite .quest {
   font-size: 13px;
   font-weight: 600;
 }
+/* Erfahrung: neben der Beute und im Ergebnis */
+.loot .xp {
+  color: #5E3F8F;
+  font-variant-numeric: tabular-nums;
+}
+.xp-got {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  color: #5E3F8F;
+}
+.xp-got small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+}
 .sitecard .chance {
   gap: 4px;
   padding-top: 0;
@@ -1371,6 +1389,22 @@ body.onsite .actions, body.onsite .quest {
   font-size: 12px;
   line-height: 1.3;
   color: #8E4A2F;
+}
+.who small.wage {
+  color: #8A6A1E;
+}
+.who small.wage.unpaid {
+  font-weight: 700;
+  color: #9B2C22;
+}
+.stat.wages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.stat.wages.warn {
+  color: #9B2C22;
 }
 .jobctl {
   display: grid;

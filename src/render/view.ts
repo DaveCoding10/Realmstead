@@ -145,6 +145,12 @@ export class GameView {
   private readonly hintMat = new MeshBasicMaterial({ color: COLORS.ghostOk, transparent: true, opacity: 0.2, depthWrite: false });
   private readonly hintGeo = new PlaneGeometry(0.9, 0.9);
   private hints: InstancedMesh | null = null;
+  /** Zäune: Pfosten und Latten, bei jeder Änderung neu aufgebaut */
+  private fenceMeshes: InstancedMesh[] = [];
+  private readonly postGeo = box(0.08, 0.44, 0.08);
+  private readonly railGeo = box(0.045, 0.055, 1);
+  private readonly postMat = mat(COLORS.fencePost);
+  private readonly railMat = mat(COLORS.fenceRail);
 
   /* Markierungen */
   private hover: MarkTarget | null = null;
@@ -250,6 +256,7 @@ export class GameView {
   /** Alles aus dem Spielstand: Wege, Gebäude, Bewohner, Baumeister, Baum- und Felszustände */
   private buildDynamic(): void {
     for (const [x, z] of this.game.state.paths) this.addPath(x, z);
+    this.buildFences();
     for (const b of this.game.state.buildings) this.addBuilding(b);
     for (const v of this.allWalkers()) this.addWalker(v);
     this.trees.forEach((_, i) => this.applyTree(i));
@@ -263,6 +270,8 @@ export class GameView {
     }
     this.buildings.clear();
     this.paths.clear();
+    for (const m of this.fenceMeshes) m.dispose();
+    this.fenceMeshes = [];
     this.walkers.clear();
     this.dynamic.clear();
     this.swapped.clear();
@@ -299,6 +308,9 @@ export class GameView {
         break;
       case 'pathRemoved':
         this.removePath(e.x, e.z);
+        break;
+      case 'fenceChanged':
+        this.buildFences();
         break;
       case 'villagerAdded':
         this.addWalker(e.villager);
@@ -363,6 +375,63 @@ export class GameView {
     if (m) this.dynamic.remove(m);
     this.paths.delete(key);
     if (this.hover?.kind === 'path' && this.hover.x === x && this.hover.z === z) this.setHover(null);
+  }
+
+  /**
+   * Zäune: ein Pfosten je Feld, dazu zwei Latten zu jedem Nachbarzaun. Über Eck verbunden wird nur,
+   * wenn kein Zaun dazwischen steht (sonst gäbe es Dreiecke). Ein einzelnes Zaunfeld bekommt ein
+   * kurzes Stück Zaun mit drei Pfosten, damit man es als Zaun erkennt.
+   */
+  private buildFences(): void {
+    for (const m of this.fenceMeshes) {
+      this.dynamic.remove(m);
+      m.dispose();
+    }
+    this.fenceMeshes = [];
+    const list = this.game.state.fences;
+    if (!list.length) return;
+    const n = this.game.size;
+    const has = (x: number, z: number) => this.game.hasFence(x, z);
+    const linked = (x: number, z: number, dx: number, dz: number) =>
+      has(x + dx, z + dz) && (dx === 0 || dz === 0 || (!has(x + dx, z) && !has(x, z + dz)));
+    const posts: { x: number; z: number }[] = [];
+    const rails: { x: number; z: number; len: number; yaw: number }[] = [];
+    const DIRS: [number, number][] = [[1, 0], [0, 1], [1, 1], [1, -1], [-1, 0], [0, -1], [-1, -1], [-1, 1]];
+    for (const [x, z] of list) {
+      if (!has(x, z)) continue;
+      const c = tileCenter(x, z, n);
+      posts.push(c);
+      const links = DIRS.filter(([dx, dz]) => linked(x, z, dx, dz));
+      if (!links.length) {
+        // Einzelnes Feld: ein kurzes Stück quer
+        posts.push({ x: c.x - 0.4, z: c.z }, { x: c.x + 0.4, z: c.z });
+        rails.push({ x: c.x, z: c.z, len: 0.8, yaw: Math.PI / 2 });
+        continue;
+      }
+      // Jede Verbindung nur einmal: nach Osten, Süden und die beiden Ecken rechts
+      for (const [dx, dz] of links.filter(([dx, dz]) => dx > 0 || (dx === 0 && dz > 0))) {
+        const o = tileCenter(x + dx, z + dz, n);
+        rails.push({ x: (c.x + o.x) / 2, z: (c.z + o.z) / 2, len: Math.hypot(o.x - c.x, o.z - c.z), yaw: Math.atan2(o.x - c.x, o.z - c.z) });
+      }
+    }
+    const m = new Matrix4();
+    const post = new InstancedMesh(this.postGeo, this.postMat, posts.length);
+    posts.forEach((p, i) => post.setMatrixAt(i, m.makeTranslation(p.x, 0.22, p.z)));
+    const rail = new InstancedMesh(this.railGeo, this.railMat, rails.length * 2);
+    const rot = new Matrix4();
+    const scale = new Matrix4();
+    rails.forEach((r, i) => {
+      for (const [k, y] of [0.17, 0.32].entries()) {
+        m.makeTranslation(r.x, y, r.z).multiply(rot.makeRotationY(r.yaw)).multiply(scale.makeScale(1, 1, r.len));
+        rail.setMatrixAt(i * 2 + k, m);
+      }
+    });
+    for (const mesh of [post, rail]) {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      this.dynamic.add(mesh);
+      this.fenceMeshes.push(mesh);
+    }
   }
 
   private addBuilding(b: BuildingData): void {

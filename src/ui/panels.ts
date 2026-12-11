@@ -6,8 +6,11 @@ import {
   BAKERY,
   BUILDINGS,
   BUILD_ORDER,
+  FENCE,
   FOOD,
   GUILD,
+  WAGES,
+  WAGE_MINUTES,
   JOBS,
   JOB_ORDER,
   JOB_RANKS,
@@ -29,7 +32,7 @@ import { formatClock, formatDuration } from '../game/format';
 import type { Game } from '../game/game';
 import type { BuildingType, Cost, PersonData, ResKey, TradeKey } from '../game/types';
 import { byId, morph } from './dom';
-import { buildingIcon, icon } from './icons';
+import { buildingIcon, fenceIcon, icon } from './icons';
 
 const costText = (c: Cost) =>
   (Object.keys(c) as ResKey[])
@@ -55,13 +58,18 @@ export class BuildSheet {
   constructor(
     private readonly game: Game,
     onPick: (type: BuildingType) => void,
+    onFence: () => void,
   ) {
     closable(this.sheet);
     this.list.addEventListener('click', (e) => {
       const item = (e.target as HTMLElement).closest<HTMLButtonElement>('.item');
-      if (item && !item.disabled && item.dataset.type) {
+      if (!item || item.disabled) return;
+      if (item.dataset.type) {
         this.close();
         onPick(item.dataset.type as BuildingType);
+      } else if (item.dataset.fence !== undefined) {
+        this.close();
+        onFence();
       }
     });
   }
@@ -90,7 +98,7 @@ export class BuildSheet {
     if (key === this.key) return;
     this.key = key;
     byId('slots').textContent = `Baumeister frei: ${g.slots() - g.activeBuilds()} von ${g.slots()}`;
-    this.list.innerHTML = BUILD_ORDER.map((type) => {
+    const items = BUILD_ORDER.map((type) => {
       const d = BUILDINGS[type];
       const blocker = g.buildBlocker(type);
       const status = !blocker ? 'Bauen' : blocker.short.startsWith('ab Level') ? `${icon('lock', '#5C4632')}${blocker.short}` : blocker.short;
@@ -99,7 +107,16 @@ export class BuildSheet {
       const once = d.maxCount === 1 ? ' · nur einmal' : max !== undefined ? ` · ${g.countOf(type)} von ${max}` : '';
       const meta = d.comingSoon ? '' : `<small>${costText(d.cost)} · ${formatDuration(g.buildSeconds(d.time))}${once}</small>`;
       return `<button type="button" class="item" data-type="${type}" ${blocker ? 'disabled' : ''}><span class="ic">${buildingIcon(type)}</span><span class="tx"><b>${d.name}</b><small>${effectText(type, 1)}</small>${meta}</span><span class="st">${status}</span></button>`;
-    }).join('');
+    });
+    // Zäune stehen bei den Gebäuden ihres Levels
+    const fb = g.fenceBlocker();
+    const fence =
+      `<button type="button" class="item" data-fence ${fb ? 'disabled' : ''}><span class="ic">${fenceIcon()}</span>` +
+      `<span class="tx"><b>Zaun</b><small>Schmuck für dein Dorf. Zäune nebeneinander verbinden sich.</small><small>${FENCE.cost} Holz je Feld · sofort fertig</small></span>` +
+      `<span class="st">${fb ? `${icon('lock', '#5C4632')}${fb.short}` : 'Bauen'}</span></button>`;
+    const at = BUILD_ORDER.filter((type) => BUILDINGS[type].level <= FENCE.level).length;
+    items.splice(at, 0, fence);
+    this.list.innerHTML = items.join('');
   }
 }
 
@@ -113,6 +130,8 @@ const HOLD_DELAY_MS = 400;
 /** Abstand der ersten Wiederholung; danach wird es schneller */
 const HOLD_REPEAT_MS = 160;
 const GOLD_COLOR = '#B8861C';
+/** Gründe, die für alle Berufe gleich sind: Sie stehen einmal oben, nicht in jeder Karte */
+const SHARED_BLOCKERS = new Set(['Alle Plätze besetzt', 'Zu wenig Helfer', 'Kein Gold für Lohn']);
 
 /** Fenster zu einem Gebäude: was es kann, Baufortschritt und Aufwertung */
 export class InfoPanel {
@@ -475,7 +494,9 @@ export class InfoPanel {
     const left = g.worksToNextRank(p, k);
     const next = JOB_RANKS[r + 1];
     const hint = next && left !== null ? `<small>noch ${left} ${left === 1 ? 'Arbeit' : 'Arbeiten'} bis ${titleFor(next.name, p.f)}</small>` : '<small>hat ausgelernt</small>';
-    return `<li><b>${p.name}</b> · ${titleFor(JOB_RANKS[r].name, p.f)}${hint}</li>`;
+    const wage = g.wageOf(p, k);
+    const pay = g.isPaid(p) ? `<small class="wage">Lohn ${wage} Gold</small>` : `<small class="wage unpaid">Wartet auf Lohn (${wage} Gold)</small>`;
+    return `<li><b>${p.name}</b> · ${titleFor(JOB_RANKS[r].name, p.f)}${hint}${pay}</li>`;
   }
 
   /** Zunfthaus: Für jeden Beruf die Plätze, wer ihn hat, und Knöpfe zum Vergeben */
@@ -489,7 +510,7 @@ export class InfoPanel {
       const holders = g.jobHolders(k);
       const blocker = g.jobBlocker(k);
       const list = holders.length ? holders.map((p) => this.personText(p, k)).join('') : '<li class="none">Noch niemand</li>';
-      const why = blocker && blocker.short !== 'Alle Plätze besetzt' && blocker.short !== 'Zu wenig Helfer' ? `<small class="why">${blocker.long}</small>` : '';
+      const why = blocker && !SHARED_BLOCKERS.has(blocker.short) ? `<small class="why">${blocker.long}</small>` : '';
       return (
         `<div class="job">` +
         `<div class="job-h"><i class="jd ${k}"></i><b>${def.name}</b></div>` +
@@ -503,11 +524,20 @@ export class InfoPanel {
       );
     }).join('');
     const few = helpers <= GUILD.minHelpers;
+    const unpaid = g.unpaidWorkers();
+    const total = g.wageTotal();
+    const noGold = JOB_ORDER.some((k) => g.jobBlocker(k)?.short === 'Kein Gold für Lohn');
+    const wageLine = working
+      ? `<div class="stat wages${unpaid.length ? ' warn' : ''}">${icon('gold', GOLD_COLOR)} Lohn für alle: ${total} Gold alle ${WAGE_MINUTES} Minuten${unpaid.length ? ` · ${unpaid.length === working ? 'Niemand arbeitet' : `${unpaid.length} ${unpaid.length === 1 ? 'arbeitet' : 'arbeiten'} nicht`}: Es fehlt Gold. ${g.goldHint()}` : ''}</div>`
+      : '';
     return (
       `<div class="stat">${icon('people', '#5C4632')} ${helpers} Helfer · ${working} mit Beruf${few ? ` · ${GUILD.minHelpers} Helfer bleiben immer` : ''}</div>` +
+      wageLine +
+      (noGold && !unpaid.length ? `<p class="muted">Für einen neuen Beruf brauchst du Gold für den ersten Lohn. ${g.goldHint()}</p>` : '') +
       `<div class="jobs">${cards}</div>` +
       (few && working < g.state.people.length ? `<p class="muted">Mindestens ${GUILD.minHelpers} Bewohner bleiben Helfer, die machen, was du antippst. Für mehr Berufe brauchst du mehr Wohnhäuser.</p>` : '') +
-      `<p class="muted">Wer einen Beruf hat, arbeitet von selbst und macht nach jeder Arbeit eine Pause. Mit der Zeit wird aus dem Lehrling ein Geselle und dann ein Meister: Die Arbeit geht etwas schneller, die Pausen werden kürzer. Tippe auf einen Bewohner, um seinen Namen und Beruf zu sehen.</p>`
+      `<p class="muted">Wer einen Beruf hat, arbeitet von selbst und macht nach jeder Arbeit eine Pause. Mit der Zeit wird aus dem Lehrling ein Geselle und dann ein Meister: Die Arbeit geht etwas schneller, die Pausen werden kürzer. Tippe auf einen Bewohner, um seinen Namen und Beruf zu sehen.</p>` +
+      `<p class="muted">Lohn: Alle ${WAGE_MINUTES} Minuten bekommt ein Lehrling ${WAGES.gold[0]} Gold, ein Geselle ${WAGES.gold[1]} und ein Meister ${WAGES.gold[2]} Gold. Das Dorf zahlt von selbst aus deinem Vorrat. Fehlt das Gold, wird nicht mehr gearbeitet, bis wieder genug da ist.</p>`
     );
   }
 
@@ -518,7 +548,9 @@ export class InfoPanel {
     const holders = g.jobHolders(k);
     if (!g.guildHall()) return `<div class="stat">Baue ein Zunfthaus, dann können hier ${def.plural} von selbst arbeiten.</div>`;
     if (!holders.length) return `<div class="stat">Hier arbeitet noch niemand. Im Zunfthaus gibst du einem Helfer den Beruf ${def.name}.</div>`;
-    return `<div class="stat">${holders.length === 1 ? 'Hier arbeitet' : 'Hier arbeiten'} (${holders.length} von ${g.jobSlots(k)}):</div><ul class="who">${holders.map((p) => this.personText(p, k)).join('')}</ul>`;
+    const unpaid = holders.filter((p) => !g.isPaid(p)).length;
+    const note = unpaid ? `<p class="muted">${unpaid === holders.length ? 'Niemand arbeitet hier' : `${unpaid} ${unpaid === 1 ? 'arbeitet' : 'arbeiten'} nicht`}: Es fehlt Gold für den Lohn. ${g.goldHint()}</p>` : '';
+    return `<div class="stat">${holders.length === 1 ? 'Hier arbeitet' : 'Hier arbeiten'} (${holders.length} von ${g.jobSlots(k)}):</div><ul class="who">${holders.map((p) => this.personText(p, k)).join('')}</ul>${note}`;
   }
 
   /** Übungsplatz: wer gerade übt */
@@ -563,7 +595,7 @@ export class InfoPanel {
     const d = BUILDINGS[b.type];
     const s = g.state;
     const sec = (ms: number) => Math.ceil(ms / 1000);
-    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), s.army.length, g.armyPower(), g.rankCounts('bogner').join('-'), s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : '', JSON.stringify(s.people), g.learnFactor()].join();
+    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), s.army.length, g.armyPower(), g.rankCounts('bogner').join('-'), s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : '', JSON.stringify(s.people), g.learnFactor(), g.unpaidWorkers(now).length].join();
     if (key === this.key) return;
     this.key = key;
 

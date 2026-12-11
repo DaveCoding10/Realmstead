@@ -76,3 +76,8 @@ export function buildingIcon(type: BuildingType): string {
   }
   return `<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="13" width="18" height="11" fill="#F3E2C0" stroke="#6B4A2F" stroke-width="1.5"/><path d="M3 14 L14 5 L25 14 Z" fill="${ROOF[type] ?? '#A4532E'}" stroke="#6B4A2F" stroke-width="1.5" stroke-linejoin="round"/><rect x="12" y="17" width="4" height="7" fill="#6B4A2F"/></svg>`;
 }
+
+/** Kleines Bild eines Zauns für das Baumenü */
+export function fenceIcon(): string {
+  return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M2 25h24" stroke="#86AE5A" stroke-width="2.5" stroke-linecap="round"/><path d="M3 12h22M3 18h22" stroke="#A47A4C" stroke-width="2.6" stroke-linecap="round"/><path d="M6 24V9l1.5-2L9 9v15zM13 24V8l1.5-2L16 8v16zM20 24V9l1.5-2L23 9v15z" fill="#7A5532" stroke="#4A3524" stroke-width="1.1" stroke-linejoin="round"/></svg>';
+}

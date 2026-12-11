@@ -8,7 +8,7 @@ import '@fontsource/inter/latin-700.css';
 import '@fontsource/inter/latin-800.css';
 import './styles.css';
 
-import { BUILDINGS, HOME_PLACE, SCOUT, SITE, VILLAGE_NAME, WORLD_MAP, footprint, placeById } from './game/config';
+import { BUILDINGS, FENCE, HOME_PLACE, SCOUT, SITE, VILLAGE_NAME, WORLD_MAP, footprint, placeById } from './game/config';
 import { formatClock, formatDuration } from './game/format';
 import { Game, PATH_RULE } from './game/game';
 import type { BattleData, BuildingType, Cost } from './game/types';
@@ -61,7 +61,8 @@ interface PathLift {
 
 type Mode =
   | { kind: 'place'; type: BuildingType; x: number; z: number; rot: number; valid: boolean }
-  | { kind: 'path'; add: boolean; last: string }
+  /** Wege oder Zäune: Tippen und Ziehen setzt sie, Tippen auf einen vorhandenen entfernt ihn */
+  | { kind: 'path'; add: boolean; last: string; fence: boolean }
   | { kind: 'move'; held: Held | null; path: PathLift | null; sel: { x: number; z: number } | null }
   | null;
 
@@ -301,13 +302,20 @@ function start(): void {
     if (c) movePlace(c.x, c.z);
   };
 
-  const startPath = (): void => {
+  const startPath = (fence = false): void => {
     endMode();
     info.close();
-    mode = { kind: 'path', add: true, last: '' };
-    pathBtn.classList.add('on');
+    showFigure(0);
+    mode = { kind: 'path', add: true, last: '', fence };
+    if (!fence) pathBtn.classList.add('on');
     grid.visible = true;
-    modeBar.show('Wege bauen: Tippe oder ziehe über freie Felder, 1 Holz pro Feld. Tippe auf einen Weg, um ihn zu entfernen.', 'Fertig', false);
+    modeBar.show(
+      fence
+        ? `Zäune bauen: Tippe oder ziehe über freie Felder, ${FENCE.cost} Holz pro Feld. Zäune nebeneinander verbinden sich. Tippe auf einen Zaun, um ihn zu entfernen.`
+        : 'Wege bauen: Tippe oder ziehe über freie Felder, 1 Holz pro Feld. Tippe auf einen Weg, um ihn zu entfernen.',
+      'Fertig',
+      false,
+    );
   };
 
   const paintAt = (clientX: number, clientY: number, first: boolean): void => {
@@ -318,14 +326,17 @@ function start(): void {
     const key = `${x},${z}`;
     if (!first && mode.last === key) return;
     mode.last = key;
-    if (first) mode.add = !game.hasPath(x, z);
+    const fence = mode.fence;
+    if (first) mode.add = fence ? !game.hasFence(x, z) : !game.hasPath(x, z);
     if (!mode.add) {
-      game.removePath(x, z);
+      if (fence) game.removeFence(x, z);
+      else game.removePath(x, z);
       return;
     }
-    const result = game.addPath(x, z);
-    if (result === 'blocked' && first) toast.show('Hier kann kein Weg hin.');
-    else if (result === 'nowood') toast.show('Zu wenig Holz für Wege.');
+    const result = fence ? game.addFence(x, z) : game.addPath(x, z);
+    if (result === 'blocked' && first) toast.show(fence ? 'Hier kann kein Zaun hin.' : 'Hier kann kein Weg hin.');
+    else if (result === 'nowood') toast.show(fence ? 'Zu wenig Holz für Zäune.' : 'Zu wenig Holz für Wege.');
+    else if (result === 'locked') toast.show(game.fenceBlocker()?.long ?? 'Zäune gehen gerade nicht.');
   };
 
   /* ---------- Verschieben ---------- */
@@ -543,7 +554,7 @@ function start(): void {
     () => (screen === 'map' ? endPlan() : endMode()),
     rotateAny,
   );
-  const buildSheet = new BuildSheet(game, startPlace);
+  const buildSheet = new BuildSheet(game, startPlace, () => startPath(true));
   const menu = new Menu(() => {
     closeMap();
     endMode();
@@ -960,7 +971,7 @@ function start(): void {
     info.close();
     buildSheet.open();
   });
-  pathBtn.addEventListener('click', () => (mode?.kind === 'path' ? endMode() : startPath()));
+  pathBtn.addEventListener('click', () => (mode?.kind === 'path' && !mode.fence ? endMode() : startPath()));
   moveBtn.addEventListener('click', () => (mode?.kind === 'move' ? endMode() : startMove()));
   byId('menuBtn').addEventListener('click', () => menu.open());
   mapBtn.addEventListener('click', () => (screen === 'site' ? closeSite() : screen === 'map' ? closeMap() : openMap()));

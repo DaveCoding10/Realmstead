@@ -6,6 +6,7 @@ import {
   BUILDINGS,
   DEMOLISH,
   EFFECTS,
+  FENCE,
   FISHING,
   FOOD,
   HOME_PLACE,
@@ -23,13 +24,18 @@ import {
   RANKS,
   SAVE_KEY,
   SCOUT,
+  START_LAYOUT,
   START_RESOURCES,
   TIMING,
   TRADE_GOODS,
   TROOPS,
+  WAGES,
+  WAGE_MINUTES,
   WORLD_MAP,
   XP_LEVELS,
+  battleXp,
   effectText,
+  isTarget,
   YIELD,
   limitFor,
   placeById,
@@ -1047,6 +1053,100 @@ describe('Wege', () => {
     expect(g.hasPath(x, z)).toBe(false);
     g.state.res.wood = 0;
     expect(g.addPath(x, z)).toBe('nowood');
+  });
+});
+
+describe('Zäune', () => {
+  it('gibt es ab Level 2; sie kosten Holz, blockieren den Platz und lassen sich wieder abbauen', () => {
+    const g = newGame();
+    const [x, z] = freeSpot(g, 'haus');
+    expect(g.fenceBlocker()?.short).toBe(`ab Level ${FENCE.level}`);
+    expect(g.addFence(x, z)).toBe('locked');
+    g.state.level = FENCE.level;
+    expect(g.fenceBlocker()).toBeNull();
+    const wood = g.state.res.wood;
+    expect(g.addFence(x, z)).toBe('added');
+    expect(g.state.res.wood).toBe(wood - FENCE.cost);
+    expect(g.hasFence(x, z)).toBe(true);
+    expect(g.state.stats.fence).toBe(1);
+    expect(events.some((e) => e.type === 'fenceChanged')).toBe(true);
+    expect(g.addFence(x, z)).toBe('exists');
+    // Auf dem Zaun steht kein Gebäude und kein Weg
+    expect(g.tileFree(x, z)).toBe(false);
+    expect(g.canPlace('haus', x, z)).toBe(false);
+    expect(g.addPath(x, z)).toBe('blocked');
+    // Und kein Zaun auf Wegen, Gebäuden oder Wasser
+    const [px, pz] = START_LAYOUT.paths[0];
+    expect(g.addFence(px, pz)).toBe('blocked');
+    const lager = byType(g, 'lager');
+    expect(g.addFence(lager.x, lager.z)).toBe('blocked');
+    expect(g.removeFence(x, z)).toBe(true);
+    expect(g.hasFence(x, z)).toBe(false);
+    expect(g.removeFence(x, z)).toBe(false);
+    expect(g.canPlace('haus', x, z)).toBe(true);
+    g.state.res.wood = FENCE.cost - 1;
+    expect(g.addFence(x, z)).toBe('nowood');
+  });
+
+  it('bleiben beim Neuladen; alte Spielstände haben keine', () => {
+    const g = newGame();
+    g.state.level = FENCE.level;
+    const [x, z] = freeSpot(g, 'haus');
+    g.addFence(x, z);
+    g.save();
+    const loaded = newGame();
+    expect(loaded.hasFence(x, z)).toBe(true);
+    expect(loaded.state.fences).toEqual([[x, z]]);
+    const old: any = JSON.parse(JSON.stringify(g.state));
+    delete old.fences;
+    delete old.stats.fence;
+    storage.setItem(SAVE_KEY, JSON.stringify(old));
+    const plain = newGame();
+    expect(plain.state.fences).toEqual([]);
+    expect(plain.state.stats.fence).toBe(0);
+    expect(plain.hasFence(x, z)).toBe(false);
+    // Kaputte Einträge fallen weg
+    storage.setItem(SAVE_KEY, JSON.stringify({ ...old, fences: [[x, z], 'x', [1], [2, 'a']] }));
+    expect(newGame().state.fences).toEqual([[x, z]]);
+  });
+
+  it('Bewohner gehen um Zäune herum, solange es einen Weg darum gibt', () => {
+    const g = newGame();
+    g.state.level = FENCE.level;
+    g.state.res.wood = 100;
+    const tree = nearTree();
+    const t = world.trees[tree];
+    // Ein Zaunstück mitten zwischen Dorf und Baum
+    const wall: [number, number][] = [];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) wall.push([t.x + 1 + i, t.z + 1 + j]);
+    for (const [x, z] of wall) if (g.tileFree(x, z)) g.addFence(x, z);
+    expect(g.state.fences.length).toBeGreaterThan(3);
+    g.state.res.wood = 0;
+    expect(g.tapTree(tree)).toBe(true);
+    const v = g.villagers.find((w) => w.task?.type === 'chop')!;
+    const chops = g.state.stats.chop;
+    run(g, 30, () => {
+      if (!v.task) return;
+      const c = cellAt(v.pos);
+      expect(g.hasFence(c.x, c.z)).toBe(false);
+    });
+    expect(g.state.stats.chop).toBe(chops + 1);
+  });
+
+  it('sperren niemanden ein: Ist alles umzäunt, steigen sie darüber', () => {
+    const g = newGame();
+    g.state.level = FENCE.level;
+    g.state.res.wood = 100;
+    const tree = nearTree();
+    const t = world.trees[tree];
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) if (g.tileFree(t.x + dx, t.z + dz)) g.addFence(t.x + dx, t.z + dz);
+    const ring = [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dz) => [t.x + dx, t.z + dz] as const)).filter(([x, z]) => g.walkable(x, z));
+    expect(ring.every(([x, z]) => g.hasFence(x, z))).toBe(true);
+    const chops = g.state.stats.chop;
+    g.state.res.wood = 0;
+    expect(g.tapTree(tree)).toBe(true);
+    run(g, 40);
+    expect(g.state.stats.chop).toBe(chops + 1);
   });
 });
 
@@ -2482,7 +2582,9 @@ describe('Kampf und Bogenschützen', () => {
     expect(g.state.battle).toBeNull();
     expect(g.state.res.food).toBe(food + 60);
     expect(g.state.res.gold).toBe(gold + 10);
-    expect(g.state.xp).toBeGreaterThanOrEqual(xp + BATTLE.xpWin[0]);
+    // Erfahrung: für den Sieg und für jeden besiegten Wolf
+    const gained = BATTLE.xpWin[0] + 4 * BATTLE.xpSlain;
+    expect(g.state.xp).toBeGreaterThanOrEqual(xp + gained);
     expect(g.state.stats.wins).toBe(1);
     expect(g.state.stats.jarls).toBe(0);
     expect(g.raidedUntil('wolfsbau')).toBe(clock + BATTLE.recoverMs);
@@ -2492,11 +2594,45 @@ describe('Kampf und Bogenschützen', () => {
     expect(g.state.army).toHaveLength(6 - b.fallen.length);
     const ended = events.find((e) => e.type === 'battleEnded');
     expect(ended?.type === 'battleEnded' && ended.loot).toEqual({ food: 60, gold: 10 });
-    expect(toasts().some((t) => t.startsWith('Sieg bei Wolfsbau! Beute: 60 Nahrung und 10 Gold.'))).toBe(true);
+    expect(ended?.type === 'battleEnded' && ended.xp).toBe(gained);
+    expect(toasts().some((t) => t.startsWith(`Sieg bei Wolfsbau! +${gained} EP. Beute: 60 Nahrung und 10 Gold.`))).toBe(true);
+    // Die Erfahrung steigt über der Kaserne auf
+    expect(events.some((e) => e.type === 'float' && e.text === `+${gained} EP` && e.at.x === g.labelAnchor(k).x)).toBe(true);
     // Nach einer Weile sind Wölfe und Beute wieder da
     clock = until;
     expect(g.attackBlocker('wolfsbau')).toBeNull();
     expect(clock - start).toBeGreaterThanOrEqual(b.dur + BATTLE.recoverMs);
+  });
+
+  it('Erfahrung: ein Dorf bringt doppelt so viel wie ein Lager, besiegte Verteidiger zählen auch bei einer Niederlage', () => {
+    const wolves = placeById('wolfsbau');
+    const village = placeById('weidenfurt');
+    const camp = PLACES.find((p) => p.kind === 'raeuber' && p.difficulty === village?.difficulty);
+    if (!isTarget(village) || !isTarget(camp) || !isTarget(wolves)) throw new Error('Orte fehlen');
+    expect(battleXp(camp, true, 0).total).toBe(BATTLE.xpWin[camp.difficulty - 1]);
+    expect(battleXp(village, true, 0).total).toBe(BATTLE.xpWin[village.difficulty - 1] * BATTLE.xpVillage);
+    expect(BATTLE.xpVillage).toBeGreaterThan(1);
+    expect(battleXp(village, true, 10)).toEqual({ win: BATTLE.xpWin[village.difficulty - 1] * BATTLE.xpVillage, slain: 10 * BATTLE.xpSlain, total: BATTLE.xpWin[village.difficulty - 1] * BATTLE.xpVillage + 10 * BATTLE.xpSlain });
+    expect(battleXp(village, false, 3)).toEqual({ win: 0, slain: 3 * BATTLE.xpSlain, total: 3 * BATTLE.xpSlain });
+    expect(battleXp(wolves, false, 0).total).toBe(0);
+    // Jeder Sieg über ein Dorf bringt mehr als jeder Sieg über ein Lager oder eine Höhle gleicher Schwierigkeit
+    for (const p of PLACES) {
+      if (!isTarget(p) || p.kind !== 'volk') continue;
+      for (const o of PLACES) if (isTarget(o) && o.kind !== 'volk' && o.difficulty <= p.difficulty) expect(battleXp(p, true, 0).total).toBeGreaterThan(battleXp(o, true, 0).total);
+    }
+  });
+
+  it('auch eine Niederlage bringt Erfahrung für die besiegten Verteidiger', () => {
+    const g = warGame([15, 15, 15]);
+    expect(g.attack('weidenfurt', deploy(g, 'weidenfurt'))).toBe(true);
+    const b = g.state.battle!;
+    // Gegen ein ganzes Dorf verlieren drei Soldaten, ein paar Verteidiger besiegen sie trotzdem
+    expect(b.won).toBe(false);
+    expect(b.slain).toBeGreaterThan(0);
+    const xp = g.state.xp;
+    expect(g.finishBattle()).toBe(true);
+    expect(g.state.xp).toBe(xp + b.slain * BATTLE.xpSlain);
+    expect(toasts().at(-1)).toContain(`trotzdem +${b.slain * BATTLE.xpSlain} EP`);
   });
 
   it('Gefallene kommen nicht zurück; ihr Platz im Wohnhaus bleibt leer, bis jemand Neues einzieht', () => {
@@ -2893,5 +3029,153 @@ describe('Namen und Berufe', () => {
     expect(load(ins.at).currentQuest()?.title).toBe('Baue eine Fischerhütte');
     expect(load(ins.at).state.stats.fish).toBe(0);
     expect(load(ins.at + 1).currentQuest()?.title).toBe('Erreiche Level 4');
+  });
+});
+
+describe('Lohn', () => {
+  /** Zunfthaus und Sägewerk fertig; danach so viel Gold wie angegeben */
+  function guild(g: Game, gold: number): void {
+    addDone(g, 'zunfthaus');
+    addDone(g, 'saege');
+    g.state.res.wood = 0;
+    g.state.res.gold = gold;
+  }
+  const worker = (g: Game) => g.villagers.find((v) => v.job === 'holzfaeller')!;
+
+  it('das erste Zunfthaus bringt eine Kasse für die ersten Löhne, ein neues nicht mehr', () => {
+    const g = newGame();
+    const hall = addDone(g, 'zunfthaus');
+    expect(g.state.res.gold).toBe(500 + WAGES.startGold);
+    expect(toasts().some((t) => t.includes(`${WAGES.startGold} Gold für die ersten Löhne`))).toBe(true);
+    // Verdient ist das Gold nicht: Die Aufgabe „Verdiene 15 Gold“ zählt es nicht
+    expect(g.state.stats.gold).toBe(0);
+    expect(g.demolish(hall.id)).toBe(true);
+    addDone(g, 'zunfthaus');
+    expect(g.state.res.gold).toBe(500);
+  });
+
+  it('wer einen Beruf bekommt, erhält gleich den ersten Lohn; ohne Gold gibt es keinen Beruf', () => {
+    const g = newGame();
+    guild(g, 0);
+    expect(g.jobBlocker('holzfaeller')?.short).toBe('Kein Gold für Lohn');
+    expect(g.jobBlocker('holzfaeller')?.long).toContain(`${WAGES.gold[0]} Gold Lohn für ${WAGE_MINUTES} Minuten`);
+    expect(g.assignJob('holzfaeller')).toBe(false);
+    g.state.res.gold = 5;
+    expect(g.assignJob('holzfaeller')).toBe(true);
+    const p = g.personOf(worker(g))!;
+    expect(g.state.res.gold).toBe(5 - WAGES.gold[0]);
+    expect(g.state.stats.wages).toBe(WAGES.gold[0]);
+    expect(p.paid).toBe(clock + WAGES.periodMs);
+    expect(g.isPaid(p)).toBe(true);
+    expect(g.wageTotal()).toBe(WAGES.gold[0]);
+    expect(events.some((e) => e.type === 'float' && e.text === `Lohn −${WAGES.gold[0]} Gold`)).toBe(true);
+  });
+
+  it('ist die Lohnzeit um, zahlt das Dorf von selbst weiter, solange Gold da ist', () => {
+    const g = newGame();
+    guild(g, 10);
+    g.assignJob('holzfaeller');
+    const p = g.personOf(worker(g))!;
+    run(g, WAGES.periodMs / 1000 + 1);
+    expect(g.state.res.gold).toBe(10 - 2 * WAGES.gold[0]);
+    expect(g.isPaid(p)).toBe(true);
+    expect(g.unpaidWorkers()).toHaveLength(0);
+  });
+
+  it('ohne Lohn legen sie die Arbeit nieder und machen weiter, sobald wieder Gold da ist', () => {
+    const g = newGame();
+    guild(g, WAGES.gold[0]);
+    g.assignJob('holzfaeller');
+    const v = worker(g);
+    const p = g.personOf(v)!;
+    expect(g.state.res.gold).toBe(0);
+    run(g, 1);
+    expect(v.task?.type).toBe('chop');
+    // Lohnzeit vorbei, kein Gold mehr
+    p.paid = clock;
+    run(g, 0.6);
+    expect(g.unpaidWorkers()).toEqual([p]);
+    expect(toasts().at(-1)).toContain(`Kein Gold für den Lohn: ${p.name} arbeitet nicht weiter`);
+    expect(toasts().at(-1)).toContain('Markt');
+    // Die angefangene Arbeit macht er fertig, dann nichts mehr
+    for (let i = 0; i < 60 && v.task; i++) run(g, 0.5);
+    expect(v.task).toBeNull();
+    run(g, JOB_RANKS[0].restMs / 1000 + 5);
+    expect(v.task).toBeNull();
+    expect(g.figureInfo(v.id)?.doing).toBe('wartet auf Lohn');
+    // Nur eine Meldung, nicht jede halbe Sekunde
+    expect(toasts().filter((t) => t.startsWith('Kein Gold für den Lohn'))).toHaveLength(1);
+    g.state.res.gold = 3;
+    run(g, 1);
+    expect(g.isPaid(p)).toBe(true);
+    expect(g.state.res.gold).toBe(3 - WAGES.gold[0]);
+    expect(toasts()).toContain('Der Lohn ist bezahlt. Alle arbeiten wieder.');
+    expect(v.task?.type).toBe('chop');
+  });
+
+  it('Gesellen und Meister verdienen mehr; reicht das Gold nicht, kommen die Günstigsten zuerst dran', () => {
+    const g = newGame();
+    addDone(g, 'haus');
+    guild(g, 10);
+    g.assignJob('holzfaeller');
+    g.assignJob('holzfaeller');
+    const [a, b] = g.jobHolders('holzfaeller');
+    a.exp = { holzfaeller: JOB_RANKS[1].exp };
+    b.exp = { holzfaeller: 0 };
+    expect(g.wageOf(a)).toBe(WAGES.gold[1]);
+    expect(g.wageOf(b)).toBe(WAGES.gold[0]);
+    a.exp = { holzfaeller: JOB_RANKS[2].exp };
+    expect(g.wageOf(a)).toBe(WAGES.gold[2]);
+    expect(g.wageTotal()).toBe(WAGES.gold[2] + WAGES.gold[0]);
+    g.state.res.gold = WAGES.gold[2];
+    a.paid = clock;
+    b.paid = clock;
+    run(g, 0.6);
+    expect(g.isPaid(b)).toBe(true);
+    expect(g.isPaid(a)).toBe(false);
+    expect(g.state.res.gold).toBe(WAGES.gold[2] - WAGES.gold[0]);
+  });
+
+  it('offline wird kein Lohn fällig: Nach der Rückkehr zahlt das Dorf nur einmal', () => {
+    const g = newGame();
+    guild(g, 10);
+    g.assignJob('holzfaeller');
+    g.save();
+    clock += 10 * WAGES.periodMs;
+    const loaded = newGame();
+    run(loaded, 1);
+    expect(loaded.state.res.gold).toBe(10 - 2 * WAGES.gold[0]);
+    expect(loaded.unpaidWorkers()).toHaveLength(0);
+  });
+
+  it('wer wieder Helfer wird, bekommt keinen Lohn mehr', () => {
+    const g = newGame();
+    guild(g, 10);
+    g.assignJob('holzfaeller');
+    expect(g.unassignJob('holzfaeller')).toBe(true);
+    expect(g.state.people.some((p) => p.paid !== undefined)).toBe(false);
+    run(g, WAGES.periodMs / 1000 + 1);
+    expect(g.state.res.gold).toBe(10 - WAGES.gold[0]);
+  });
+
+  it('alte Spielstände mit Zunfthaus bekommen die Kasse einmal, beim zweiten Laden nicht mehr', () => {
+    const g = newGame();
+    guild(g, 0);
+    const old: any = JSON.parse(JSON.stringify(g.state));
+    delete old.stats.wages;
+    storage.setItem(SAVE_KEY, JSON.stringify(old));
+    const loaded = newGame();
+    expect(loaded.state.res.gold).toBe(WAGES.startGold);
+    expect(loaded.state.stats.wages).toBe(0);
+    loaded.save();
+    expect(newGame().state.res.gold).toBe(WAGES.startGold);
+    // Ohne Zunfthaus gibt es nichts
+    const plain: any = JSON.parse(JSON.stringify(newGame().state));
+    plain.buildings = plain.buildings.filter((b: BuildingData) => b.type !== 'zunfthaus');
+    plain.stats.built = {};
+    plain.res.gold = 0;
+    delete plain.stats.wages;
+    storage.setItem(SAVE_KEY, JSON.stringify(plain));
+    expect(newGame().state.res.gold).toBe(0);
   });
 });
