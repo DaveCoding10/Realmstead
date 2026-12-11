@@ -43,9 +43,107 @@ const round2 = (n: number): number => Math.round(n * 100) / 100;
 
 export type ScoutPhase = 'out' | 'look' | 'back' | 'home';
 
-/** Dauer des Hinwegs zu einem Ziel in Millisekunden */
+/** Orte, um die der Kundschafter herumläuft: fremde Dörfer, Räuberlager und Tierhöhlen */
+const AVOID_KINDS = new Set(['volk', 'raeuber', 'tiere']);
+/** Ecken des Vielecks, mit dem ein Kreis um einen Ort angenähert wird */
+const RING_POINTS = 16;
+
+/** Länge einer Linie aus mehreren Punkten */
+export function routeLength(line: Vec2[]): number {
+  let n = 0;
+  for (let i = 1; i < line.length; i++) n += Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z);
+  return n;
+}
+
+/** Punkt auf einer Linie: 0 = Anfang, 1 = Ende (nach Länge, nicht nach Punkten) */
+export function pointAlong(line: Vec2[], frac: number): Vec2 {
+  const total = routeLength(line);
+  let rest = Math.max(0, Math.min(1, frac)) * total;
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1];
+    const b = line[i];
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (rest <= len || i === line.length - 1) {
+      const k = len > 0 ? Math.min(1, rest / len) : 1;
+      return { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k };
+    }
+    rest -= len;
+  }
+  return { ...line[line.length - 1] };
+}
+
+const routeCache = new Map<string, Vec2[]>();
+
+/**
+ * Kürzester Weg von Eichenau zum Ziel, der an fremden Dörfern, Räuberlagern und Tierhöhlen
+ * vorbeiführt statt mitten hindurch. Liegt das Ziel bei einem dieser Orte, darf er dorthin.
+ * Gesucht wird auf den Ecken von Vielecken rund um die Orte (Sichtbarkeitsgraph).
+ */
+export function scoutRoute(x: number, z: number): Vec2[] {
+  const key = `${round2(x)},${round2(z)}`;
+  const hit = routeCache.get(key);
+  if (hit) return hit.map((p) => ({ ...p }));
+  const r = SCOUT.avoid;
+  const from: Vec2 = { x: HOME_PLACE.x, z: HOME_PLACE.z };
+  const to: Vec2 = { x, z };
+  const blocks = PLACES.filter((p) => AVOID_KINDS.has(p.kind) && Math.hypot(p.x - x, p.z - z) > r && Math.hypot(p.x - from.x, p.z - from.z) > r);
+  /** Führt die Strecke a → b durch einen der Orte? */
+  const blocked = (a: Vec2, b: Vec2): boolean => blocks.some((p) => segmentDistance(p.x, p.z, a.x, a.z, b.x, b.z) < r - 1e-6);
+  let route: Vec2[];
+  if (!blocked(from, to)) {
+    route = [from, to];
+  } else {
+    // Ecken außen um jeden Ort, so weit draußen, dass auch die Kanten den Kreis nicht schneiden
+    const ring = (r + 0.05) / Math.cos(Math.PI / RING_POINTS);
+    const nodes: Vec2[] = [from, to];
+    for (const p of blocks) {
+      for (let i = 0; i < RING_POINTS; i++) {
+        const a = (i / RING_POINTS) * Math.PI * 2;
+        const n = { x: p.x + Math.cos(a) * ring, z: p.z + Math.sin(a) * ring };
+        if (blocks.every((q) => Math.hypot(q.x - n.x, q.z - n.z) >= r) && onMap(n.x, n.z)) nodes.push(n);
+      }
+    }
+    // Dijkstra über alle Ecken, die sich ohne Hindernis sehen
+    const dist = nodes.map(() => Infinity);
+    const prev = nodes.map(() => -1);
+    const done = nodes.map(() => false);
+    dist[0] = 0;
+    for (;;) {
+      let u = -1;
+      for (let i = 0; i < nodes.length; i++) if (!done[i] && dist[i] < Infinity && (u < 0 || dist[i] < dist[u])) u = i;
+      if (u < 0 || u === 1) break;
+      done[u] = true;
+      for (let v = 0; v < nodes.length; v++) {
+        if (done[v]) continue;
+        const d = dist[u] + Math.hypot(nodes[v].x - nodes[u].x, nodes[v].z - nodes[u].z);
+        if (d < dist[v] && !blocked(nodes[u], nodes[v])) {
+          dist[v] = d;
+          prev[v] = u;
+        }
+      }
+    }
+    if (prev[1] < 0) {
+      route = [from, to];
+    } else {
+      route = [];
+      for (let i = 1; i >= 0; i = prev[i]) route.unshift(nodes[i]);
+    }
+  }
+  route = route.map((p) => ({ x: round2(p.x), z: round2(p.z) }));
+  route[route.length - 1] = { x: round2(x), z: round2(z) };
+  if (routeCache.size > 200) routeCache.clear();
+  routeCache.set(key, route);
+  return route.map((p) => ({ ...p }));
+}
+
+/** Dauer des Hinwegs zu einem Ziel in Millisekunden (auf dem Weg um fremde Orte herum) */
 export function scoutOutMs(x: number, z: number): number {
-  return Math.round(Math.hypot(x - HOME_PLACE.x, z - HOME_PLACE.z) * SCOUT.msPerUnit);
+  return Math.round(routeLength(scoutRoute(x, z)) * SCOUT.msPerUnit);
+}
+
+/** Weg einer Reise; ältere Reisen ohne gespeicherten Weg gehen geradeaus */
+export function tripRoute(t: ScoutTrip): Vec2[] {
+  return t.route && t.route.length >= 2 ? t.route : [{ x: HOME_PLACE.x, z: HOME_PLACE.z }, { x: t.x, z: t.z }];
 }
 
 /** Hin, umschauen und zurück */
@@ -69,8 +167,7 @@ export function scoutLeg(t: ScoutTrip, now: number): number {
 
 /** Wo der Kundschafter gerade ist */
 export function scoutPos(t: ScoutTrip, now: number): Vec2 {
-  const a = scoutLeg(t, now);
-  return { x: HOME_PLACE.x + (t.x - HOME_PLACE.x) * a, z: HOME_PLACE.z + (t.z - HOME_PLACE.z) * a };
+  return pointAlong(tripRoute(t), scoutLeg(t, now));
 }
 
 /**
@@ -80,9 +177,18 @@ export function scoutPos(t: ScoutTrip, now: number): Vec2 {
 export function tripStrips(t: ScoutTrip, now: number): Strip[] {
   const e = Math.max(0, now - t.start);
   const reach = e >= t.out ? 1 : t.out > 0 ? e / t.out : 1;
-  const ex = HOME_PLACE.x + (t.x - HOME_PLACE.x) * reach;
-  const ez = HOME_PLACE.z + (t.z - HOME_PLACE.z) * reach;
-  const out: Strip[] = [[HOME_PLACE.x, HOME_PLACE.z, round2(ex), round2(ez), SCOUT.trailSight]];
+  const line = tripRoute(t);
+  const out: Strip[] = [];
+  let rest = reach * routeLength(line);
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1];
+    const b = line[i];
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    const k = len > 0 ? Math.min(1, rest / len) : 1;
+    out.push([a.x, a.z, round2(a.x + (b.x - a.x) * k), round2(a.z + (b.z - a.z) * k), SCOUT.trailSight]);
+    rest -= len;
+    if (rest <= 0) break;
+  }
   if (e >= t.out) {
     const look = Math.min(1, (e - t.out) / SCOUT.lookMs);
     out.push([t.x, t.z, t.x, t.z, round2(SCOUT.trailSight + (SCOUT.sight - SCOUT.trailSight) * look)]);

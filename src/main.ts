@@ -10,7 +10,7 @@ import './styles.css';
 
 import { BUILDINGS, HOME_PLACE, SCOUT, SITE, VILLAGE_NAME, WORLD_MAP, footprint, placeById } from './game/config';
 import { formatClock, formatDuration } from './game/format';
-import { Game } from './game/game';
+import { Game, PATH_RULE } from './game/game';
 import type { BattleData, BuildingType, Cost } from './game/types';
 import { createWorld, footprintCenter, worldToTile } from './game/world';
 import { Controls } from './input/controls';
@@ -204,7 +204,10 @@ function start(): void {
   let mode: Mode = null;
 
   const endMode = (): void => {
-    if (mode?.kind === 'place') view.hideGhost();
+    if (mode?.kind === 'place') {
+      view.hideGhost();
+      view.showBuildHints([]);
+    }
     if (mode?.kind === 'move') {
       releaseHeld();
       dropPath(false);
@@ -222,10 +225,20 @@ function start(): void {
     const d = footprint(mode.type, mode.rot);
     mode.x = Math.max(0, Math.min(world.size - d.w, x));
     mode.z = Math.max(0, Math.min(world.size - d.h, z));
-    mode.valid = game.canPlace(mode.type, mode.x, mode.z, mode.rot);
+    const why = game.placeBlocker(mode.type, mode.x, mode.z, mode.rot);
+    mode.valid = !why;
     view.moveGhost(d.w, d.h, mode.x, mode.z, mode.valid);
     modeBar.setOkEnabled(mode.valid);
+    modeBar.setText(ruleText(BUILDINGS[mode.type].name, why) ?? placeText(mode.type));
   };
+
+  /** Hinweis, wenn eine Regel (Weg, Ufer) den Platz verbietet; null bei „kein Platz“ oder wenn es passt */
+  const ruleText = (name: string, why: string | null): string | null =>
+    !why || why === 'Hier ist kein Platz.' ? null : why === PATH_RULE ? `${name}: ${PATH_RULE}` : why;
+  const moveText = (name: string): string =>
+    `${name} verschieben: Tippe auf einen freien Platz direkt an einem Weg oder ziehe es dorthin. Tippe dann auf das Gebäude, um es abzustellen.`;
+  const placeText = (type: BuildingType): string =>
+    `${BUILDINGS[type].name} platzieren: Tippe auf einen freien Platz direkt an einem Weg oder ziehe die Vorschau. Tippe noch einmal darauf, um zu bauen.`;
 
   const startPlace = (type: BuildingType): void => {
     endMode();
@@ -248,7 +261,8 @@ function start(): void {
     }
     mode = { kind: 'place', type, x: 0, z: 0, rot: 0, valid: false };
     view.showGhost(type);
-    modeBar.show(`${d.name} platzieren: Tippe auf einen freien Platz oder ziehe die Vorschau. Tippe noch einmal darauf, um zu bauen.`, 'Hier bauen', true, true);
+    view.showBuildHints(game.pathSideCells());
+    modeBar.show(placeText(type), 'Hier bauen', true, true);
     grid.visible = true;
     movePlace(best ? best[0] : world.size / 2, best ? best[1] : world.size / 2);
   };
@@ -345,9 +359,10 @@ function start(): void {
     selPath(null);
     view.setHover(null);
     view.showGhost(b.type, b.level, b.rot);
+    view.showBuildHints(game.pathSideCells(id));
     view.setBuildingHidden(id, true);
     modeBar.show(
-      `${BUILDINGS[b.type].name} verschieben: Tippe auf einen freien Platz oder ziehe es dorthin. Tippe dann auf das Gebäude, um es abzustellen.`,
+      moveText(BUILDINGS[b.type].name),
       'Hier abstellen',
       true,
       true,
@@ -362,9 +377,12 @@ function start(): void {
     const h = mode.held;
     h.x = clamp(x, 0, world.size - h.w);
     h.z = clamp(z, 0, world.size - h.h);
-    h.valid = game.canMove(h.id, h.x, h.z, h.rot);
+    const why = game.moveBlocker(h.id, h.x, h.z, h.rot);
+    h.valid = !why;
     view.moveGhost(h.w, h.h, h.x, h.z, h.valid);
     modeBar.setOkEnabled(h.valid);
+    const name = BUILDINGS[game.getBuilding(h.id)?.type ?? 'haus'].name;
+    modeBar.setText(ruleText(name, why) ?? moveText(name));
   };
 
   /** Liegt ein Bildschirmpunkt auf dem angehobenen Gebäude? margin = Felder Spielraum rundherum */
@@ -414,6 +432,7 @@ function start(): void {
   const releaseHeld = (): void => {
     if (mode?.kind !== 'move' || !mode.held) return;
     view.hideGhost();
+    view.showBuildHints([]);
     view.setBuildingHidden(mode.held.id, false);
     mode.held = null;
   };

@@ -6,7 +6,9 @@ import {
   BUILDINGS,
   DEMOLISH,
   EFFECTS,
+  FISHING,
   FOOD,
+  HOME_PLACE,
   GUILD,
   IDLE,
   JOBS,
@@ -27,6 +29,7 @@ import {
   TROOPS,
   WORLD_MAP,
   XP_LEVELS,
+  effectText,
   YIELD,
   limitFor,
   placeById,
@@ -38,11 +41,11 @@ import {
 import { BattleSim, autoDeploy } from '../src/game/battle';
 import { createSite } from '../src/game/sites';
 import { formatClock, formatDuration } from '../src/game/format';
-import { Game, expIn } from '../src/game/game';
+import { Game, PATH_RULE, expIn, shoreRule } from '../src/game/game';
 import { mulberry32 } from '../src/game/rng';
 import type { BuildingData, BuildingType, GameEvent, Vec2 } from '../src/game/types';
 import { createWorld, worldToTile, type World } from '../src/game/world';
-import { createWorldMap, polylineDistance, segmentDistance } from '../src/game/worldmap';
+import { createWorldMap, polylineDistance, routeLength, scoutRoute, segmentDistance } from '../src/game/worldmap';
 
 /** Speicher im Arbeitsspeicher statt localStorage */
 class MemoryStorage {
@@ -78,11 +81,27 @@ function run(g: Game, seconds: number, check?: () => void): void {
 
 /** Freier Bauplatz möglichst nah an der Dorfmitte */
 function freeSpot(g: Game, type: BuildingType): [number, number] {
+  const near = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - 14, a[1] - 14) - Math.hypot(b[0] - 14, b[1] - 14);
   const spots: [number, number][] = [];
   for (let x = 0; x < world.size; x++) for (let z = 0; z < world.size; z++) if (g.canPlace(type, x, z)) spots.push([x, z]);
-  spots.sort((a, b) => Math.hypot(a[0] - 14, a[1] - 14) - Math.hypot(b[0] - 14, b[1] - 14));
-  if (!spots.length) throw new Error('kein Platz');
-  return spots[0];
+  spots.sort(near);
+  if (spots.length) return spots[0];
+  // Noch kein Weg dorthin (zum Beispiel am Fluss): ein Wegfeld direkt daneben legen
+  const { w, h } = BUILDINGS[type];
+  const roadless: [number, number][] = [];
+  for (let x = 0; x < world.size; x++) for (let z = 0; z < world.size; z++) if (g.placeBlocker(type, x, z) === PATH_RULE) roadless.push([x, z]);
+  roadless.sort(near);
+  for (const [x, z] of roadless) {
+    const sides: [number, number][] = [];
+    for (let i = 0; i < w; i++) sides.push([x + i, z - 1], [x + i, z + h]);
+    for (let j = 0; j < h; j++) sides.push([x - 1, z + j], [x + w, z + j]);
+    const side = sides.find(([px, pz]) => g.tileFree(px, pz));
+    if (!side) continue;
+    g.state.res.wood = Math.max(g.state.res.wood, YIELD.pathCost);
+    expect(g.addPath(...side)).toBe('added');
+    return [x, z];
+  }
+  throw new Error('kein Platz');
 }
 
 /** Bäume nahe am Startdorf */
@@ -632,6 +651,177 @@ function addDone(g: Game, type: BuildingType): BuildingData {
   return b;
 }
 
+describe('Bauen nur an Wegen', () => {
+  it('ein Gebäude braucht einen Weg direkt daneben', () => {
+    const g = newGame();
+    g.state.level = 2;
+    Object.assign(g.state.res, { wood: 200, food: 100 });
+    // Ein freies Feld ohne Weg rundherum
+    let far: [number, number] | null = null;
+    for (let x = 1; x < world.size - 1 && !far; x++) for (let z = 1; z < world.size - 1 && !far; z++) if (g.fits('haus', x, z) && !g.touchesPath('haus', x, z) && g.tileFree(x + 1, z)) far = [x, z];
+    expect(far).not.toBeNull();
+    const [x, z] = far!;
+    expect(g.canPlace('haus', x, z)).toBe(false);
+    expect(g.placeBlocker('haus', x, z)).toBe(PATH_RULE);
+    expect(g.placeBuilding('haus', x, z)).toBe(false);
+    expect(toasts().at(-1)).toBe(PATH_RULE);
+    // Ein Wegfeld daneben genügt, auch über Eck zählt nicht
+    expect(g.pathSideCells().some((c) => c.x === x && c.z === z)).toBe(false);
+    expect(g.addPath(x + 1, z)).toBe('added');
+    expect(g.pathSideCells().some((c) => c.x === x && c.z === z)).toBe(true);
+    expect(g.canPlace('haus', x, z)).toBe(true);
+    expect(g.placeBuilding('haus', x, z)).toBe(true);
+  });
+
+  it('nur direkt an der Seite, nicht über Eck', () => {
+    const g = newGame();
+    for (const [px, pz] of [...g.state.paths]) g.removePath(px, pz);
+    g.state.res.wood = 10;
+    let spot: [number, number] | null = null;
+    for (let x = 2; x < world.size - 2 && !spot; x++) for (let z = 2; z < world.size - 2 && !spot; z++) if (g.fits('haus', x, z) && g.tileFree(x + 1, z + 1)) spot = [x, z];
+    const [x, z] = spot!;
+    expect(g.addPath(x + 1, z + 1)).toBe('added');
+    expect(g.touchesPath('haus', x, z)).toBe(false);
+  });
+
+  it('verschieben und drehen nur an einen Weg, alte Gebäude bleiben stehen', () => {
+    const g = newGame();
+    const house = byType(g, 'haus');
+    // Ohne Wege bleibt das Haus stehen …
+    for (const [px, pz] of [...g.state.paths]) g.removePath(px, pz);
+    expect(g.getBuilding(house.id)).toBeDefined();
+    run(g, 1);
+    expect(g.getBuilding(house.id)).toBeDefined();
+    // … lässt sich aber nicht an einen Platz ohne Weg verschieben
+    const to = [[0, -1], [-1, 0], [0, 1], [1, 0], [0, -2], [-2, 0]].find(([dx, dz]) => g.fits('haus', house.x + dx, house.z + dz));
+    expect(to).toBeDefined();
+    const [dx, dz] = to!;
+    expect(g.moveBlocker(house.id, house.x + dx, house.z + dz)).toBe(PATH_RULE);
+    expect(g.moveBuilding(house.id, house.x + dx, house.z + dz)).toBe(false);
+    expect(toasts().at(-1)).toBe(PATH_RULE);
+    expect(g.rotateBuilding(house.id)).toBe(false);
+    expect(toasts().at(-1)).toBe('Gedreht stünde es nicht mehr direkt an einem Weg.');
+    // Mit einem Weg daneben geht es
+    g.state.res.wood = 10;
+    const [tx, tz] = [house.x + dx, house.z + dz];
+    const side = [[1, 0], [-1, 0], [0, 1], [0, -1]].find(([sx, sz]) => g.tileFree(tx + sx, tz + sz))!;
+    expect(g.addPath(tx + side[0], tz + side[1])).toBe('added');
+    expect(g.moveBuilding(house.id, house.x + dx, house.z + dz)).toBe(true);
+  });
+});
+
+describe('Fischerhütte und Fischer', () => {
+  /** Zunfthaus und Fischerhütte am Fluss fertig aufstellen */
+  function fishery(g: Game): BuildingData {
+    addDone(g, 'zunfthaus');
+    return addDone(g, 'fischerhuette');
+  }
+  const fisher = (g: Game) => g.villagers.find((v) => v.job === 'fischer')!;
+  /** Ist das Feld direkt (nicht über Eck) neben einem Wasserfeld? */
+  const atWater = (c: { x: number; z: number }, wx: number, wz: number) => Math.abs(c.x - wx) + Math.abs(c.z - wz) === 1;
+
+  it('steht nur direkt am Wasser und an einem Weg und braucht das Zunfthaus', () => {
+    const g = newGame();
+    g.state.level = 10;
+    Object.assign(g.state.res, { wood: 500, stone: 200, food: 200 });
+    expect(g.buildBlocker('fischerhuette')?.short).toBe('Braucht Zunfthaus');
+    addDone(g, 'zunfthaus');
+    expect(g.buildBlocker('fischerhuette')).toBeNull();
+    // Mitten im Dorf an einem Weg, aber weit weg vom Fluss
+    let inland: [number, number] | null = null;
+    for (let x = 8; x < 20 && !inland; x++) for (let z = 8; z < 20 && !inland; z++) if (g.fits('fischerhuette', x, z) && g.touchesPath('fischerhuette', x, z)) inland = [x, z];
+    expect(inland).not.toBeNull();
+    expect(g.placeBlocker('fischerhuette', ...inland!)).toBe(shoreRule('fischerhuette'));
+    expect(g.placeBuilding('fischerhuette', ...inland!)).toBe(false);
+    expect(toasts().at(-1)).toBe('Die Fischerhütte steht direkt am Wasser. Suche einen Platz am Ufer.');
+    // Am Ufer mit einem Weg daneben geht es
+    const hut = addDone(g, 'fischerhuette');
+    expect(g.touchesWater('fischerhuette', hut.x, hut.z, hut.rot)).toBe(true);
+    expect(g.touchesPath('fischerhuette', hut.x, hut.z, hut.rot)).toBe(true);
+    expect(g.fishingSpots(hut).length).toBeGreaterThan(3);
+    // Verschieben weg vom Wasser geht nicht
+    expect(g.moveBlocker(hut.id, ...inland!)).toBe(shoreRule('fischerhuette'));
+  });
+
+  it('Fischer angeln von selbst am Ufer und bringen Nahrung, mit Pausen', () => {
+    const g = newGame();
+    const hut = fishery(g);
+    g.state.res.food = 100;
+    expect(g.jobSlots('fischer')).toBe(JOBS.fischer.slots[0]);
+    expect(g.assignJob('fischer')).toBe(true);
+    const v = fisher(g);
+    const p = g.personOf(v)!;
+    expect(g.figureInfo(v.id)?.title).toMatch(/^Fischer(in)? · Lehrling$/);
+    run(g, 1);
+    expect(v.task?.type).toBe('fish');
+    const task = v.task as { type: 'fish'; x: number; z: number };
+    expect(world.tiles[task.x][task.z].water).toBe(true);
+    const c = g.centerOf(hut);
+    const wc = { x: task.x - world.size / 2 + 0.5, z: task.z - world.size / 2 + 0.5 };
+    expect(Math.hypot(wc.x - c.x, wc.z - c.z)).toBeLessThanOrEqual(FISHING.reach);
+    expect(g.figureInfo(v.id)?.doing).toBe('geht angeln');
+    let fishing = 0;
+    for (let i = 0; i < 120 && !g.state.stats.fish; i++) {
+      run(g, 0.5);
+      if (v.task?.type === 'fish' && g.isWorking(v)) {
+        // Er steht am Ufer direkt neben seinem Wasserfeld und schaut aufs Wasser
+        expect(atWater(cellAt(v.pos), task.x, task.z)).toBe(true);
+        expect(g.figureInfo(v.id)?.doing).toBe('angelt');
+        fishing++;
+      }
+    }
+    expect(g.state.stats.fish).toBe(1);
+    // Das Angeln dauert eine Weile
+    expect(fishing * 500).toBeGreaterThanOrEqual(FISHING.fishMs - 1000);
+    expect(events).toContainEqual({ type: 'fishCaught', x: task.x, z: task.z });
+    expect(events.some((e) => e.type === 'float' && e.text === `+${FISHING.catch[0]} Nahrung`)).toBe(true);
+    expect(expIn(p, 'fischer')).toBe(JOBS.fischer.exp);
+    // Danach eine Pause
+    expect(v.task).toBeNull();
+    expect(v.restUntil).toBeGreaterThan(clock);
+  });
+
+  it('zwei Fischer angeln an verschiedenen Stellen, auf Stufe 2 gibt es mehr Fisch und Platz', () => {
+    const g = newGame();
+    for (let i = 0; i < 2; i++) addDone(g, 'haus');
+    const hut = fishery(g);
+    g.state.res.food = 100;
+    expect(g.assignJob('fischer')).toBe(true);
+    expect(g.assignJob('fischer')).toBe(true);
+    expect(g.assignJob('fischer')).toBe(false);
+    run(g, 1);
+    const spots = g.villagers.filter((v) => v.task?.type === 'fish').map((v) => (v.task?.type === 'fish' ? `${v.task.x},${v.task.z}` : ''));
+    expect(spots).toHaveLength(2);
+    expect(new Set(spots).size).toBe(2);
+    hut.level = 2;
+    expect(g.jobSlots('fischer')).toBe(JOBS.fischer.slots[1]);
+    expect(effectText('fischerhuette', 2)).toBe(`Platz für ${JOBS.fischer.slots[1]} Fischer · ${FISHING.catch[1]} Nahrung je Fang`);
+  });
+
+  it('ohne Fischerhütte wird nicht mehr geangelt', () => {
+    const g = newGame();
+    const hut = fishery(g);
+    g.state.res.food = 100;
+    g.assignJob('fischer');
+    const v = fisher(g);
+    run(g, 1);
+    expect(v.task?.type).toBe('fish');
+    expect(g.demolish(hut.id)).toBe(true);
+    expect(v.job).toBeUndefined();
+    run(g, 20);
+    expect(g.state.stats.fish).toBe(0);
+  });
+
+  it('ein voller Vorrat an Nahrung ohne Markt lässt die Fischer ruhen', () => {
+    const g = newGame();
+    fishery(g);
+    g.state.res.food = g.capacity('food');
+    g.assignJob('fischer');
+    run(g, 3);
+    expect(fisher(g).task).toBeNull();
+  });
+});
+
 describe('Felsen', () => {
   it('ein Felsen ist nach ein paar Gängen abgebaut, der Platz wird frei', () => {
     const g = newGame();
@@ -693,6 +883,14 @@ describe('Felsen', () => {
     const r = world.rocks[i];
     expect(g.canPlace('haus', r.x, r.z)).toBe(false);
     g.state.rocks[i] = { s: 0, re: clock + TIMING.rockRegrowMs, gone: false };
+    // Platz ist jetzt da, aber noch kein Weg daneben
+    expect(g.fits('haus', r.x, r.z)).toBe(true);
+    g.state.res.wood = 10;
+    const side = [[1, 0], [-1, 0], [0, 1], [0, -1]].find(([dx, dz]) => g.tileFree(r.x + dx, r.z + dz))!;
+    if (!g.touchesPath('haus', r.x, r.z)) {
+      expect(g.placeBlocker('haus', r.x, r.z)).toBe(PATH_RULE);
+      expect(g.addPath(r.x + side[0], r.z + side[1])).toBe('added');
+    }
     expect(g.canPlace('haus', r.x, r.z)).toBe(true);
     Object.assign(g.state.res, { wood: 100, food: 100 });
     expect(g.placeBuilding('haus', r.x, r.z)).toBe(true);
@@ -1089,9 +1287,11 @@ describe('Drehen', () => {
 
   it('ein Wohnhaus dreht sich auf der Stelle, die Bewohner warten vor der neuen Tür', () => {
     const g = newGame();
-    for (const [x, z] of [...g.state.paths]) g.removePath(x, z);
     const house = byType(g, 'haus');
     const [x, z] = [house.x, house.z];
+    // Nur ein Weg vor der neuen Tür, damit das Haus weiter an einem Weg steht
+    for (const [px, pz] of [...g.state.paths]) g.removePath(px, pz);
+    expect(g.addPath(x + 1, z)).toBe('added');
     // Drei Vierteldrehungen: Tür nach Osten
     for (let i = 0; i < 3; i++) g.rotateBuilding(house.id);
     expect([house.x, house.z, house.rot]).toEqual([x, z, 3]);
@@ -1893,6 +2093,84 @@ describe('Weltkarte', () => {
     expect(g.state.map.known).toEqual([wolf.id]);
   });
 
+  it('läuft um fremde Dörfer herum statt hindurch und entdeckt sie dabei', () => {
+    const g = mapGame();
+    const fels = placeById('felsenheim')!;
+    // Ziel hinter Felsenheim: Geradeaus ginge es mitten durchs Dorf
+    const [x, z] = [23, -3];
+    expect(segmentDistance(fels.x, fels.z, 0, 0, x, z)).toBeLessThan(1);
+    const route = g.scoutRoute(x, z);
+    expect(route.length).toBeGreaterThan(2);
+    expect(route[0]).toEqual({ x: HOME_PLACE.x, z: HOME_PLACE.z });
+    expect(route.at(-1)).toEqual({ x, z });
+    expect(polylineDistance(fels.x, fels.z, route)).toBeGreaterThanOrEqual(SCOUT.avoid - 0.01);
+    // Der Umweg dauert etwas länger als geradeaus, aber nicht viel
+    const straight = Math.hypot(x, z);
+    expect(routeLength(route)).toBeGreaterThan(straight);
+    expect(routeLength(route)).toBeLessThan(straight * 1.2);
+    expect(g.sendScout(x, z)).toBe(true);
+    const t = g.state.map.scout!;
+    expect(t.route).toEqual(route);
+    expect(t.out).toBe(Math.round(routeLength(route) * SCOUT.msPerUnit));
+    // Unterwegs bleibt er immer mit Abstand zum Dorf
+    for (let i = 1; i < 40; i++) {
+      jump(g, t.out / 40);
+      const pos = g.scoutPos()!;
+      expect(Math.hypot(pos.x - fels.x, pos.z - fels.z)).toBeGreaterThanOrEqual(SCOUT.avoid - 0.01);
+    }
+    // Im Vorbeigehen sieht er es trotzdem
+    expect(g.isKnown(fels.id)).toBe(true);
+    // Zurück geht es denselben Weg
+    jump(g, t.out / 40 + SCOUT.lookMs + t.out / 2);
+    expect(g.scoutPhase()).toBe('back');
+    expect(polylineDistance(g.scoutPos()!.x, g.scoutPos()!.z, route)).toBeLessThan(0.01);
+  });
+
+  it('ins Zieldorf selbst darf er hinein, Fundorte stören nicht', () => {
+    const fels = placeById('felsenheim')!;
+    const to = scoutRoute(fels.x, fels.z);
+    expect(to.at(-1)).toEqual({ x: fels.x, z: fels.z });
+    expect(polylineDistance(fels.x, fels.z, to.slice(0, -1))).toBeGreaterThan(0);
+    // Die Ruine ist kein Dorf: geradewegs hin und darüber hinaus
+    const ruin = placeById('ruine')!;
+    expect(scoutRoute(ruin.x * 1.5, ruin.z * 1.5)).toHaveLength(2);
+  });
+
+  it('kein Ziel auf der Karte führt durch ein fremdes Dorf, ein Räuberlager oder eine Tierhöhle', () => {
+    const avoid = PLACES.filter((p) => p.kind === 'volk' || p.kind === 'raeuber' || p.kind === 'tiere');
+    const half = WORLD_MAP.size / 2 - SCOUT.margin;
+    for (let x = -half; x <= half; x += 1.5) {
+      for (let z = -half; z <= half; z += 1.5) {
+        const route = scoutRoute(x, z);
+        expect(route.at(-1)).toEqual({ x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 });
+        for (const p of avoid) {
+          if (Math.hypot(p.x - x, p.z - z) <= SCOUT.avoid) continue;
+          expect(polylineDistance(p.x, p.z, route)).toBeGreaterThanOrEqual(SCOUT.avoid - 0.02);
+        }
+        expect(routeLength(route)).toBeLessThan(Math.hypot(x, z) * 1.6 + 2);
+      }
+    }
+  });
+
+  it('ältere Reisen ohne gespeicherten Weg gehen geradeaus weiter', () => {
+    const g = mapGame();
+    expect(g.sendScout(23, -3)).toBe(true);
+    const t = g.state.map.scout!;
+    delete t.route;
+    t.out = Math.round(Math.hypot(23, 3) * SCOUT.msPerUnit);
+    g.save();
+    const loaded = newGame();
+    expect(loaded.state.map.scout!.route).toBeUndefined();
+    jump(loaded, t.out / 2);
+    const pos = loaded.scoutPos()!;
+    expect(segmentDistance(pos.x, pos.z, 0, 0, 23, -3)).toBeLessThan(0.01);
+    // Ein kaputter Weg im Spielstand wird verworfen
+    const raw = JSON.parse(storage.getItem(SAVE_KEY)!);
+    raw.map.scout.route = [{ x: 1 }];
+    storage.setItem(SAVE_KEY, JSON.stringify(raw));
+    expect(newGame().state.map.scout!.route).toBeUndefined();
+  });
+
   it('bringt den Schatz eines Fundorts erst bei der Rückkehr nach Hause', () => {
     const g = mapGame();
     const ruin = placeById('ruine')!;
@@ -2072,9 +2350,22 @@ describe('Kampf und Bogenschützen', () => {
     return autoDeploy(L, g.state.army.map((a) => ({ soldier: a.id, kind: a.kind, rank: rankOf(a.drills) })), side).map(({ soldier, x, z }) => ({ soldier, x, z }));
   }
 
+  it('Bogenschützen erst ab Kaserne Stufe 2', () => {
+    const g = newGame();
+    const k = addDone(g, 'kaserne');
+    expect(g.trainBlocker(k, 'krieger')).toBeNull();
+    expect(g.trainBlocker(k, 'bogner')?.short).toBe('Ab Kaserne Stufe 2');
+    expect(g.trainSoldier(k.id, 'bogner')).toBe(false);
+    expect(toasts().at(-1)).toMatch(/erst ab Kaserne Stufe 2/);
+    expect(k.training).toBeUndefined();
+    k.level = 2;
+    expect(g.trainBlocker(k, 'bogner')).toBeNull();
+  });
+
   it('Bogenschützen ausbilden: eigene Kosten, eigene Ränge', () => {
     const g = newGame();
     const k = addDone(g, 'kaserne');
+    k.level = 2;
     const res = { ...g.state.res };
     expect(g.trainSoldier(k.id, 'bogner')).toBe(true);
     expect(g.state.res.wood).toBe(res.wood - TROOPS.bogner.cost.wood!);
@@ -2098,6 +2389,7 @@ describe('Kampf und Bogenschützen', () => {
   it('Bogenschützen üben mit Abstand und zielen auf eine Strohpuppe', () => {
     const g = newGame();
     const k = addDone(g, 'kaserne');
+    k.level = 2;
     const u = addDone(g, 'uebungsplatz');
     u.level = 2;
     for (let i = 0; i < 3; i++) addDone(g, 'haus');
@@ -2579,11 +2871,27 @@ describe('Namen und Berufe', () => {
       storage.setItem(SAVE_KEY, JSON.stringify(old));
       return newGame().currentQuest()?.title;
     };
-    const after = QUESTS[ins.at + ins.count].title;
     expect(load(ins.at - 1)).toBe('Baue eine Mühle');
     expect(load(ins.at)).toBe('Baue ein Zunfthaus');
-    expect(load(ins.at + 1)).toBe(QUESTS[ins.at + ins.count + 1].title);
-    expect(after).toBe('Werte ein Feld auf Stufe 2 auf');
+    // Damals folgte „Werte ein Feld auf Stufe 2 auf“, danach „Erreiche Level 4“
+    expect(load(ins.at + 1)).toBe('Erreiche Level 4');
     expect(QUESTS.slice(-2).map((q) => q.title)).toEqual(['Habe 4 Bewohner mit Beruf', 'Ein Lehrling wird Geselle']);
+  });
+
+  it('Spielstände aus Version 0.0.12 bekommen die Fischerhütte als nächste Aufgabe', () => {
+    const ins = QUEST_INSERTS.find((q) => q.version === 6)!;
+    expect(QUESTS[ins.at - 1].title).toBe('Gib einem Bewohner einen Beruf');
+    expect(QUESTS.slice(ins.at, ins.at + 2).map((q) => q.title)).toEqual(['Baue eine Fischerhütte', 'Fange 5 Fische']);
+    expect(QUESTS[ins.at + 2].title).toBe('Werte ein Feld auf Stufe 2 auf');
+    const load = (quest: number) => {
+      const old: any = { ...newGame().state, quest, qv: 5 };
+      delete old.stats.fish;
+      storage.setItem(SAVE_KEY, JSON.stringify(old));
+      return newGame();
+    };
+    expect(load(ins.at - 1).currentQuest()?.title).toBe('Gib einem Bewohner einen Beruf');
+    expect(load(ins.at).currentQuest()?.title).toBe('Baue eine Fischerhütte');
+    expect(load(ins.at).state.stats.fish).toBe(0);
+    expect(load(ins.at + 1).currentQuest()?.title).toBe('Erreiche Level 4');
   });
 });

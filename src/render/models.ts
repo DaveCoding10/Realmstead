@@ -310,7 +310,7 @@ function banner(info: ModelInfo, x: number, y: number, z: number, color: string)
 }
 
 /** Farben der Berufe: Fahnen am Zunfthaus und Kleidung der Bewohner */
-export const JOB_COLORS = { holzfaeller: '#4F7A3A', bauer: '#D9A93B', steinhauer: '#7D7A86', baecker: '#F1E4C6' } as const;
+export const JOB_COLORS = { holzfaeller: '#4F7A3A', bauer: '#D9A93B', steinhauer: '#7D7A86', fischer: '#3F6E8C', baecker: '#F1E4C6' } as const;
 
 /** Schmales Tuch, das von einer Stange hängt (Zunftfahnen) */
 function cloth(color: string, x: number, y: number, z: number): Group {
@@ -372,7 +372,7 @@ const MAKERS: Partial<Record<BuildingType, Maker>> = {
     g.add(part(box(0.34, 0.04, 0.12), '#8A847A', 0, 0.06, 0.26));
     for (const x of [-0.5, 0.5]) g.add(part(box(0.14, 0.1, 0.03), '#3B2A1C', x, 0.2, 0.19));
     const colors = Object.values(JOB_COLORS);
-    [-0.64, -0.13, 0.13, 0.64].forEach((x, i) => g.add(cloth(colors[i], x, 0.62, front + 0.03)));
+    [-0.64, -0.17, 0, 0.17, 0.64].forEach((x, i) => g.add(cloth(colors[i], x, 0.62, front + 0.03)));
     if (level >= 2) {
       // Gaube im Dach (links, gegenüber dem Dachreiter), Bänke vor dem Haus und der Wimpel der Stufe
       g.add(part(box(0.2, 0.15, 0.16), wall, -0.5, 0.74, 0.08));
@@ -383,6 +383,59 @@ const MAKERS: Partial<Record<BuildingType, Maker>> = {
         for (const dx of [-0.12, 0.12]) g.add(part(box(0.04, 0.11, 0.08), beam, x + dx, 0.06, 0.36));
       }
       g.add(pennant(level, 0.88, -0.36));
+    }
+    return g;
+  },
+  fischerhuette(_info, level) {
+    const g = new Group();
+    const plank = '#7A5A3C';
+    const dark = '#4A3524';
+    const thatch = '#B8975A';
+    // Kleine Bretterhütte links, Eingang nach vorne (+z)
+    g.add(part(box(0.98, 0.04, 0.78), '#9C8A70', -0.38, 0.02, 0));
+    g.add(part(box(0.86, 0.4, 0.6), plank, -0.38, 0.22, -0.04));
+    for (const y of [0.12, 0.22, 0.32]) g.add(part(box(0.88, 0.015, 0.62), dark, -0.38, y, -0.04));
+    for (const x of [-0.8, 0.04]) g.add(part(box(0.05, 0.42, 0.05), dark, x, 0.21, 0.26));
+    // Schilfdach mit dem Giebel nach vorn, Firstbalken und dunkle Traufkanten
+    g.add(part(roof(1.04, 0.42, 0.78), thatch, -0.38, 0.42, -0.04));
+    g.add(part(box(0.05, 0.05, 0.82), '#7E6434', -0.38, 0.84, -0.04));
+    for (const side of [-1, 1]) {
+      const eave = part(box(0.05, 0.03, 0.8), '#8A6E3A', -0.38 + side * 0.5, 0.43, -0.04);
+      g.add(eave);
+    }
+    // Giebelbrett mit gekreuzten Hölzern an der Spitze
+    for (const r of [0.6, -0.6]) {
+      const x = part(box(0.025, 0.16, 0.02), dark, -0.38, 0.86, 0.36);
+      x.rotation.z = r;
+      g.add(x);
+    }
+    g.add(part(box(0.2, 0.28, 0.03), dark, -0.24, 0.16, 0.265));
+    g.add(part(box(0.14, 0.1, 0.03), '#F3D58A', -0.58, 0.27, 0.265));
+    // Gestell mit einem Netz zum Trocknen und ein paar Fischen
+    for (const x of [0.2, 0.82]) g.add(part(box(0.04, 0.56, 0.04), '#6B4A2F', x, 0.28, 0.05));
+    g.add(part(box(0.7, 0.04, 0.04), '#6B4A2F', 0.51, 0.55, 0.05));
+    const net = '#CDBE93';
+    for (const x of [0.28, 0.4, 0.52, 0.64, 0.76]) g.add(part(box(0.012, 0.32, 0.012), net, x, 0.38, 0.06));
+    for (const y of [0.26, 0.34, 0.42, 0.5]) g.add(part(box(0.5, 0.012, 0.012), net, 0.52, y, 0.06));
+    for (const x of [0.32, 0.5, 0.68]) {
+      g.add(part(box(0.012, 0.06, 0.012), '#6B4A2F', x, 0.5, 0.12));
+      const fish = part(box(0.035, 0.12, 0.012), '#A9B8C2', x, 0.42, 0.12);
+      g.add(fish);
+      const tail = part(cone(0.03, 0.04, 3), '#8E9EA8', x, 0.35, 0.12);
+      tail.rotation.z = Math.PI;
+      g.add(tail);
+    }
+    // Fass und Korb
+    g.add(part(cyl(0.09, 0.08, 0.2, 8), '#8A5A34', 0.12, 0.1, 0.32));
+    g.add(part(cyl(0.095, 0.095, 0.02, 8), dark, 0.12, 0.18, 0.32));
+    g.add(part(cyl(0.08, 0.06, 0.1, 7), '#C8A86A', 0.86, 0.05, 0.34));
+    if (level >= 2) {
+      // Räucherkammer mit Rauchfang und der Wimpel der Stufe
+      g.add(part(box(0.18, 0.3, 0.18), '#8A847A', -0.72, 0.62, -0.2));
+      g.add(part(box(0.22, 0.04, 0.22), '#6E6A62', -0.72, 0.78, -0.2));
+      g.add(part(box(0.34, 0.24, 0.24), plank, 0.5, 0.12, -0.3));
+      g.add(part(roof(0.3, 0.14, 0.4), thatch, 0.5, 0.24, -0.3));
+      g.add(pennant(level, 0.92, -0.38));
     }
     return g;
   },
@@ -756,7 +809,7 @@ export function makeBuilding(type: BuildingType, level = 1): { model: Group; inf
 }
 
 /** Höhe des Baugerüsts je Gebäude; beim Aufwerten etwas höher, weil das Gebäude wächst */
-const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0, kaserne: 1.15, uebungsplatz: 0.5, zunfthaus: 1.2 };
+const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0, kaserne: 1.15, uebungsplatz: 0.5, zunfthaus: 1.2, fischerhuette: 0.85 };
 const SCAFFOLD_UPGRADE_EXTRA: Partial<Record<BuildingType, number>> = { haus: 0.4, feld: 0.15 };
 const scaffoldMat = new LineBasicMaterial({ color: '#4A3524' });
 
@@ -819,10 +872,56 @@ export interface VillagerLook {
   f?: boolean;
 }
 
-/** Werkzeug am rechten Arm: Axt, Heugabel oder Spitzhacke */
+/** Bootssteg mit kleinem Ruderboot; beginnt am Ursprung und führt nach +z aufs Wasser */
+export function makeJetty(): Group {
+  const g = new Group();
+  const len = 0.95;
+  for (let k = 0; k < 6; k++) g.add(part(box(0.36, 0.03, 0.13), '#8A6542', 0, 0.07, 0.08 + k * 0.155));
+  for (const x of [-0.16, 0.16]) {
+    for (const z of [0.3, len - 0.05]) g.add(part(box(0.05, 0.16, 0.05), '#5B3A22', x, 0, z));
+  }
+  const boat = new Group();
+  boat.position.set(-0.42, 0.02, 0.62);
+  boat.add(part(box(0.2, 0.08, 0.5), '#7A5233', 0, 0.03, 0));
+  boat.add(part(box(0.14, 0.02, 0.42), '#5B3A22', 0, 0.075, 0));
+  boat.add(part(box(0.2, 0.02, 0.06), '#A07A4F', 0, 0.08, 0.05));
+  const bow = part(cone(0.1, 0.16, 4), '#7A5233', 0, 0.03, 0.31);
+  bow.rotation.x = Math.PI / 2;
+  bow.rotation.y = Math.PI / 4;
+  bow.scale.set(1, 1, 0.55);
+  boat.add(bow);
+  const oar = part(box(0.02, 0.02, 0.4), '#A07A4F', 0.06, 0.1, -0.02);
+  oar.rotation.y = 0.3;
+  boat.add(oar);
+  g.add(boat);
+  return g;
+}
+
+/** Neigung der Angelrute in der Hand (zur Rechnung, damit die Schnur senkrecht hängt) */
+export const ROD_TILT = 1.75;
+
+/** Werkzeug am rechten Arm: Axt, Heugabel, Spitzhacke oder Angelrute */
 function tool(job: JobKind): Group | null {
   if (job === 'baecker') return null;
   const t = new Group();
+  if (job === 'fischer') {
+    // Rute nach vorn; Schnur und Pose (name 'line') hängen nur beim Angeln an der Spitze
+    const rod = new Group();
+    rod.name = 'rod';
+    rod.position.set(0, -0.15, 0);
+    rod.rotation.x = ROD_TILT;
+    rod.add(part(cyl(0.011, 0.02, 0.62, 5), '#5B3A22', 0, 0.31, 0));
+    rod.add(part(cyl(0.022, 0.022, 0.04, 6), '#55504A', 0, 0.08, 0.02));
+    const line = new Group();
+    line.name = 'line';
+    line.position.set(0, 0.62, 0);
+    line.add(part(box(0.009, 0.5, 0.009), '#F4F1E6', 0, -0.25, 0));
+    line.add(part(ico(0.04), '#D2412F', 0, -0.5, 0));
+    line.visible = false;
+    rod.add(line);
+    t.add(rod);
+    return t;
+  }
   t.add(part(box(0.022, 0.22, 0.022), '#7A5233', 0, -0.2, 0));
   if (job === 'holzfaeller') t.add(part(box(0.02, 0.07, 0.09), '#8C9096', 0, -0.29, 0.045));
   else if (job === 'steinhauer') {
@@ -847,6 +946,11 @@ function headwear(body: Group, job: JobKind | undefined, color: string): void {
   } else if (job === 'steinhauer') {
     body.add(part(geo('cap', () => new SphereGeometry(0.09, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2)), '#55525C', 0, 0.38, 0));
     body.add(part(box(0.1, 0.015, 0.06), '#55525C', 0, 0.385, 0.08));
+  } else if (job === 'fischer') {
+    // Gestrickte Mütze mit Bommel
+    body.add(part(cyl(0.088, 0.09, 0.07, 8), '#2F4C66', 0, 0.42, 0));
+    body.add(part(geo('cap', () => new SphereGeometry(0.09, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2)), '#2F4C66', 0, 0.45, 0));
+    body.add(part(ico(0.03), '#E8E4D8', 0, 0.55, 0));
   } else if (job === 'baecker') {
     body.add(part(cyl(0.075, 0.07, 0.08, 8), '#FAF6EC', 0, 0.45, 0));
     const puff = part(ico(0.09), '#FAF6EC', 0, 0.51, 0);
@@ -868,6 +972,8 @@ export function makeVillager(seed: number, look: VillagerLook = {}): { root: Gro
   body.add(part(cyl(0.07, f ? 0.13 : 0.11, 0.28, 7), shirt, 0, 0.14, 0));
   if (job === 'baecker' || job === 'bauer') body.add(part(box(0.12, 0.16, 0.02), job === 'baecker' ? '#FAF6EC' : '#8B6A3E', 0, 0.12, f ? 0.105 : 0.095));
   if (job === 'holzfaeller' || job === 'steinhauer') body.add(part(box(0.15, 0.03, 0.15), '#4A3524', 0, 0.12, 0));
+  // Fischer: Fischkorb auf dem Rücken
+  if (job === 'fischer') body.add(part(box(0.13, 0.15, 0.08), '#B08B55', 0, 0.2, -0.11));
   const collar = RANK_COLLAR[job ? rank : 0];
   if (collar) body.add(part(cyl(0.075, 0.08, 0.03, 8), collar, 0, 0.28, 0));
   body.add(part(geo('head', () => new SphereGeometry(0.085, 8, 6)), '#F1D2B0', 0, 0.36, 0));
