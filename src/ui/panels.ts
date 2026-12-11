@@ -5,13 +5,14 @@
 import {
   BAKERY,
   BUILDINGS,
-  BUILD_ORDER,
+  BUILD_CATEGORIES,
   FENCE,
   FOOD,
   GUILD,
   WAGES,
   WAGE_MINUTES,
   JOBS,
+  categoryOf,
   JOB_ORDER,
   JOB_RANKS,
   RANKS,
@@ -25,6 +26,8 @@ import {
   placeById,
   rankName,
   titleFor,
+  type BuildCategoryId,
+  type BuildEntry,
   type JobKind,
   type TroopKind,
 } from '../game/config';
@@ -32,7 +35,7 @@ import { formatClock, formatDuration } from '../game/format';
 import type { Game } from '../game/game';
 import type { BuildingType, Cost, PersonData, ResKey, TradeKey } from '../game/types';
 import { byId, morph } from './dom';
-import { buildingIcon, fenceIcon, icon } from './icons';
+import { buildingIcon, fenceIcon, icon, type IconName } from './icons';
 
 const costText = (c: Cost) =>
   (Object.keys(c) as ResKey[])
@@ -50,21 +53,42 @@ function closable(sheet: HTMLElement, onClose?: () => void): void {
   });
 }
 
+/** Farben im Baumenü */
+const INK = '#5C4632';
+const SHORT = '#9B2C22';
+const CATEGORY_ICONS: Record<BuildCategoryId, IconName> = { wohnen: 'home', nahrung: 'food', rohstoffe: 'wood', handwerk: 'build', militaer: 'sword' };
+
+/** Wie ein Eintrag im Baumenü steht: baubar, gerade nicht, schon gebaut oder erst später */
+type EntryState = 'ready' | 'wait' | 'built' | 'later';
+interface EntryView {
+  entry: BuildEntry;
+  state: EntryState;
+  html: string;
+}
+
+/** Baumenü mit Reitern für die Kategorien */
 export class BuildSheet {
   private readonly sheet = byId('sheet');
+  private readonly tabs = byId('btabs');
   private readonly list = byId('blist');
   private key = '';
+  /** Gewählter Reiter; bleibt bis zum nächsten Öffnen, auch wenn das Menü zwischendurch zu ist */
+  private cat: BuildCategoryId | null = null;
 
   constructor(
     private readonly game: Game,
     onPick: (type: BuildingType) => void,
     onFence: () => void,
+    onShow: (id: number) => void,
   ) {
     closable(this.sheet);
     this.list.addEventListener('click', (e) => {
       const item = (e.target as HTMLElement).closest<HTMLButtonElement>('.item');
       if (!item || item.disabled) return;
-      if (item.dataset.type) {
+      if (item.dataset.show) {
+        this.close();
+        onShow(Number(item.dataset.show));
+      } else if (item.dataset.type) {
         this.close();
         onPick(item.dataset.type as BuildingType);
       } else if (item.dataset.fence !== undefined) {
@@ -72,51 +96,187 @@ export class BuildSheet {
         onFence();
       }
     });
+    this.tabs.addEventListener('click', (e) => {
+      const tab = (e.target as HTMLElement).closest<HTMLButtonElement>('.tab');
+      if (tab?.dataset.cat) this.select(tab.dataset.cat as BuildCategoryId);
+    });
+    // Mit den Pfeiltasten von Reiter zu Reiter
+    this.tabs.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      const i = BUILD_CATEGORIES.findIndex((c) => c.id === this.cat);
+      const n = BUILD_CATEGORIES.length;
+      const next = BUILD_CATEGORIES[(i + (e.key === 'ArrowRight' ? 1 : n - 1)) % n];
+      this.select(next.id);
+      this.tabs.querySelector<HTMLButtonElement>(`[data-cat="${next.id}"]`)?.focus();
+      e.preventDefault();
+    });
   }
 
   get isOpen(): boolean {
     return !this.sheet.hidden;
   }
 
+  /** Der Reiter, der gerade offen ist (für Tests im Browser) */
+  get category(): BuildCategoryId | null {
+    return this.cat;
+  }
+
+  /**
+   * Öffnen. Verlangt die aktuelle Aufgabe einen Neubau, geht der passende Reiter auf;
+   * sonst der zuletzt gewählte, beim ersten Mal der erste mit etwas zum Bauen.
+   */
   open(): void {
+    const goal = this.questEntry();
+    this.cat = (goal && categoryOf(goal)?.id) || this.cat || this.firstReady();
     this.key = '';
     this.render();
     this.sheet.hidden = false;
-    this.list.querySelector<HTMLButtonElement>('.item:not(:disabled)')?.focus();
+    this.list.scrollTop = 0;
+    const focus = this.list.querySelector<HTMLButtonElement>('.item.quest:not(:disabled)') ?? this.list.querySelector<HTMLButtonElement>('.item:not(:disabled)');
+    focus?.scrollIntoView({ block: 'nearest' });
+    (focus ?? this.tabs.querySelector<HTMLButtonElement>('[aria-selected="true"]'))?.focus();
   }
 
   close(): void {
     this.sheet.hidden = true;
   }
 
-  /** Neu zeichnen, wenn sich Rohstoffe, Level, Gebäude oder freie Baumeister geändert haben */
+  /** Reiter wechseln */
+  select(cat: BuildCategoryId): void {
+    if (cat === this.cat) return;
+    this.cat = cat;
+    this.render();
+    this.list.scrollTop = 0;
+  }
+
+  /** Neu zeichnen, wenn sich Rohstoffe, Level, Gebäude, Aufgabe oder der Reiter geändert haben */
   render(): void {
     const g = this.game;
     const s = g.state;
-    const done = s.buildings.filter((b) => b.done).length;
-    const key = [s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), s.buildings.length, done, g.capacity('wood'), g.toolFactor()].join();
+    const cat = this.cat ?? this.firstReady();
+    const levels = s.buildings.map((b) => `${b.level}${b.done ? '' : 'b'}${b.up ? 'u' : ''}`).join('.');
+    const key = [cat, s.quest, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), levels, g.capacity('wood'), g.toolFactor()].join();
     if (key === this.key) return;
     this.key = key;
-    byId('slots').textContent = `Baumeister frei: ${g.slots() - g.activeBuilds()} von ${g.slots()}`;
-    const items = BUILD_ORDER.map((type) => {
-      const d = BUILDINGS[type];
-      const blocker = g.buildBlocker(type);
-      const status = !blocker ? 'Bauen' : blocker.short.startsWith('ab Level') ? `${icon('lock', '#5C4632')}${blocker.short}` : blocker.short;
-      const limit = limitFor(type, s.level);
-      const max = d.maxCount ?? limit;
-      const once = d.maxCount === 1 ? ' · nur einmal' : max !== undefined ? ` · ${g.countOf(type)} von ${max}` : '';
-      const meta = d.comingSoon ? '' : `<small>${costText(d.cost)} · ${formatDuration(g.buildSeconds(d.time))}${once}</small>`;
-      return `<button type="button" class="item" data-type="${type}" ${blocker ? 'disabled' : ''}><span class="ic">${buildingIcon(type)}</span><span class="tx"><b>${d.name}</b><small>${effectText(type, 1)}</small>${meta}</span><span class="st">${status}</span></button>`;
+    const free = g.slots() - g.activeBuilds();
+    const slots = byId('slots');
+    slots.textContent = `Baumeister frei: ${free} von ${g.slots()}`;
+    slots.classList.toggle('warn', free <= 0);
+
+    const goal = this.questEntry();
+    const views = new Map(BUILD_CATEGORIES.map((c) => [c.id, c.entries.map((e) => this.entryView(e, e === goal))]));
+    morph(
+      this.tabs,
+      BUILD_CATEGORIES.map((c) => {
+        const v = views.get(c.id) ?? [];
+        const ready = v.filter((e) => e.state === 'ready').length;
+        const locked = v.every((e) => e.state === 'later');
+        const marks =
+          (c.entries.includes(goal as BuildEntry) ? '<i class="qdot" title="Aufgabe"></i>' : '') +
+          (ready ? `<i class="badge" title="${ready} jetzt baubar">${ready}</i>` : locked ? `<i class="lk">${icon('lock', INK, undefined, 12)}</i>` : '');
+        return `<button type="button" class="tab${locked ? ' locked' : ''}" role="tab" id="tab-${c.id}" aria-controls="blist" aria-selected="${c.id === cat}" tabindex="${c.id === cat ? 0 : -1}" data-cat="${c.id}">${icon(CATEGORY_ICONS[c.id], INK, undefined, 20)}<span>${c.name}</span>${marks}</button>`;
+      }).join(''),
+    );
+
+    const c = BUILD_CATEGORIES.find((x) => x.id === cat) ?? BUILD_CATEGORIES[0];
+    const v = views.get(c.id) ?? [];
+    const main = v.filter((e) => e.state === 'ready' || e.state === 'wait');
+    const built = v.filter((e) => e.state === 'built');
+    const later = v.filter((e) => e.state === 'later');
+    const group = (title: string, items: EntryView[]) => (items.length ? `<h3 class="grp">${title}</h3>${items.map((e) => e.html).join('')}` : '');
+    this.list.setAttribute('aria-labelledby', `tab-${c.id}`);
+    morph(
+      this.list,
+      `<p class="cat-text">${c.text}</p>` +
+        (main.length ? main.map((e) => e.html).join('') : built.length ? '' : '<p class="cat-empty">Hier gibt es noch nichts zu bauen.</p>') +
+        group('Schon gebaut', built) +
+        group('Später', later),
+    );
+  }
+
+  /** Gebäude, das die aktuelle Aufgabe verlangt, oder null */
+  private questEntry(): BuildEntry | null {
+    return this.game.currentQuest()?.build ?? null;
+  }
+
+  /** Erster Reiter mit etwas, das sich jetzt bauen lässt */
+  private firstReady(): BuildCategoryId {
+    const c = BUILD_CATEGORIES.find((x) => x.entries.some((e) => this.entryView(e, false).state === 'ready'));
+    return (c ?? BUILD_CATEGORIES[0]).id;
+  }
+
+  private entryView(entry: BuildEntry, quest: boolean): EntryView {
+    return entry === 'zaun' ? this.fenceView(quest) : this.buildingView(entry, quest);
+  }
+
+  /** Kosten als kleine Symbole; was fehlt, ist rot */
+  private chips(cost: Cost, extra: string[]): string {
+    const res = this.game.state.res;
+    const parts = (Object.keys(cost) as ResKey[]).map((k) => {
+      const short = res[k] < (cost[k] ?? 0);
+      return `<span class="c${short ? ' short' : ''}" title="${cost[k]} ${RES_NAMES[k]}${short ? ' (fehlt)' : ''}">${icon(k, short ? SHORT : INK, RES_NAMES[k], 14)}${cost[k]}</span>`;
     });
-    // Zäune stehen bei den Gebäuden ihres Levels
-    const fb = g.fenceBlocker();
-    const fence =
-      `<button type="button" class="item" data-fence ${fb ? 'disabled' : ''}><span class="ic">${fenceIcon()}</span>` +
-      `<span class="tx"><b>Zaun</b><small>Schmuck für dein Dorf. Zäune nebeneinander verbinden sich.</small><small>${FENCE.cost} Holz je Feld · sofort fertig</small></span>` +
-      `<span class="st">${fb ? `${icon('lock', '#5C4632')}${fb.short}` : 'Bauen'}</span></button>`;
-    const at = BUILD_ORDER.filter((type) => BUILDINGS[type].level <= FENCE.level).length;
-    items.splice(at, 0, fence);
-    this.list.innerHTML = items.join('');
+    return `<span class="cost">${[...parts, ...extra].join('')}</span>`;
+  }
+
+  private buildingView(type: BuildingType, quest: boolean): EntryView {
+    const g = this.game;
+    const s = g.state;
+    const d = BUILDINGS[type];
+    const blocker = g.buildBlocker(type);
+    const tag = quest ? '<em class="qtag">Aufgabe</em>' : '';
+    if (d.comingSoon || s.level < d.level) {
+      const html =
+        `<button type="button" class="item mini" data-type="${type}" disabled><span class="ic">${buildingIcon(type)}</span>` +
+        `<span class="tx"><span class="nm"><b>${d.name}</b></span><small>${effectText(type, 1)}</small></span>` +
+        `<span class="st">${icon('lock', INK)}${blocker?.short ?? `ab Level ${d.level}`}</span></button>`;
+      return { entry: type, state: 'later', html };
+    }
+    const count = g.countOf(type);
+    const own = s.buildings.filter((b) => b.type === type);
+    if (d.maxCount !== undefined && count >= d.maxCount) {
+      // Schon gebaut: Antippen zeigt das Gebäude im Dorf
+      const best = own.reduce((a, b) => (b.level > a.level ? b : a), own[0]);
+      const max = maxLevelOf(type);
+      const stage = !best.done ? 'Wird gebaut' : best.up ? 'Wird ausgebaut' : `Stufe ${best.level} von ${max}`;
+      const canUp = own.some((b) => !g.upgradeBlocker(b));
+      const what = d.maxCount === 1 ? stage : `${count} von ${d.maxCount} · ${stage}`;
+      const html =
+        `<button type="button" class="item mini built" data-show="${best.id}"><span class="ic">${buildingIcon(type)}</span>` +
+        `<span class="tx"><span class="nm"><b>${d.name}</b></span><small>${what}</small>${canUp ? '<small class="up">Kann aufgewertet werden</small>' : ''}</span>` +
+        `<span class="st">Zeigen</span></button>`;
+      return { entry: type, state: 'built', html };
+    }
+    const limit = limitFor(type, s.level);
+    const max = d.maxCount ?? limit;
+    const extra = [`<span class="c t">${icon('clock', INK, 'Bauzeit', 14)}${formatDuration(g.buildSeconds(d.time))}</span>`];
+    if (d.maxCount === 1) extra.push('<span class="c n">nur einmal</span>');
+    else if (max !== undefined) extra.push(`<span class="c n">${count} von ${max}</span>`);
+    const html =
+      `<button type="button" class="item${quest ? ' quest' : ''}" data-type="${type}" ${blocker ? 'disabled' : ''}><span class="ic">${buildingIcon(type)}</span>` +
+      `<span class="tx"><span class="nm"><b>${d.name}</b>${tag}</span><small>${effectText(type, 1)}</small>${this.chips(d.cost, extra)}` +
+      // Warum es gerade nicht geht, steht unter den Kosten; so bleibt dem Text die ganze Breite
+      (blocker ? `<small class="why">${blocker.short}</small></span>` : '</span><span class="st">Bauen</span>') +
+      '</button>';
+    return { entry: type, state: blocker ? 'wait' : 'ready', html };
+  }
+
+  private fenceView(quest: boolean): EntryView {
+    const fb = this.game.fenceBlocker();
+    const text = 'Schmuck für dein Dorf. Zäune nebeneinander verbinden sich.';
+    const wood = this.game.state.res.wood >= FENCE.cost;
+    if (fb) {
+      const html =
+        `<button type="button" class="item mini" data-fence disabled><span class="ic">${fenceIcon()}</span>` +
+        `<span class="tx"><span class="nm"><b>Zaun</b></span><small>${text}</small></span><span class="st">${icon('lock', INK)}${fb.short}</span></button>`;
+      return { entry: 'zaun', state: 'later', html };
+    }
+    const html =
+      `<button type="button" class="item${quest ? ' quest' : ''}" data-fence ${wood ? '' : 'disabled'}><span class="ic">${fenceIcon()}</span>` +
+      `<span class="tx"><span class="nm"><b>Zaun</b></span><small>${text}</small>${this.chips({ wood: FENCE.cost }, ['<span class="c n">je Feld · sofort fertig</span>'])}` +
+      (wood ? '</span><span class="st">Bauen</span>' : `<small class="why">Fehlt: ${FENCE.cost} Holz</small></span>`) +
+      '</button>';
+    return { entry: 'zaun', state: wood ? 'ready' : 'wait', html };
   }
 }
 

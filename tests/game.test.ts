@@ -4,6 +4,9 @@ import {
   BAKERY,
   BATTLE,
   BUILDINGS,
+  BUILD_CATEGORIES,
+  BUILD_ORDER,
+  categoryOf,
   DEMOLISH,
   EFFECTS,
   FENCE,
@@ -1147,6 +1150,39 @@ describe('Zäune', () => {
     expect(g.tapTree(tree)).toBe(true);
     run(g, 40);
     expect(g.state.stats.chop).toBe(chops + 1);
+  });
+});
+
+describe('Baumenü', () => {
+  it('jedes Gebäude und der Zaun stehen in genau einem Reiter', () => {
+    const all = BUILD_CATEGORIES.flatMap((c) => c.entries);
+    expect(new Set(all).size).toBe(all.length);
+    expect([...all].sort()).toEqual([...BUILD_ORDER, 'zaun'].sort());
+    for (const type of BUILD_ORDER) expect(categoryOf(type)).toBeDefined();
+    expect(categoryOf('zaun')?.id).toBe('wohnen');
+  });
+
+  it('Aufgaben für Neubauten nennen ihr Gebäude, und es ist dann schon freigeschaltet', () => {
+    let level = 1;
+    const withBuild = QUESTS.filter((q) => q.build);
+    expect(withBuild.length).toBeGreaterThan(10);
+    for (const q of QUESTS) {
+      if (q.title.startsWith('Erreiche Level')) level = q.goal;
+      // „Baue ein …“ ohne Stufe ist ein Neubau und muss sein Gebäude kennen
+      if (/^Baue (ein|eine|einen) /.test(q.title) && !q.title.includes('Stufe')) expect(q.build, q.title).toBeDefined();
+      if (!q.build) continue;
+      expect(BUILDINGS[q.build].level, q.title).toBeLessThanOrEqual(level);
+      expect(categoryOf(q.build), q.title).toBeDefined();
+    }
+  });
+
+  it('eine Aufgabe zählt, sobald ihr Gebäude gebaut ist', () => {
+    const g = newGame();
+    const i = QUESTS.findIndex((q) => q.build === 'brunnen');
+    const q = QUESTS[i];
+    expect(q.progress(g.state)).toBe(0);
+    g.state.buildings.push({ id: g.state.nextId++, type: 'brunnen', x: 0, z: 0, start: 0, dur: 1, done: true, level: 1, rot: 0 });
+    expect(q.progress(g.state)).toBe(1);
   });
 });
 

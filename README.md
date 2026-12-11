@@ -47,7 +47,7 @@ von oben auf das Dorf.
   50 % schneller lernen. Gesellen tragen einen silbernen Kragen, Meister einen goldenen. Wer den
   Beruf wechselt, behält seine Erfahrung und bekommt den alten Beruf beim nächsten Mal zuerst.
   Wird das Zunfthaus oder die Arbeitsstätte abgerissen, werden die Leute wieder Helfer.
-- **Zäune** (ab Level 2, 2 Holz je Feld): Im Baumenü „Zaun“ wählen und über freie Felder tippen
+- **Zäune** (ab Level 2, 2 Holz je Feld): Im Baumenü unter „Wohnen“ den „Zaun“ wählen und über freie Felder tippen
   oder ziehen; Tippen auf einen Zaun baut ihn ab. Nebeneinander (auch über Eck) verbinden sich
   die Zäune mit Latten. Auf einem Zaun steht kein Gebäude und kein Weg. Bewohner gehen außen
   herum; nur wenn es gar nicht anders geht, steigen sie darüber. So sperrt kein Zaun jemanden ein.
@@ -160,6 +160,14 @@ von oben auf das Dorf.
 - **Baumeister:** Die Baumeister (orangefarbener Kittel, gelber Hut) wohnen am Lager. Bei jedem
   Bau und jeder Aufwertung läuft einer zur Baustelle und hämmert, bis das Gebäude fertig ist;
   man sieht es dabei von unten nach oben wachsen. Ab Level 3 gibt es zwei, ab Level 7 drei.
+- **Baumenü:** Oben stehen fünf Reiter: Wohnen, Nahrung, Rohstoffe, Handwerk und Militär. Die
+  grüne Zahl an einem Reiter sagt, wie viele Gebäude dort gerade baubar sind; ein goldener Punkt
+  zeigt den Reiter der aktuellen Aufgabe. Verlangt die Aufgabe einen Neubau, öffnet sich das Menü
+  gleich dort, und das Gebäude ist mit „Aufgabe“ markiert. Die Kosten stehen als kleine Symbole
+  da; was fehlt, ist rot, und darunter steht, warum es gerade nicht geht. Gebäude, die es nur
+  einmal gibt und die schon stehen, sind unter „Schon gebaut“ zu finden: „Zeigen“ springt im Dorf
+  dorthin und öffnet ihr Fenster zum Aufwerten. Was erst mit einem höheren Level kommt, steht
+  klein unter „Später“.
 - **Bauen:** Im Baumenü ein Gebäude wählen, auf einen freien Platz tippen (oder die Vorschau
   dorthin ziehen) und noch einmal auf die Vorschau tippen, um zu bauen. Jedes neue Gebäude muss
   mit einer Seite direkt an einem Weg stehen (über Eck zählt nicht); die passenden Felder leuchten
@@ -285,7 +293,8 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Siegchance, Plünderzeit, EP für Sieg, Dorf und besiegte Verteidiger, Nachzügler für Gefallene | `BATTLE` |
 | Kampfwerte: Lebenspunkte, Schaden, Reichweite, Mauern, Türme | `COMBAT` |
 | Größe und Startwert der Ortspläne zum Ansehen | `SITE` |
-| Aufgaben | `QUESTS` |
+| Aufgaben (mit `build` öffnet sich das Baumenü beim passenden Gebäude) | `QUESTS` |
+| Reiter im Baumenü und welche Gebäude darin stehen | `BUILD_CATEGORIES` |
 
 Nach einer Änderung `npm test` laufen lassen. Ein Test prüft zum Beispiel, dass jede Aufgabe
 erfüllbar ist und alle Kosten ins Lager passen.
@@ -336,7 +345,7 @@ richtige Aufgabe zeigen.
 - [x] Namen, Zunfthaus und Berufe mit Stufen; Markt mit Menge und Bestätigen
 - [x] Bauen nur an Wegen, Fischerhütte und Fischer, Kundschafter mit Umweg
 - [x] Lohn in Gold für Berufe, Erfahrung für Siege, Zäune
-- [ ] Besseres Baumenü mit Kategorien
+- [x] Baumenü mit Reitern, Aufgaben-Hinweis, roten Kosten und „Zeigen“ für vorhandene Gebäude
 - [ ] Befehle im Kampf und weitere Truppenarten
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik
