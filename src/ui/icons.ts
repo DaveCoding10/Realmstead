@@ -9,6 +9,8 @@ const PATHS = {
   people: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-7 8-7s8 3 8 7"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   check: '<path d="M5 12l5 5 9-10"/>',
+  left: '<path d="M15 5l-7 7 7 7"/>',
+  right: '<path d="M9 5l7 7-7 7"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   path: '<path d="M4 20c4-2 4-6 8-8s4-6 8-8" stroke-dasharray="3 3"/>',
@@ -59,6 +61,10 @@ export function buildingIcon(type: BuildingType): string {
   if (type === 'kaserne') {
     // Wehrturm mit Zinnen und rotem Banner
     return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M7 25V10h3V7h3v3h2V7h3v3h3v15z" fill="#A9A49A" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/><path d="M12 25v-6a2 2 0 0 1 4 0v6" fill="#5B3A22" stroke="#3B2A1C" stroke-width="1.2"/><path d="M14 7V2" stroke="#6B4A2F" stroke-width="1.5"/><path d="M14 2.5h6l-1.5 2 1.5 2h-6z" fill="#B0413E"/></svg>';
+  }
+  if (type === 'zunfthaus') {
+    // Fachwerkhaus mit Dachreiter und blauem Zunftschild
+    return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><rect x="4" y="14" width="20" height="10" fill="#E6D3AE" stroke="#6B4A2F" stroke-width="1.5"/><path d="M2 15L14 6l12 9z" fill="#8E3B2B" stroke="#6B4A2F" stroke-width="1.5" stroke-linejoin="round"/><path d="M17 8V4h3v6" fill="#E6D3AE" stroke="#6B4A2F" stroke-width="1.2"/><path d="M16.5 4l2-2.5 2 2.5z" fill="#5E5A7A"/><path d="M4 19h20M9 14v10M19 14v10" stroke="#6B4A2F" stroke-width="1.2"/><circle cx="14" cy="18" r="2.6" fill="#2F5E8E" stroke="#1F3F60" stroke-width="1"/><rect x="12.5" y="21" width="3" height="3" fill="#5B3A22"/></svg>';
   }
   if (type === 'uebungsplatz') {
     // Strohpuppe und gekreuzte Schwerter

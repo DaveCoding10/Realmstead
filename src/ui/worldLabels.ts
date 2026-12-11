@@ -1,7 +1,8 @@
 /*
  * Welche Beschriftungen über der Welt schweben: Baustellen und Aufwertungen
  * mit Restzeit, reife Felder, fertiges Brot, die Ausbildung in der Kaserne und der
- * Fortschritt der Bewohner bei der Arbeit und der Soldaten beim Üben.
+ * Fortschritt der Bewohner bei der Arbeit und der Soldaten beim Üben. Über einer angetippten
+ * Figur steht ein Schild mit Name, Beruf und Stufe.
  */
 import { BUILDINGS } from '../game/config';
 import { formatClock } from '../game/format';
@@ -11,7 +12,7 @@ import { icon } from './icons';
 
 const bar = (p: number) => `<div class="pb"><i style="width:${Math.round(p * 100)}%"></i></div>`;
 
-export function updateWorldLabels(game: Game, labels: LabelLayer, now: number): void {
+export function updateWorldLabels(game: Game, labels: LabelLayer, now: number, figure = 0): void {
   for (const b of game.state.buildings) {
     const name = BUILDINGS[b.type].name;
     if (!b.done) {
@@ -28,6 +29,17 @@ export function updateWorldLabels(game: Game, labels: LabelLayer, now: number): 
   }
   // Fortschritt bei der Arbeit und beim Üben
   for (const v of [...game.villagers, ...game.soldiers]) {
-    if (game.isWorking(v)) labels.set(`w${v.id}`, { x: v.pos.x, y: 0.8, z: v.pos.z }, bar(game.workProgress(v, now)), 'work');
+    if (game.isWorking(v) && v.id !== figure) labels.set(`w${v.id}`, { x: v.pos.x, y: 0.8, z: v.pos.z }, bar(game.workProgress(v, now)), 'work');
   }
+  if (figure) figureTag(game, labels, figure);
+}
+
+/** Schild über einer angetippten Figur: Name, Beruf und Stufe, was sie gerade tut, Fortschritt */
+function figureTag(game: Game, labels: LabelLayer, id: number): void {
+  const v = game.figure(id);
+  const f = game.figureInfo(id);
+  if (!v || !f) return;
+  const p = f.progress;
+  const more = p ? `${bar(p.value)}<small>${p.text}</small>` : '';
+  labels.set('fig', { x: v.pos.x, y: 0.72, z: v.pos.z }, `<b>${f.name}</b><span class="ti">${f.title}</span><span class="do">${f.doing}</span>${more}`, 'figure');
 }

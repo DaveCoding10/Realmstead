@@ -160,6 +160,12 @@ function start(): void {
     view.setSelected(t);
     selectUntil = t && ms ? performance.now() + ms : 0;
   };
+  /** Angetippte Figur mit Namensschild (0 = keine); bleibt, bis woanders hingetippt wird */
+  let figure = 0;
+  const showFigure = (id: number): void => {
+    figure = id;
+    view.selectFigure(id);
+  };
 
   const info = new InfoPanel(
     game,
@@ -224,6 +230,7 @@ function start(): void {
   const startPlace = (type: BuildingType): void => {
     endMode();
     info.close();
+    showFigure(0);
     const d = BUILDINGS[type];
     // Freien Platz suchen, der der Bildmitte am nächsten liegt
     let best: [number, number] | null = null;
@@ -528,10 +535,11 @@ function start(): void {
   });
 
   /* ---------- Antippen, Gesten und Maus ---------- */
-  /** Baum unter einem Bildschirmpunkt, auch wenn nur der kleine Stumpf dort steht */
+  /** Stehender Baum auf dem Feld unter einem Bildschirmpunkt (ein Stumpf zählt nicht), sonst -1 */
   const treeAt = (clientX: number, clientY: number): number => {
     const t = tileAt(clientX, clientY);
-    return t ? world.tiles[t.x][t.z].tree : -1;
+    const tree = t ? world.tiles[t.x][t.z].tree : -1;
+    return tree >= 0 && game.treeAlive(tree) ? tree : -1;
   };
   /** Geröll eines abgebauten Felsens unter einem Bildschirmpunkt, sonst -1 */
   const rubbleAt = (clientX: number, clientY: number): number => {
@@ -547,6 +555,7 @@ function start(): void {
     info.close();
     buildSheet.close();
     select(null);
+    showFigure(0);
     labels.clear();
     screen = 'map';
     const m = worldMap();
@@ -792,7 +801,17 @@ function start(): void {
       if (mode?.kind === 'place') return placeAt(cx, cy, true);
       if (mode?.kind === 'move') return tapMove(cx, cy);
       if (mode) return;
-      const hit = view.pick(rig.rayAt(cx, cy));
+      // Bewohner, Baumeister und Soldaten zuerst: Sie stehen vor allem anderen
+      const ray = rig.rayAt(cx, cy);
+      const fig = view.pickFigure(ray);
+      if (fig) {
+        info.close();
+        select(null);
+        showFigure(fig === figure ? 0 : fig);
+        return;
+      }
+      showFigure(0);
+      const hit = view.pick(ray);
       if (hit?.kind === 'tree') {
         game.tapTree(hit.index);
         select(hit, SELECT_MS);
@@ -804,7 +823,7 @@ function start(): void {
         // Gebäude-Fenster offen: markiert, bis es geschlossen wird
         select(hit, info.buildingId === hit.id ? 0 : SELECT_MS);
       } else {
-        // Baumstumpf und Geröll sind klein: Ein Tippen auf ihr Feld zählt auch
+        // Ein Tippen auf das Feld eines Baumes zählt auch; Geröll ist klein, dort ebenso
         const tree = treeAt(cx, cy);
         const rubble = rubbleAt(cx, cy);
         if (tree >= 0) {
@@ -898,19 +917,22 @@ function start(): void {
   const updateHover = (): void => {
     let target: MarkTarget | null = null;
     const free = !mode || (mode.kind === 'move' && !mode.held && !mode.path);
+    let person = false;
     if (mouse && free) {
-      target = view.pick(rig.rayAt(mouse.x, mouse.y));
-      if (!target) {
+      const ray = rig.rayAt(mouse.x, mouse.y);
+      person = !mode && !!view.pickFigure(ray);
+      target = person ? null : view.pick(ray);
+      if (!target && !person) {
         const t = tileAt(mouse.x, mouse.y);
         if (t && mode?.kind === 'move' && game.hasPath(t.x, t.z)) target = { kind: 'path', x: t.x, z: t.z };
-        else if (t && !mode && game.isStump(world.tiles[t.x][t.z].tree)) target = { kind: 'tree', index: world.tiles[t.x][t.z].tree };
+        else if (t && !mode && treeAt(mouse.x, mouse.y) >= 0) target = { kind: 'tree', index: world.tiles[t.x][t.z].tree };
         else if (t && !mode && game.isRubble(world.tiles[t.x][t.z].rock)) target = { kind: 'rock', index: world.tiles[t.x][t.z].rock };
       }
       // Im Verschiebemodus lassen sich nur Gebäude und Wege anfassen
       if (mode?.kind === 'move' && target && target.kind !== 'building' && target.kind !== 'path') target = null;
     }
     view.setHover(target);
-    canvas.style.cursor = mode?.kind === 'move' ? (mode.held || mode.path ? 'grabbing' : target ? 'grab' : '') : target ? 'pointer' : '';
+    canvas.style.cursor = mode?.kind === 'move' ? (mode.held || mode.path ? 'grabbing' : target ? 'grab' : '') : target || person ? 'pointer' : '';
   };
 
   /* ---------- Knöpfe ---------- */
@@ -931,6 +953,7 @@ function start(): void {
     if (e.key !== 'Escape') return;
     if (screen === 'site' && siteCard.mode === 'deploy') return endDeploy();
     if (screen === 'site') return closeSite();
+    showFigure(0);
     buildSheet.close();
     menu.close();
     info.close();
@@ -986,10 +1009,12 @@ function start(): void {
       updatePlan();
     } else {
       if (selectUntil && performance.now() > selectUntil) select(null);
+      // Die Figur ist fortgezogen, in der Kaserne verschwunden oder gefallen
+      if (figure && !game.figure(figure)) showFigure(0);
       updateHover();
       view.update(now, dt);
       labels.begin();
-      updateWorldLabels(game, labels, now);
+      updateWorldLabels(game, labels, now, figure);
       renderer.render(scene, camera);
       labels.end();
       if (buildSheet.isOpen) buildSheet.render();

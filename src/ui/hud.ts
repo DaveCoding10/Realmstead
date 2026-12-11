@@ -19,7 +19,7 @@ export class Hud {
   constructor(private readonly game: Game) {
     byId('res').innerHTML =
       RES_ORDER.map((k) => `<div class="pill" id="p-${k}" title="${RES_NAMES[k]}">${icon(k, undefined, RES_NAMES[k])}<span id="v-${k}">0</span><small class="cap" id="c-${k}"></small><small class="nm">${RES_NAMES[k]}</small></div>`).join('') +
-      `<div class="pill" title="Freie Bewohner">${icon('people', undefined, 'Freie Bewohner')}<span id="v-people">0</span><small class="nm">frei</small></div>`;
+      `<div class="pill" id="p-people" title="Freie Helfer">${icon('people', undefined, 'Freie Helfer')}<span id="v-people">0</span><small class="nm">frei</small></div>`;
   }
 
   /** Erzwingt beim nächsten render() ein vollständiges Neuzeichnen */
@@ -30,10 +30,12 @@ export class Hud {
 
   render(): void {
     const s = this.game.state;
+    // Helfer machen, was du antippst; wer einen Beruf hat, arbeitet von selbst
     const free = this.game.freeVillagers();
-    const total = this.game.villagers.length;
+    const total = this.game.helperCount();
+    const jobs = this.game.villagers.length - total;
     const hungry = this.game.isHungry();
-    const key = [s.res.wood, s.res.food, s.res.stone, s.res.gold, free, total, s.xp, s.level, this.game.capacity('wood'), hungry].join();
+    const key = [s.res.wood, s.res.food, s.res.stone, s.res.gold, free, total, jobs, s.xp, s.level, this.game.capacity('wood'), hungry].join();
     if (key !== this.key) {
       this.key = key;
       for (const k of RES_ORDER) {
@@ -54,6 +56,7 @@ export class Hud {
       food.classList.toggle('warn', hungry);
       food.title = `Nahrung: ${s.res.food} von ${this.game.capacity('food')} · Deine Bewohner essen ${this.game.foodPerMinute()} pro Minute${hungry ? ' · Sie hungern!' : ''}`;
       byId('v-people').textContent = `${free}/${total}`;
+      byId('p-people').title = `Freie Helfer: ${free} von ${total}${jobs ? ` · ${jobs} ${jobs === 1 ? 'Bewohner arbeitet' : 'Bewohner arbeiten'} im Beruf von selbst` : ''}`;
       byId('lvl').textContent = String(s.level);
       const { lo, hi } = this.game.xpRange();
       if (hi === null) {

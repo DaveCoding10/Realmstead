@@ -8,6 +8,7 @@ import {
   ARMY,
   BAKERY,
   BATTLE,
+  BUILDER_NAMES,
   BUILDINGS,
   BUILD_ORDER,
   DEMOLISH,
@@ -15,8 +16,13 @@ import {
   EFFECTS,
   EXTRA_UNLOCKS,
   FOOD,
+  GUILD,
   HOME_PLACE,
   IDLE,
+  JOBS,
+  JOB_ORDER,
+  JOB_RANKS,
+  NAMES,
   footprint,
   LEGACY_SAVE_KEY,
   MARKET,
@@ -48,6 +54,9 @@ import {
   rankName,
   rankOf,
   slotsFor,
+  jobRankOf,
+  titleFor,
+  type JobKind,
   type QuestDef,
   type TroopKind,
   type UpgradeDef,
@@ -55,6 +64,7 @@ import {
 import { BattleSim, canDeploy, deployCells } from './battle';
 import { formatDuration } from './format';
 import { findPath, type Cell, type PathGrid } from './pathfinding';
+import { mulberry32 } from './rng';
 import { createSite } from './sites';
 import type {
   BattleData,
@@ -63,7 +73,9 @@ import type {
   Cost,
   GameEvent,
   GameState,
+  Identity,
   MapState,
+  PersonData,
   ResKey,
   RockState,
   ScoutTrip,
@@ -104,6 +116,18 @@ export interface Blocker {
   long: string;
 }
 
+/** Was die Oberfläche über eine angetippte Figur zeigt */
+export interface FigureInfo {
+  id: number;
+  name: string;
+  /** z. B. „Holzfällerin · Gesellin“, „Helfer“, „Baumeister“, „Krieger · Kämpfer“ */
+  title: string;
+  /** Was die Figur gerade tut, z. B. „hackt Holz“ */
+  doing: string;
+  /** Fortschritt bis zur nächsten Stufe (0 bis 1) mit Text, z. B. „Noch 12 Arbeiten bis Geselle“ */
+  progress?: { value: number; text: string };
+}
+
 /** Abstand, in dem Bewohner vor ihrem Ziel stehen bleiben */
 const WORK_STANDOFF = 0.3;
 /** Höchstens so oft erscheint der Hinweis „Lager voll“ */
@@ -126,10 +150,11 @@ function emptyState(): GameState {
     nextId: 1,
     buildings: [],
     army: [],
+    people: [],
     paths: [],
     trees: {},
     rocks: {},
-    stats: { chop: 0, harvest: 0, mine: 0, path: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, built: {} },
+    stats: { chop: 0, harvest: 0, mine: 0, path: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, built: {} },
     map: { opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null },
     battle: null,
     quest: 0,
@@ -169,12 +194,16 @@ export function normalizeState(o: any): GameState | null {
         ...b,
         level: b.level ?? 1,
         rot: (((b.rot ?? 0) % 4) + 4) % 4,
-        // Vor Version 0.0.11 gab es nur Krieger
-        ...(b.training ? { training: { ...b.training, kind: troopKind(b.training.kind) } } : {}),
+        // Vor Version 0.0.11 gab es nur Krieger, vor 0.0.12 keine Namen
+        ...(b.training ? { training: normalizeTraining(b.training) } : {}),
       })),
     army: Array.isArray(o.army)
-      ? o.army.filter((a: SoldierData) => a && typeof a.id === 'number').map((a: SoldierData) => ({ id: a.id, house: a.house ?? 0, drills: a.drills ?? 0, kind: troopKind(a.kind) }))
+      ? o.army
+          .filter((a: SoldierData) => a && typeof a.id === 'number')
+          .map((a: SoldierData) => ({ id: a.id, house: a.house ?? 0, drills: a.drills ?? 0, kind: troopKind(a.kind), ...(normalizeIdentity(a) ?? {}) }))
       : [],
+    // Vor Version 0.0.12 hatten Bewohner keine Namen: Sie bekommen beim Laden welche (siehe syncPeople)
+    people: normalizePeople(o.people),
     map: normalizeMap(o.map),
     battle: null,
   };
@@ -184,8 +213,41 @@ export function normalizeState(o: any): GameState | null {
   if (o.v === 1) migrateFromV1(s);
   else shiftQuests(s, o.qv ?? 1);
   s.qv = QUEST_VERSION;
+  // Neue Nummern dürfen keiner vorhandenen gleichen
+  const ids = [...s.buildings.map((b) => b.id), ...s.army.map((a) => a.id), ...s.people.map((p) => p.id)];
+  s.nextId = Math.max(isNum(s.nextId) ? s.nextId : 1, ...ids.map((id) => id + 1));
   return s;
 }
+
+const JOB_KEYS = new Set<string>(JOB_ORDER);
+
+/** Name, Geschlecht und Erfahrung aus einem geladenen Spielstand */
+function normalizeIdentity(o: any): Identity | null {
+  if (!o || typeof o.name !== 'string' || !o.name.trim()) return null;
+  const raw = o.exp && typeof o.exp === 'object' ? o.exp : {};
+  const exp = Object.fromEntries(Object.entries(raw).filter(([k, v]) => JOB_KEYS.has(k) && isNum(v) && v > 0)) as Partial<Record<JobKind, number>>;
+  return { name: o.name.trim().slice(0, 40), ...(o.f ? { f: true } : {}), ...(Object.keys(exp).length ? { exp } : {}) };
+}
+
+function normalizePeople(list: unknown): PersonData[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<number>();
+  return list.flatMap((p: any) => {
+    const who = normalizeIdentity(p);
+    if (!who || !isNum(p.id) || !isNum(p.house) || seen.has(p.id)) return [];
+    seen.add(p.id);
+    return [{ ...who, id: p.id, house: p.house, ...(JOB_KEYS.has(p.job) ? { job: p.job as JobKind } : {}), ...(p.away ? { away: true } : {}) }];
+  });
+}
+
+function normalizeTraining(t: any): NonNullable<BuildingData['training']> {
+  const who = normalizeIdentity(t.who);
+  return { start: t.start, house: t.house ?? 0, kind: troopKind(t.kind), ...(who ? { who } : {}) };
+}
+
+/** Erfahrung in einem Beruf */
+export const expIn = (p: Identity | undefined, k: JobKind): number => p?.exp?.[k] ?? 0;
+const totalExp = (p: Identity): number => Object.values(p.exp ?? {}).reduce((n: number, e) => n + (e ?? 0), 0);
 
 const isNum = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 const troopKind = (k: unknown): TroopKind => (k === 'bogner' ? 'bogner' : 'krieger');
@@ -448,6 +510,16 @@ export class Game {
   canBuy(k: TradeKey, lots = 1): boolean {
     return this.marketLevel() > 0 && lots > 0 && this.state.res.gold >= lots && this.state.res[k] + lots * this.rate(k, 'buy') <= this.capacity(k);
   }
+  /** So oft lässt sich gerade höchstens verkaufen (je 1 Gold) */
+  maxSell(k: TradeKey): number {
+    return this.marketLevel() ? Math.floor(this.state.res[k] / this.rate(k, 'sell')) : 0;
+  }
+  /** So oft lässt sich gerade höchstens kaufen: so viel Gold da ist und ins Lager passt */
+  maxBuy(k: TradeKey): number {
+    if (!this.marketLevel()) return 0;
+    const room = Math.floor(Math.max(0, this.capacity(k) - this.state.res[k]) / this.rate(k, 'buy'));
+    return Math.max(0, Math.min(this.state.res.gold, room));
+  }
 
   /** Wer mitisst: Bewohner und Soldaten (Baumeister essen nicht mit) */
   eaters(): number {
@@ -638,7 +710,8 @@ export class Game {
     if (this.villagers.length <= ARMY.minWorkers) {
       return { short: 'Zu wenig Bewohner', long: `Mindestens ${ARMY.minWorkers} Bewohner müssen weiter für dich arbeiten. Baue mehr Wohnhäuser.` };
     }
-    if (!this.villagers.some((v) => !v.task)) return { short: 'Alle beschäftigt', long: 'Alle Bewohner sind gerade beschäftigt. Warte, bis einer frei ist.' };
+    if (!this.helperCount()) return { short: 'Keine Helfer', long: 'Nur Helfer werden Soldat, und alle Bewohner haben einen Beruf. Im Zunfthaus machst du einen wieder zum Helfer.' };
+    if (!this.villagers.some((v) => !v.task && !v.job)) return { short: 'Alle beschäftigt', long: 'Alle Helfer sind gerade beschäftigt. Warte, bis einer frei ist.' };
     const cost = TROOPS[kind].cost;
     if (!this.canAfford(cost)) {
       const m = this.missing(cost);
@@ -657,6 +730,126 @@ export class Game {
   /** Gespeicherte Daten zu einer Soldaten-Figur */
   soldierOf(v: Villager): SoldierData | undefined {
     return this.state.army.find((sol) => sol.id === v.soldier);
+  }
+
+  /* ---------------- Abfragen: Bewohner und Berufe ---------------- */
+
+  /** Gespeicherte Daten (Name, Beruf) zu einer Bewohner-Figur */
+  personOf(v: Villager): PersonData | undefined {
+    return v.person === undefined ? undefined : this.state.people.find((p) => p.id === v.person);
+  }
+  /** Das fertige Zunfthaus (es gibt höchstens eines) */
+  guildHall(): BuildingData | undefined {
+    return this.state.buildings.find((b) => b.type === 'zunfthaus' && b.done);
+  }
+  /** Fertige Arbeitsstätte eines Berufs (Sägewerk, Mühle …) */
+  workplaceOf(k: JobKind): BuildingData | undefined {
+    return this.state.buildings.find((b) => b.type === JOBS[k].work && b.done);
+  }
+  /** Plätze für einen Beruf: Es braucht das Zunfthaus und die Arbeitsstätte, deren Stufe zählt */
+  jobSlots(k: JobKind): number {
+    if (!this.guildHall()) return 0;
+    const w = this.workplaceOf(k);
+    return w ? atLevel(JOBS[k].slots, w.level) : 0;
+  }
+  /** Wer gerade diesen Beruf hat (ohne Fortgezogene), die Erfahrensten zuerst */
+  jobHolders(k: JobKind): PersonData[] {
+    return this.state.people.filter((p) => p.job === k && !p.away).sort((a, c) => expIn(c, k) - expIn(a, k));
+  }
+  /** Bewohner ohne Beruf, die im Dorf sind */
+  helpers(): PersonData[] {
+    return this.state.people.filter((p) => !p.job && !p.away);
+  }
+  /** Stufe im Beruf (Index in JOB_RANKS) */
+  jobRank(p: PersonData, k: JobKind | undefined = p.job): number {
+    return k ? jobRankOf(expIn(p, k)) : 0;
+  }
+  /** Faktor auf die Erfahrung (ein besseres Zunfthaus lehrt schneller) */
+  learnFactor(): number {
+    const hall = this.guildHall();
+    return hall ? atLevel(GUILD.learn, hall.level) : 1;
+  }
+  /** So viele Arbeiten noch bis zur nächsten Stufe; null, wenn ausgelernt */
+  worksToNextRank(p: PersonData, k: JobKind | undefined = p.job): number | null {
+    if (!k) return null;
+    const next = JOB_RANKS[this.jobRank(p, k) + 1];
+    if (!next) return null;
+    return Math.max(1, Math.ceil((next.exp - expIn(p, k)) / (JOBS[k].exp * this.learnFactor())));
+  }
+  /** Figur im Dorf (Bewohner, Baumeister oder Soldat) */
+  figure(id: number): Villager | undefined {
+    return this.villagers.find((v) => v.id === id) ?? this.builders.find((v) => v.id === id) ?? this.soldiers.find((v) => v.id === id);
+  }
+  /** Name, Beruf, Stufe und Tätigkeit einer Figur, für das Schild beim Antippen */
+  figureInfo(id: number): FigureInfo | null {
+    const v = this.figure(id);
+    if (!v) return null;
+    const now = this.now();
+    const site = (b: number) => this.getBuilding(b);
+    const there = !v.route.length;
+    if (v.role === 'builder') {
+      const i = this.builders.indexOf(v);
+      const b = v.task?.type === 'build' ? site(v.task.building) : undefined;
+      const doing = b ? (there ? `${b.done ? 'wertet' : 'baut'} ${BUILDINGS[b.type].name} ${b.done ? 'auf' : ''}`.trim() : 'geht zur Baustelle') : v.inside ? 'ist im Lager' : 'wartet auf den nächsten Bau';
+      return { id, name: BUILDER_NAMES[i] ?? `Baumeister ${i + 1}`, title: 'Baumeister', doing };
+    }
+    if (v.role === 'soldier') {
+      const sol = this.soldierOf(v);
+      if (!sol) return null;
+      const r = rankOf(sol.drills);
+      const ranks = TROOPS[sol.kind].ranks;
+      const title = `${titleFor(TROOPS[sol.kind].name, sol.f)} · ${titleFor(ranks[r].name, sol.f)}`;
+      const doing = v.task?.type === 'drill' ? (there ? (sol.kind === 'bogner' ? 'übt Schießen' : 'übt Kämpfen') : 'geht zum Übungsplatz') : now < (v.restUntil ?? 0) ? 'ruht sich aus' : 'steht vor der Kaserne';
+      const next = ranks[r + 1];
+      const progress = next
+        ? { value: (sol.drills - ranks[r].drills) / (next.drills - ranks[r].drills), text: `Noch ${next.drills - sol.drills} ${next.drills - sol.drills === 1 ? 'Übung' : 'Übungen'} bis ${titleFor(next.name, sol.f)}` }
+        : { value: 1, text: 'Hat ausgelernt' };
+      return { id, name: sol.name ?? titleFor(TROOPS[sol.kind].name, sol.f), title, doing, progress };
+    }
+    const p = this.personOf(v);
+    const k = p?.job;
+    const f = p?.f;
+    let doing: string;
+    const t = v.task;
+    if (v.recruit) doing = 'geht zur Kaserne';
+    else if (v.leaving) doing = 'zieht fort';
+    else if (t?.type === 'chop') doing = there ? 'hackt Holz' : 'geht Holz hacken';
+    else if (t?.type === 'mine') doing = there ? 'haut Stein' : 'geht zum Felsen';
+    else if (t?.type === 'harvest') {
+      const bakery = site(t.building)?.type === 'baeckerei';
+      doing = there ? (bakery ? 'holt Brot' : 'erntet das Feld') : bakery ? 'geht zur Bäckerei' : 'geht zum Feld';
+    } else if (v.inside) doing = 'ist zu Hause';
+    else if (v.entering) doing = 'geht nach Hause';
+    else if (k && now < (v.restUntil ?? 0)) doing = 'macht eine Pause';
+    else if (k) doing = 'sucht Arbeit';
+    else doing = v.route.length ? 'spaziert durchs Dorf' : 'wartet auf deinen Auftrag';
+    const name = p?.name ?? 'Bewohner';
+    if (!p || !k) return { id, name, title: titleFor('Helfer', f), doing };
+    const r = this.jobRank(p, k);
+    const title = `${titleFor(JOBS[k].name, f)} · ${titleFor(JOB_RANKS[r].name, f)}`;
+    const next = JOB_RANKS[r + 1];
+    const left = this.worksToNextRank(p, k);
+    const progress =
+      next && left !== null
+        ? { value: Math.min(1, (expIn(p, k) - JOB_RANKS[r].exp) / (next.exp - JOB_RANKS[r].exp)), text: `Noch ${left} ${left === 1 ? 'Arbeit' : 'Arbeiten'} bis ${titleFor(next.name, f)}` }
+        : { value: 1, text: 'Hat ausgelernt' };
+    return { id, name, title, doing, progress };
+  }
+  /** Warum gerade niemand diesen Beruf bekommen kann */
+  jobBlocker(k: JobKind): Blocker | null {
+    const def = JOBS[k];
+    if (!this.guildHall()) return { short: 'Kein Zunfthaus', long: 'Baue zuerst ein Zunfthaus. Dort vergibst du Berufe.' };
+    if (!this.workplaceOf(k)) return { short: `Braucht ${BUILDINGS[def.work].name}`, long: `${def.plural} arbeiten ${def.at.in}. Baue zuerst ${def.at.a}.` };
+    const slots = this.jobSlots(k);
+    if (this.jobHolders(k).length >= slots) {
+      const w = this.workplaceOf(k);
+      const more = w && this.nextUpgrade(w) && atLevel(def.slots, w.level + 1) > slots ? ` Werte ${def.at.the} auf, dann gibt es mehr Plätze.` : '';
+      return { short: 'Alle Plätze besetzt', long: `Für ${def.plural} gibt es ${slots === 1 ? 'einen Platz' : `${slots} Plätze`}.${more}` };
+    }
+    if (this.helpers().length <= GUILD.minHelpers) {
+      return { short: 'Zu wenig Helfer', long: `Mindestens ${GUILD.minHelpers} Bewohner bleiben Helfer für das, was du antippst. Baue mehr Wohnhäuser.` };
+    }
+    return null;
   }
   stonePerTrip(): number {
     const lvl = bestLevel(this.state, 'steinbruch');
@@ -728,13 +921,15 @@ export class Game {
 
   /* ---------------- Abfragen: Bewohner, Erfahrung ---------------- */
 
-  workDurationMs(task: Task): number {
+  /** Dauer einer Arbeit; wer im Beruf aufgestiegen ist, braucht etwas weniger */
+  workDurationMs(task: Task, v?: Villager): number {
     if (task.type === 'drill') {
       const b = this.getBuilding(task.building);
       return atLevel(ARMY.drillMs, b?.level ?? 1);
     }
     const base = task.type === 'chop' ? TIMING.chopMs : task.type === 'mine' ? TIMING.mineMs : TIMING.harvestMs;
-    return base * this.bonus('brunnen', EFFECTS.wellWork) * this.toolFactor() * (this.isHungry() ? FOOD.hungerWork : 1);
+    const skill = v?.job ? (JOB_RANKS[v.jobRank ?? 0]?.work ?? 1) : 1;
+    return base * skill * this.bonus('brunnen', EFFECTS.wellWork) * this.toolFactor() * (this.isHungry() ? FOOD.hungerWork : 1);
   }
   /** Steht der Bewohner an seinem Ziel und arbeitet? */
   isWorking(v: Villager): boolean {
@@ -743,10 +938,15 @@ export class Game {
   /** 0…1, solange ein Bewohner an seinem Ziel arbeitet */
   workProgress(v: Villager, now = this.now()): number {
     if (!v.task || v.route.length) return 0;
-    return Math.min(1, (now - v.workStart) / this.workDurationMs(v.task));
+    return Math.min(1, (now - v.workStart) / this.workDurationMs(v.task, v));
   }
+  /** Helfer (Bewohner ohne Beruf), die gerade nichts zu tun haben */
   freeVillagers(): number {
-    return this.villagers.filter((v) => !v.task).length;
+    return this.villagers.filter((v) => !v.task && !v.job).length;
+  }
+  /** Alle Helfer im Dorf, ob beschäftigt oder nicht */
+  helperCount(): number {
+    return this.villagers.filter((v) => !v.job).length;
   }
   xpRange(): { lo: number; hi: number | null } {
     return { lo: XP_LEVELS[this.state.level - 1] ?? 0, hi: XP_LEVELS[this.state.level] ?? null };
@@ -1074,23 +1274,27 @@ export class Game {
     return true;
   }
 
-  /** Am Markt verkaufen: Jedes Mal gibt es 1 Gold */
+  /** Am Markt verkaufen: Jedes Los bringt 1 Gold (die Menge wählt man vorher im Markt) */
   sell(k: TradeKey, lots = 1): boolean {
     if (!this.marketLevel()) return this.toast('Baue zuerst einen Markt.');
     if (!this.canSell(k, lots)) return this.toast(`Dafür hast du nicht genug ${RES_NAMES[k]}.`);
-    this.state.res[k] -= lots * this.rate(k, 'sell');
+    const goods = lots * this.rate(k, 'sell');
+    this.state.res[k] -= goods;
     this.earnGold(lots);
+    this.toast(`Verkauft: ${goods} ${RES_NAMES[k]} für ${lots} Gold.`);
     this.save();
     return true;
   }
 
-  /** Am Markt kaufen: Jedes Mal kostet es 1 Gold */
+  /** Am Markt kaufen: Jedes Los kostet 1 Gold */
   buy(k: TradeKey, lots = 1): boolean {
     if (!this.marketLevel()) return this.toast('Baue zuerst einen Markt.');
     if (lots <= 0 || this.state.res.gold < lots) return this.toast('Dafür hast du nicht genug Gold.');
     if (!this.canBuy(k, lots)) return this.toast(`Dafür ist im Lager kein Platz mehr (${RES_NAMES[k]}).`);
+    const goods = lots * this.rate(k, 'buy');
     this.state.res.gold -= lots;
-    this.state.res[k] += lots * this.rate(k, 'buy');
+    this.state.res[k] += goods;
+    this.toast(`Gekauft: ${goods} ${RES_NAMES[k]} für ${lots} Gold.`);
     this.save();
     return true;
   }
@@ -1107,7 +1311,7 @@ export class Game {
     const now = this.now();
     // Der nächste freie Bewohner geht hin
     const door = this.doorCell(b);
-    const free = this.villagers.filter((v) => !v.task);
+    const free = this.villagers.filter((v) => !v.task && !v.job);
     let best: { v: Villager; cost: number } | null = null;
     for (const v of free) {
       const r = door ? findPath(this.grid, this.cellOf(v.pos), [door]) : null;
@@ -1119,11 +1323,16 @@ export class Game {
     v.inside = false;
     v.entering = false;
     v.recruit = true;
-    b.training = { start: now, house: v.house, kind };
+    // Er wohnt jetzt in der Kaserne; Name und Erfahrung nimmt er mit
+    const p = this.personOf(v);
+    if (p) this.state.people.splice(this.state.people.indexOf(p), 1);
+    const who: Identity | undefined = p ? { name: p.name, ...(p.f ? { f: true } : {}), ...(p.exp ? { exp: p.exp } : {}) } : undefined;
+    b.training = { start: now, house: v.house, kind, ...(who ? { who } : {}) };
     if (this.recruitRoute(v)) this.recruits.push(v);
     else this.emit({ type: 'villagerRemoved', id: v.id });
     this.emit({ type: 'float', text: 'Ausbildung beginnt', at: this.labelAnchor(b) });
-    this.toast(`Ein Bewohner wird zum ${kind === 'bogner' ? 'Bogenschützen' : 'Krieger'} ausgebildet · ${formatDuration(this.trainMs(b) / 1000)}`);
+    const target = who?.f ? `zur ${titleFor(kind === 'bogner' ? 'Bogenschütze' : 'Krieger', true)}` : `zum ${kind === 'bogner' ? 'Bogenschützen' : 'Krieger'}`;
+    this.toast(`${who?.name ?? 'Ein Bewohner'} wird ${target} ausgebildet · ${formatDuration(this.trainMs(b) / 1000)}`);
     this.save();
     return true;
   }
@@ -1141,7 +1350,9 @@ export class Game {
     const now = this.now();
     // Am liebsten einer, der gerade nicht übt
     const sol = home.sort((a, c) => a.drills - c.drills || Number(this.isDrilling(a.id)) - Number(this.isDrilling(c.id)))[0];
-    const rank = rankName(sol.kind, rankOf(sol.drills));
+    const rank = titleFor(rankName(sol.kind, rankOf(sol.drills)).name, sol.f);
+    const name = sol.name ? `${rank} ${sol.name}` : rank;
+    const er = sol.f ? 'Sie' : 'Er';
     this.state.army.splice(this.state.army.indexOf(sol), 1);
     const w = this.soldiers.find((v) => v.soldier === sol.id);
     const house = this.getBuilding(sol.house);
@@ -1150,12 +1361,16 @@ export class Game {
     if (house?.type === 'haus' && house.done) {
       // Wird wieder Bewohner: dort, wo der Soldat gerade steht
       if (w) this.emit({ type: 'villagerRemoved', id: w.id });
+      const who = sol.name ? { name: sol.name, ...(sol.f ? { f: true } : {}), ...(sol.exp ? { exp: sol.exp } : {}) } : this.newIdentity(sol.id);
+      const p: PersonData = { id: this.state.nextId++, house: house.id, ...who };
+      this.state.people.push(p);
       const v = this.newWalker('worker', house.id);
+      this.applyPerson(v, p);
       v.pos = w && this.walkableAt(w.pos) ? { ...w.pos } : this.homeSpot(v, this.homeCell(v) ?? this.cellOf(this.centerOf(b)));
       this.villagers.push(v);
       this.emit({ type: 'villagerAdded', villager: v });
       this.goHome(v, now);
-      this.toast(`${rank.name} entlassen. Er arbeitet wieder als Bewohner für dich.`);
+      this.toast(`${name} entlassen. ${er} hilft wieder im Dorf.`);
     } else {
       if (w) {
         w.task = null;
@@ -1166,9 +1381,51 @@ export class Game {
         if (this.exitRoute(w)) this.leavers.push(w);
         else this.emit({ type: 'villagerRemoved', id: w.id });
       }
-      this.toast(`${rank.name} entlassen. Sein Wohnhaus gibt es nicht mehr, deshalb zieht er fort.`);
+      this.toast(`${name} entlassen. ${sol.f ? 'Ihr' : 'Sein'} Wohnhaus gibt es nicht mehr, deshalb zieht ${sol.f ? 'sie' : 'er'} fort.`);
     }
     this.emit({ type: 'float', text: '−1 Soldat', at });
+    this.save();
+    return true;
+  }
+
+  /**
+   * Zunfthaus: Ein Helfer bekommt einen Beruf. Wer darin schon Erfahrung hat, kommt zuerst dran,
+   * sonst einer, der gerade nichts zu tun hat. Ab jetzt arbeitet er von selbst.
+   */
+  assignJob(k: JobKind): boolean {
+    const blocker = this.jobBlocker(k);
+    if (blocker) return this.toast(blocker.long);
+    const busy = (p: PersonData) => Number(!this.villagers.some((v) => v.person === p.id && !v.task));
+    const p = this.helpers().sort((a, c) => expIn(c, k) - expIn(a, k) || busy(a) - busy(c))[0];
+    if (!p) return false;
+    p.job = k;
+    this.state.stats.jobs++;
+    const v = this.villagers.find((w) => w.person === p.id);
+    if (v) {
+      this.applyPerson(v, p);
+      v.restUntil = 0;
+      this.emit({ type: 'villagerChanged', villager: v });
+    }
+    const rank = this.jobRank(p, k);
+    const title = titleFor(JOBS[k].name, p.f);
+    this.toast(`${p.name} ist jetzt ${title}${rank ? ` (${titleFor(JOB_RANKS[rank].name, p.f)})` : ''}.`);
+    this.save();
+    return true;
+  }
+
+  /** Zunfthaus: Wer in diesem Beruf am wenigsten kann, wird wieder Helfer. Seine Erfahrung behält er. */
+  unassignJob(k: JobKind): boolean {
+    const list = this.jobHolders(k);
+    if (!list.length) return this.toast(`Es gibt gerade keine ${JOBS[k].plural}.`);
+    const busy = (p: PersonData) => Number(this.villagers.some((v) => v.person === p.id && !!v.task));
+    const p = [...list].sort((a, c) => expIn(a, k) - expIn(c, k) || busy(a) - busy(c))[0];
+    delete p.job;
+    const v = this.villagers.find((w) => w.person === p.id);
+    if (v) {
+      this.applyPerson(v, p);
+      this.emit({ type: 'villagerChanged', villager: v });
+    }
+    this.toast(`${p.name} ist wieder ${titleFor('Helfer', p.f)} und macht, was du antippst.`);
     this.save();
     return true;
   }
@@ -1249,6 +1506,9 @@ export class Game {
     }
     const residents = this.villagers.filter((v) => v.house === id);
     for (const v of residents) this.sendAway(v);
+    this.state.people = this.state.people.filter((p) => p.house !== id);
+    // Ohne Zunfthaus oder Arbeitsstätte werden die Leute mit diesem Beruf wieder Helfer
+    const lost = this.checkJobs();
     // Soldaten aus diesem Haus bleiben Soldaten, haben aber kein Zuhause mehr
     for (const sol of this.state.army) if (sol.house === id) sol.house = 0;
     const k = this.barracks();
@@ -1263,7 +1523,8 @@ export class Game {
       delay += 200;
     }
     const back = Object.keys(refund).length ? ` Zurück: ${costText(refund)}.` : '';
-    this.toast(b.done ? `${d.name} abgerissen.${back}${residents.length ? ' Die Bewohner sind fortgezogen.' : ''}` : `Bau abgebrochen: ${d.name}.${back}`);
+    const helpers = lost.length ? ` ${listText(lost.map((p) => p.name))} ${lost.length === 1 ? `ist wieder ${titleFor('Helfer', lost[0].f)}` : 'sind wieder Helfer'}.` : '';
+    this.toast(b.done ? `${d.name} abgerissen.${back}${residents.length ? ' Die Bewohner sind fortgezogen.' : ''}${helpers}` : `Bau abgebrochen: ${d.name}.${back}`);
     this.dispatchBuilders();
     this.save();
     return true;
@@ -1352,6 +1613,7 @@ export class Game {
       this.checkQuest();
       this.dispatchBuilders();
       this.dispatchSoldiers(now);
+      this.dispatchWorkers(now);
       this.updateScout(now);
     }
     this.saveAcc += dt;
@@ -1393,8 +1655,10 @@ export class Game {
   private finishTraining(b: BuildingData): void {
     const house = b.training?.house ?? 0;
     const kind = b.training?.kind ?? 'krieger';
+    const id = this.state.nextId++;
+    const who = b.training?.who ?? this.newIdentity(id);
     delete b.training;
-    const sol: SoldierData = { id: this.state.nextId++, house: this.getBuilding(house) ? house : 0, drills: 0, kind };
+    const sol: SoldierData = { id, house: this.getBuilding(house) ? house : 0, drills: 0, kind, ...who };
     this.state.army.push(sol);
     this.state.stats.recruited++;
     if (kind === 'bogner') this.state.stats.archers++;
@@ -1405,8 +1669,8 @@ export class Game {
     const at = this.labelAnchor(b);
     this.emit({ type: 'float', text: kind === 'bogner' ? '+1 Bogenschütze' : '+1 Krieger', at });
     const ground = this.state.buildings.some((g) => g.type === 'uebungsplatz' && g.done);
-    const who = kind === 'bogner' ? 'Bogenschütze' : 'Krieger';
-    this.toast(`Ein neuer ${who} ist fertig ausgebildet!${ground ? '' : ` Baue einen Übungsplatz, dort lernt er ${kind === 'bogner' ? 'zu schießen' : 'zu kämpfen'}.`}`);
+    const title = titleFor(kind === 'bogner' ? 'Bogenschütze' : 'Krieger', who.f);
+    this.toast(`${who.name} ist ${who.f ? 'als neue' : 'als neuer'} ${title} fertig ausgebildet!${ground ? '' : ` Baue einen Übungsplatz, dort lernt ${who.f ? 'sie' : 'er'} ${kind === 'bogner' ? 'zu schießen' : 'zu kämpfen'}.`}`);
     this.gainXP(ARMY.xpTrain, at, 400);
     this.save();
   }
@@ -1464,18 +1728,24 @@ export class Game {
     }
   }
 
-  /** Ein Bewohner verlässt das Dorf: Wer nichts zu tun hat, geht zuerst */
+  /** Ein Bewohner verlässt das Dorf: Helfer ohne Arbeit gehen zuerst, Leute mit Beruf zuletzt */
   private leaveVillage(): void {
-    const v = this.villagers.find((w) => !w.task) ?? this.villagers[this.villagers.length - 1];
+    const v =
+      this.villagers.find((w) => !w.task && !w.job) ??
+      this.villagers.find((w) => !w.job) ??
+      this.villagers.find((w) => !w.task) ??
+      this.villagers[this.villagers.length - 1];
     if (!v) return;
     const house = this.getBuilding(v.house);
     if (house) {
       house.away = (house.away ?? 0) + 1;
       this.emit({ type: 'float', text: '−1 Bewohner', at: this.labelAnchor(house) });
     }
+    const p = this.personOf(v);
+    if (p) p.away = true;
     this.state.stats.left++;
     this.sendAway(v);
-    this.toast('Ein Bewohner hat das Dorf verlassen, weil es nichts zu essen gab.');
+    this.toast(`${p?.name ?? 'Ein Bewohner'} hat das Dorf verlassen, weil es nichts zu essen gab.`);
     this.save();
   }
 
@@ -1505,8 +1775,9 @@ export class Game {
     this.newcomerMs = 0;
     house.vacant = Math.max(0, (house.vacant ?? 0) - 1);
     if (!house.vacant) delete house.vacant;
-    this.walkIn(house);
-    this.toast('Ein neuer Bewohner ist in ein leeres Wohnhaus gezogen.');
+    const p = this.addPerson(house.id);
+    this.walkIn(house, p);
+    this.toast(`${p.name} ist neu im Dorf und in ein leeres Wohnhaus gezogen.`);
     this.save();
   }
 
@@ -1514,14 +1785,19 @@ export class Game {
   private returnHome(b: BuildingData): void {
     b.away = Math.max(0, (b.away ?? 0) - 1);
     if (!b.away) delete b.away;
-    this.walkIn(b);
-    this.toast('Ein Bewohner ist ins Dorf zurückgekehrt.');
+    // Wer fortgezogen ist, kommt mit Namen und Beruf zurück (wenn sein Platz im Beruf noch frei ist)
+    const p = this.state.people.find((q) => q.house === b.id && q.away) ?? this.addPerson(b.id);
+    delete p.away;
+    this.walkIn(b, p);
+    this.checkJobs();
+    this.toast(`${p.name} ist ins Dorf zurückgekehrt.`);
     this.save();
   }
 
   /** Ein Bewohner kommt vom Kartenrand und geht in dieses Wohnhaus */
-  private walkIn(b: BuildingData): void {
+  private walkIn(b: BuildingData, p: PersonData): void {
     const v = this.newWalker('worker', b.id);
+    this.applyPerson(v, p);
     const home = this.homeCell(v);
     const r = home ? findPath(this.grid, home, this.edgeCells()) : null;
     if (home && r) {
@@ -1575,12 +1851,183 @@ export class Game {
     this.emit({ type: 'float', text: n === 1 ? '+1 Bewohner' : `+${n} Bewohner`, at, delay: 450 });
   }
 
-  private spawnVillager(b: BuildingData, silent: boolean): void {
+  /** Bewohner-Figur vor ihrem Haus; ohne gespeicherte Person zieht ein neuer Bewohner mit Namen ein */
+  private spawnVillager(b: BuildingData, silent: boolean, person = this.addPerson(b.id)): void {
     const v = this.newWalker('worker', b.id);
+    this.applyPerson(v, person);
     const home = this.homeCell(v);
     v.pos = home ? this.homeSpot(v, home) : this.centerOf(b);
     this.villagers.push(v);
     if (!silent) this.emit({ type: 'villagerAdded', villager: v });
+  }
+
+  /* ---------------- Bewohner mit Namen und Beruf ---------------- */
+
+  /** Figur und gespeicherte Person verbinden: Beruf und Stufe für Arbeit und Grafik */
+  private applyPerson(v: Villager, p: PersonData): void {
+    v.person = p.id;
+    if (p.job) {
+      v.job = p.job;
+      v.jobRank = this.jobRank(p);
+    } else {
+      delete v.job;
+      delete v.jobRank;
+    }
+  }
+
+  /** Neuer Bewohner eines Wohnhauses mit einem Namen, den es im Dorf noch nicht gibt */
+  private addPerson(house: number, away = false): PersonData {
+    const id = this.state.nextId++;
+    const p: PersonData = { id, house, ...this.newIdentity(id), ...(away ? { away: true } : {}) };
+    this.state.people.push(p);
+    return p;
+  }
+
+  /**
+   * Ein Name, der im Dorf noch frei ist. Er hängt nur von der Nummer ab (nicht vom Zufall des
+   * Spiels), damit Namen beim Laden alter Spielstände den übrigen Ablauf nicht verändern.
+   */
+  private newIdentity(seed: number): Identity {
+    const rnd = mulberry32(seed * 7919 + 104729);
+    const f = rnd() < 0.5;
+    const list = f ? NAMES.f : NAMES.m;
+    const used = new Set<string>([...this.state.people.map((p) => p.name), ...this.state.army.map((a) => a.name ?? '')]);
+    const k = this.barracks()?.training?.who;
+    if (k) used.add(k.name);
+    const start = Math.floor(rnd() * list.length);
+    for (let i = 0; i < list.length; i++) {
+      const name = list[(start + i) % list.length];
+      if (!used.has(name)) return { name, ...(f ? { f: true } : {}) };
+    }
+    return { name: `${list[start]} ${f ? 'die' : 'der'} Jüngere`, ...(f ? { f: true } : {}) };
+  }
+
+  /**
+   * Gespeicherte Bewohner passend zu den Wohnhäusern: so viele im Dorf, wie dort wohnen und
+   * nicht Soldat sind, und so viele fortgezogen, wie das Haus vermisst. Ältere Spielstände
+   * bekommen so ihre Namen.
+   */
+  private syncPeople(): void {
+    const s = this.state;
+    const houses = s.buildings.filter((b) => b.type === 'haus' && b.done);
+    const ids = new Set(houses.map((b) => b.id));
+    s.people = s.people.filter((p) => ids.has(p.house));
+    // Soldaten aus älteren Spielständen bekommen ebenfalls einen Namen
+    for (const sol of s.army) if (!sol.name) Object.assign(sol, this.newIdentity(sol.id));
+    for (const b of houses) {
+      const mine = s.people.filter((p) => p.house === b.id);
+      this.fitPeople(mine.filter((p) => p.away), b.away ?? 0, b.id, true);
+      this.fitPeople(mine.filter((p) => !p.away), this.workersOf(b), b.id, false);
+    }
+    this.checkJobs();
+  }
+
+  /** Zu viele: Helfer mit wenig Erfahrung gehen zuerst. Zu wenige: neue Bewohner ziehen ein. */
+  private fitPeople(list: PersonData[], want: number, house: number, away: boolean): void {
+    const extra = [...list].sort((a, c) => Number(!!a.job) - Number(!!c.job) || totalExp(a) - totalExp(c)).slice(0, Math.max(0, list.length - want));
+    if (extra.length) this.state.people = this.state.people.filter((p) => !extra.includes(p));
+    for (let i = list.length; i < want; i++) this.addPerson(house, away);
+  }
+
+  /**
+   * Ohne Zunfthaus oder Arbeitsstätte gibt es den Beruf nicht, und mehr Leute als Plätze auch nicht:
+   * Wer am wenigsten kann, wird wieder Helfer. Die Figuren bekommen das gleich mit.
+   */
+  private checkJobs(): PersonData[] {
+    const lost: PersonData[] = [];
+    for (const k of JOB_ORDER) {
+      const holders = this.jobHolders(k);
+      for (const p of holders.slice(this.jobSlots(k))) {
+        delete p.job;
+        lost.push(p);
+      }
+    }
+    // Fortgezogene behalten ihren Beruf nur, solange es ihn gibt
+    for (const p of this.state.people) {
+      if (p.away && p.job && !this.jobSlots(p.job)) delete p.job;
+    }
+    for (const p of lost) {
+      const v = this.villagers.find((w) => w.person === p.id);
+      if (!v) continue;
+      this.applyPerson(v, p);
+      this.emit({ type: 'villagerChanged', villager: v });
+    }
+    return lost;
+  }
+
+  /** Bewohner mit Beruf suchen sich Arbeit, wenn ihre Pause vorbei ist */
+  private dispatchWorkers(now: number): void {
+    for (const v of this.villagers) {
+      if (!v.job || v.task || v.leaving || now < (v.restUntil ?? 0)) continue;
+      const found = this.jobWork(v, v.job);
+      if (!found) continue;
+      this.startTask(v, found.task, found.plan);
+      const t = found.task;
+      if (t.type === 'chop') this.busyTrees.add(t.tree);
+      else if (t.type === 'mine') this.busyRocks.add(t.rock);
+      else if (t.type === 'harvest') this.busyFields.add(t.building);
+    }
+  }
+
+  /** Nächste Arbeit für einen Beruf mit Weg dorthin, oder null */
+  private jobWork(v: Villager, k: JobKind): { task: Task; plan: { route: Vec2[]; cost: number; face: Vec2 } } | null {
+    const work = this.workplaceOf(k);
+    if (!work) return null;
+    const near = this.centerOf(work);
+    const dist = (x: number, z: number) => {
+      const c = tileCenter(x, z, this.size);
+      return Math.hypot(c.x - near.x, c.z - near.z);
+    };
+    let tasks: Task[] = [];
+    if (k === 'holzfaeller') {
+      if (this.isFull('wood') && !this.marketLevel()) return null;
+      tasks = this.world.trees
+        .map((t, i) => ({ i, d: dist(t.x, t.z) }))
+        .filter((t) => t.d <= GUILD.reach && this.treeAlive(t.i) && !this.busyTrees.has(t.i))
+        .sort((a, c) => a.d - c.d)
+        .slice(0, 4)
+        .map((t) => ({ type: 'chop', tree: t.i }));
+    } else if (k === 'steinhauer') {
+      if (!this.stonePerTrip() || (this.isFull('stone') && !this.marketLevel())) return null;
+      tasks = this.world.rocks
+        .map((r, i) => ({ i, d: dist(r.x, r.z) }))
+        .filter((r) => this.rockAlive(r.i) && !this.busyRocks.has(r.i))
+        .sort((a, c) => a.d - c.d)
+        .slice(0, 4)
+        .map((r) => ({ type: 'mine', rock: r.i }));
+    } else {
+      if (this.isFull('food') && !this.marketLevel()) return null;
+      const now = this.now();
+      const ready = (b: BuildingData) => !this.busyFields.has(b.id) && (k === 'bauer' ? b.type === 'feld' && b.done && this.fieldProgress(b, now) >= 1 : this.breadReady(b, now));
+      tasks = this.state.buildings.filter(ready).map((b) => ({ type: 'harvest', building: b.id }));
+    }
+    let best: { task: Task; plan: { route: Vec2[]; cost: number; face: Vec2 } } | null = null;
+    for (const task of tasks) {
+      const plan = this.taskRoute(v, task);
+      if (plan && (!best || plan.cost < best.plan.cost)) best = { task, plan };
+    }
+    return best;
+  }
+
+  /** Eine Arbeit im Beruf ist geschafft: Erfahrung, vielleicht die nächste Stufe, dann eine Pause */
+  private practice(v: Villager, now: number): void {
+    const p = this.personOf(v);
+    const k = p?.job;
+    if (!p || !k) return;
+    const before = this.jobRank(p, k);
+    p.exp = { ...p.exp, [k]: Math.round((expIn(p, k) + JOBS[k].exp * this.learnFactor()) * 10) / 10 };
+    const rank = this.jobRank(p, k);
+    v.restUntil = now + JOB_RANKS[rank].restMs;
+    this.save();
+    if (rank === before) return;
+    v.jobRank = rank;
+    this.state.stats.promoted++;
+    this.emit({ type: 'villagerChanged', villager: v, promoted: true });
+    const title = titleFor(JOB_RANKS[rank].name, p.f);
+    this.emit({ type: 'float', text: `${p.name}: ${title}`, at: { x: v.pos.x, y: 1.15, z: v.pos.z }, delay: 350 });
+    const job = titleFor(JOBS[k].name, p.f);
+    const done = rank === JOB_RANKS.length - 1 ? 'hat ausgelernt. Schneller arbeitet niemand.' : 'arbeitet jetzt etwas schneller.';
+    this.toast(`${p.name} ist jetzt ${title} (${job}) und ${done}`);
   }
 
   /** Ein Soldat zieht in den Kampf: Er geht zum Kartenrand und verschwindet dort */
@@ -1843,10 +2290,13 @@ export class Game {
   }
 
   /** Schickt den Bewohner mit dem kürzesten Weg los */
+  /** Antippen: Ein freier Helfer geht hin. Leute mit Beruf arbeiten nur in ihrem Beruf. */
   private assign(task: Task): boolean {
-    const free = this.villagers.filter((v) => !v.task);
+    const free = this.villagers.filter((v) => !v.task && !v.job);
     if (!free.length) {
-      return this.toast(this.villagers.length ? 'Alle Bewohner sind beschäftigt. Ein neues Wohnhaus bringt mehr Bewohner.' : 'Du hast noch keine Bewohner.');
+      if (!this.villagers.length) return this.toast('Du hast noch keine Bewohner.');
+      if (!this.helperCount()) return this.toast('Alle Bewohner haben einen Beruf. Im Zunfthaus kannst du einen wieder zum Helfer machen.');
+      return this.toast('Alle Helfer sind beschäftigt. Ein neues Wohnhaus bringt mehr Bewohner.');
     }
     if (!this.taskTarget(task)) return false;
     let best: { v: Villager; plan: { route: Vec2[]; cost: number; face: Vec2 } } | null = null;
@@ -2061,12 +2511,12 @@ export class Game {
       }
     } else if (v.task) {
       // Baumeister arbeiten, bis der Bau fertig ist (siehe oben)
-      if (v.task.type !== 'build' && now - v.workStart >= this.workDurationMs(v.task)) {
+      if (v.task.type !== 'build' && now - v.workStart >= this.workDurationMs(v.task, v)) {
         const task = v.task;
         v.task = null;
         v.face = null;
         if (task.type === 'drill') this.finishDrill(v, now);
-        else this.complete(task, now);
+        else if (this.complete(task, now) && v.job) this.practice(v, now);
         this.goHome(v, now);
       }
     } else if (now > v.idleUntil) {
@@ -2183,16 +2633,20 @@ export class Game {
     }
   }
 
-  private complete(task: Task, now: number): void {
+  /** Arbeit abschließen: Rohstoffe einlagern; false, wenn es nichts zu holen gab */
+  private complete(task: Task, now: number): boolean {
     this.release(task);
     if (task.type === 'chop') {
       const s = this.treeState(task.tree);
-      if (s.gone || s.w <= 0) return;
+      if (s.gone || s.w <= 0) return false;
       const t = this.world.trees[task.tree];
       const c = tileCenter(t.x, t.z, this.size);
       const at = { x: c.x, y: 1.15, z: c.z };
       const r = this.store('wood', Math.round(YIELD.woodPerChop * this.bonus('saege', EFFECTS.sawWood)));
-      if (!r.stored && !r.sold) return this.storageFull('wood', at);
+      if (!r.stored && !r.sold) {
+        this.storageFull('wood', at);
+        return false;
+      }
       s.w--;
       if (s.w <= 0) s.re = now + TIMING.regrowMs;
       this.state.stats.chop++;
@@ -2201,12 +2655,15 @@ export class Game {
       this.gainXP(YIELD.xpChop, at, 380);
     } else if (task.type === 'mine') {
       const s = this.rockState(task.rock);
-      if (s.gone || s.s <= 0) return;
+      if (s.gone || s.s <= 0) return false;
       const rock = this.world.rocks[task.rock];
       const c = tileCenter(rock.x, rock.z, this.size);
       const at = { x: c.x, y: 0.9, z: c.z };
       const r = this.store('stone', this.stonePerTrip());
-      if (!r.stored && !r.sold) return this.storageFull('stone', at);
+      if (!r.stored && !r.sold) {
+        this.storageFull('stone', at);
+        return false;
+      }
       s.s--;
       if (s.s <= 0) {
         s.re = now + TIMING.rockRegrowMs;
@@ -2218,28 +2675,37 @@ export class Game {
       this.gainXP(YIELD.xpMine, at, 380);
     } else {
       const b = this.getBuilding(task.building);
-      if (!b) return;
+      if (!b) return false;
       const at = this.labelAnchor(b);
       if (b.type === 'baeckerei') {
-        if (!this.breadReady(b, now)) return;
+        if (!this.breadReady(b, now)) return false;
         const r = this.store('food', atLevel(BAKERY.bread, b.level));
-        if (!r.stored && !r.sold) return this.storageFull('food', at);
+        if (!r.stored && !r.sold) {
+          this.storageFull('food', at);
+          return false;
+        }
         delete b.baking;
         this.state.stats.bread++;
         this.showGain('food', r, at);
         this.gainXP(YIELD.xpHarvest, at, 380);
         this.startBaking(b, now);
         this.save();
-        return;
+        return true;
       }
+      // Ein Feld, das inzwischen abgerissen, verschoben oder nicht mehr reif ist, bringt nichts
+      if (b.type !== 'feld' || this.fieldProgress(b, now) < 1) return false;
       const r = this.store('food', Math.round(YIELD.foodPerHarvest * this.bonus('muehle', EFFECTS.millFood)));
-      if (!r.stored && !r.sold) return this.storageFull('food', at);
+      if (!r.stored && !r.sold) {
+        this.storageFull('food', at);
+        return false;
+      }
       b.planted = now;
       this.state.stats.harvest++;
       this.showGain('food', r, at);
       this.gainXP(YIELD.xpHarvest, at, 380);
     }
     this.save();
+    return true;
   }
 
   /* ---------------- Weltkarte ---------------- */
@@ -2455,9 +2921,9 @@ export class Game {
     this.busyRocks.clear();
     this.eatAcc = 0;
     this.wasHungry = false;
+    this.syncPeople();
     for (const b of this.state.buildings) {
-      const count = this.workersOf(b);
-      for (let i = 0; i < count; i++) this.spawnVillager(b, true);
+      for (const p of this.state.people) if (p.house === b.id && !p.away) this.spawnVillager(b, true, p);
     }
     const barracks = this.barracks();
     // Wer gerade kämpft, ist nicht im Dorf

@@ -7,7 +7,10 @@ import {
   DEMOLISH,
   EFFECTS,
   FOOD,
+  GUILD,
   IDLE,
+  JOBS,
+  JOB_RANKS,
   LEGACY_SAVE_KEY,
   LIMITS,
   MARKET,
@@ -30,11 +33,12 @@ import {
   rankName,
   rankOf,
   villagerTotal,
+  type JobKind,
 } from '../src/game/config';
 import { BattleSim, autoDeploy } from '../src/game/battle';
 import { createSite } from '../src/game/sites';
 import { formatClock, formatDuration } from '../src/game/format';
-import { Game } from '../src/game/game';
+import { Game, expIn } from '../src/game/game';
 import { mulberry32 } from '../src/game/rng';
 import type { BuildingData, BuildingType, GameEvent, Vec2 } from '../src/game/types';
 import { createWorld, worldToTile, type World } from '../src/game/world';
@@ -99,6 +103,12 @@ const nearRock = (): number => {
 
 /** Rasterfeld einer Figur */
 const cellAt = (p: Vec2) => worldToTile(p, world.size);
+/**
+ * Stelle einer eingefügten Aufgabe in der heutigen Liste: Spätere Einfügungen an oder vor
+ * dieser Stelle schieben sie nach hinten.
+ */
+const questAt = (ins: { version: number; at: number }): number =>
+  QUEST_INSERTS.filter((o) => o.version > ins.version).reduce((at, o) => (o.at <= at ? at + o.count : at), ins.at);
 /** Steht das Feld direkt neben dem Gebäude (nicht darauf)? */
 const besides = (b: BuildingData, p: Vec2): boolean => {
   const d = BUILDINGS[b.type];
@@ -498,6 +508,29 @@ describe('Markt', () => {
     expect(g.state.res.gold).toBe(5);
   });
 
+  it('der Markt kennt die höchste Menge und handelt sie auf einmal', () => {
+    const g = newGame();
+    expect(g.maxSell('wood')).toBe(0);
+    withMarket(g);
+    const rate = MARKET.sell.wood[0];
+    Object.assign(g.state.res, { wood: 3 * rate + 4, food: 0, gold: 2 });
+    expect(g.maxSell('wood')).toBe(3);
+    expect(g.sell('wood', g.maxSell('wood'))).toBe(true);
+    expect(toasts().at(-1)).toBe(`Verkauft: ${3 * rate} Holz für 3 Gold.`);
+    expect(g.state.res.wood).toBe(4);
+    expect(g.maxSell('wood')).toBe(0);
+    // Kaufen: begrenzt durch Gold …
+    expect(g.maxBuy('food')).toBe(5);
+    // … und durch den Platz im Lager
+    const buy = MARKET.buy.food[0];
+    g.state.res.food = g.capacity('food') - 2 * buy - 1;
+    expect(g.maxBuy('food')).toBe(2);
+    expect(g.sell('wood', g.maxSell('wood') + 1)).toBe(false);
+    expect(g.buy('food', g.maxBuy('food'))).toBe(true);
+    expect(toasts().at(-1)).toBe(`Gekauft: ${2 * buy} Nahrung für 2 Gold.`);
+    expect(g.maxBuy('food')).toBe(0);
+  });
+
   it('eine höhere Stufe hat bessere Kurse', () => {
     const g = newGame();
     const m = withMarket(g);
@@ -567,16 +600,16 @@ describe('Markt', () => {
   });
 
   it('Bäckerei und Schmiede kommen nach Level 5 und 6', () => {
-    const [bak, smith] = QUEST_INSERTS.filter((q) => q.version === 3);
-    expect(QUESTS[bak.at - 1].title).toBe('Erreiche Level 5');
-    expect(QUESTS[bak.at].title).toBe('Baue eine Bäckerei');
-    expect(QUESTS[bak.at + 1].title).toBe('Hole 3 Mal frisches Brot');
-    expect(QUESTS[smith.at - 1].title).toBe('Erreiche Level 6');
-    expect(QUESTS[smith.at].title).toBe('Baue eine Schmiede');
+    const [bak, smith] = QUEST_INSERTS.filter((q) => q.version === 3).map(questAt);
+    expect(QUESTS[bak - 1].title).toBe('Erreiche Level 5');
+    expect(QUESTS[bak].title).toBe('Baue eine Bäckerei');
+    expect(QUESTS[bak + 1].title).toBe('Hole 3 Mal frisches Brot');
+    expect(QUESTS[smith - 1].title).toBe('Erreiche Level 6');
+    expect(QUESTS[smith].title).toBe('Baue eine Schmiede');
   });
 
   it('die Aufgaben zum Markt kommen direkt nach Level 4', () => {
-    const at = QUEST_INSERTS[0].at;
+    const at = questAt(QUEST_INSERTS[0]);
     expect(QUESTS[at - 1].title).toBe('Erreiche Level 4');
     expect(QUESTS[at].title).toBe('Baue einen Markt');
     expect(QUESTS[at + 1].title).toBe('Verdiene 15 Gold');
@@ -1531,7 +1564,8 @@ describe('Kaserne und Soldaten', () => {
     // Er gehört weiter zum Dorf und isst mit
     expect(villagerTotal(g.state)).toBe(total);
     expect(g.foodPerMinute()).toBe(4 * FOOD.perVillagerPerMin);
-    expect(toasts().some((t) => t.startsWith('Ein neuer Krieger ist fertig ausgebildet!'))).toBe(true);
+    // Mit Namen: als „neuer Krieger“ oder „neue Kriegerin“
+    expect(toasts().some((t) => /^\S+ ist als neuer? Krieger(in)? fertig ausgebildet!/.test(t))).toBe(true);
   });
 
   it('mindestens zwei Bewohner arbeiten weiter, die Kaserne hat nur begrenzt Platz', () => {
@@ -1647,11 +1681,15 @@ describe('Kaserne und Soldaten', () => {
     const { k } = army(g);
     train(g, k);
     expect(g.villagers).toHaveLength(3);
+    const { name, f } = g.state.army[0];
     expect(g.dismissSoldier(k.id)).toBe(true);
     expect(g.soldiers).toHaveLength(0);
     expect(g.state.army).toHaveLength(0);
     expect(g.villagers).toHaveLength(4);
-    expect(toasts().at(-1)).toBe('Rekrut entlassen. Er arbeitet wieder als Bewohner für dich.');
+    // Der Name bleibt: Aus dem Rekruten wird wieder ein Helfer mit demselben Namen
+    expect(toasts().at(-1)).toBe(f ? `Rekrutin ${name} entlassen. Sie hilft wieder im Dorf.` : `Rekrut ${name} entlassen. Er hilft wieder im Dorf.`);
+    expect(g.personOf(g.villagers[3])?.name).toBe(name);
+    expect(g.state.people.filter((p) => p.name === name)).toHaveLength(1);
     expect(g.dismissSoldier(k.id)).toBe(false);
   });
 
@@ -1667,7 +1705,7 @@ describe('Kaserne und Soldaten', () => {
     expect(g.dismissSoldier(k.id)).toBe(true);
     expect(g.villagers).toHaveLength(workers);
     expect(g.leavers.length).toBeGreaterThan(0);
-    expect(toasts().at(-1)).toContain('zieht er fort');
+    expect(toasts().at(-1)).toMatch(/zieht (er|sie) fort/);
   });
 
   it('die Kaserne lässt sich erst abreißen, wenn keine Soldaten mehr darin wohnen', () => {
@@ -1722,11 +1760,11 @@ describe('Kaserne und Soldaten', () => {
   });
 
   it('Aufgaben zur Kaserne kommen nach Level 8 und 9; alte Spielstände zeigen weiter richtig', () => {
-    const [barracks, promote] = QUEST_INSERTS.filter((q) => q.version === 4);
-    expect(QUESTS[barracks.at - 1].title).toBe('Erreiche Level 8');
-    expect(QUESTS.slice(barracks.at, barracks.at + 3).map((q) => q.title)).toEqual(['Baue eine Kaserne', 'Bilde 3 Soldaten aus', 'Baue einen Übungsplatz']);
-    expect(QUESTS[promote.at - 1].title).toBe('Erreiche Level 9');
-    expect(QUESTS[promote.at].title).toBe('Befördere einen Rekruten zum Kämpfer');
+    const [barracks, promote] = QUEST_INSERTS.filter((q) => q.version === 4).map(questAt);
+    expect(QUESTS[barracks - 1].title).toBe('Erreiche Level 8');
+    expect(QUESTS.slice(barracks, barracks + 3).map((q) => q.title)).toEqual(['Baue eine Kaserne', 'Bilde 3 Soldaten aus', 'Baue einen Übungsplatz']);
+    expect(QUESTS[promote - 1].title).toBe('Erreiche Level 9');
+    expect(QUESTS[promote].title).toBe('Befördere einen Rekruten zum Kämpfer');
     const load = (quest: number) => {
       const old: any = { ...newGame().state, quest, qv: 3 };
       delete old.army;
@@ -2043,13 +2081,13 @@ describe('Kampf und Bogenschützen', () => {
     expect(g.state.res.gold).toBe(res.gold - TROOPS.bogner.cost.gold!);
     expect(g.state.res.stone).toBe(res.stone);
     expect(k.training?.kind).toBe('bogner');
-    expect(toasts().at(-1)).toMatch(/^Ein Bewohner wird zum Bogenschützen ausgebildet/);
+    expect(toasts().at(-1)).toMatch(/^\S+ wird (zum Bogenschützen|zur Bogenschützin) ausgebildet/);
     k.training!.start -= 1e9;
     run(g, 0.1);
     expect(g.state.army[0].kind).toBe('bogner');
     expect(g.state.stats.archers).toBe(1);
     expect(g.soldiers[0].troop).toBe('bogner');
-    expect(toasts().some((t) => t.startsWith('Ein neuer Bogenschütze ist fertig ausgebildet!'))).toBe(true);
+    expect(toasts().some((t) => /^\S+ ist als (neuer Bogenschütze|neue Bogenschützin) fertig ausgebildet!/.test(t))).toBe(true);
     expect(g.rankCounts('bogner')).toEqual([1, 0, 0]);
     expect(g.rankCounts('krieger')).toEqual([0, 0, 0]);
     expect(rankName('bogner', 1).name).toBe('Schütze');
@@ -2203,7 +2241,7 @@ describe('Kampf und Bogenschützen', () => {
     expect(home.vacant).toBeUndefined();
     expect(g.villagers).toHaveLength(workers + 1);
     expect(villagerTotal(g.state)).toBe(total);
-    expect(toasts()).toContain('Ein neuer Bewohner ist in ein leeres Wohnhaus gezogen.');
+    expect(toasts().some((t) => t.endsWith('ist neu im Dorf und in ein leeres Wohnhaus gezogen.'))).toBe(true);
   });
 
   it('ein laufender Kampf übersteht das Neuladen', () => {
@@ -2245,13 +2283,13 @@ describe('Kampf und Bogenschützen', () => {
   });
 
   it('neue Aufgaben: Bogenschütze, erster Sieg, ein Jarl und fünf Siege', () => {
-    const titles = QUESTS.slice(-4).map((q) => q.title);
+    const titles = QUESTS.slice(-6, -2).map((q) => q.title);
     expect(titles).toEqual(['Bilde einen Bogenschützen aus', 'Gewinne deinen ersten Kampf', 'Besiege einen Jarl', 'Gewinne 5 Kämpfe']);
     const s = newGame().state;
     s.stats.archers = 1;
     s.stats.wins = 5;
     s.stats.jarls = 1;
-    for (const q of QUESTS.slice(-4)) expect(q.progress(s)).toBeGreaterThanOrEqual(q.goal);
+    for (const q of QUESTS.slice(-6, -2)) expect(q.progress(s)).toBeGreaterThanOrEqual(q.goal);
   });
 });
 
@@ -2279,5 +2317,273 @@ describe('Landschaft der Weltkarte', () => {
     expect(segmentDistance(0, 5, -3, 0, 3, 0)).toBe(5);
     expect(segmentDistance(5, 0, -3, 0, 3, 0)).toBe(2);
     expect(segmentDistance(1, 1, 0, 0, 0, 0)).toBeCloseTo(Math.SQRT2);
+  });
+});
+
+describe('Namen und Berufe', () => {
+  /** Zunfthaus und die Arbeitsstätten der Berufe fertig aufstellen; das Holz ist danach leer */
+  function guild(g: Game, ...jobs: JobKind[]): BuildingData {
+    const hall = addDone(g, 'zunfthaus');
+    for (const k of jobs) addDone(g, JOBS[k].work);
+    g.state.res.wood = 0;
+    return hall;
+  }
+  const holder = (g: Game, k: JobKind) => g.villagers.find((v) => v.job === k)!;
+
+  it('jeder Bewohner hat einen eigenen Namen, der beim Neuladen bleibt', () => {
+    const g = newGame();
+    const names = g.villagers.map((v) => g.personOf(v)?.name);
+    expect(names.every((n) => !!n)).toBe(true);
+    expect(new Set(names).size).toBe(names.length);
+    expect(g.state.people).toHaveLength(g.villagers.length);
+    addDone(g, 'haus');
+    expect(g.state.people).toHaveLength(g.villagers.length);
+    const loaded = newGame();
+    expect(loaded.villagers.map((v) => loaded.personOf(v)?.name).sort()).toEqual(g.villagers.map((v) => g.personOf(v)?.name).sort());
+  });
+
+  it('alte Spielstände bekommen Namen, auch für Fortgezogene', () => {
+    const g = newGame();
+    g.state.res.food = 0;
+    run(g, FOOD.leaveAfterMs / 1000 + 1);
+    expect(g.villagers).toHaveLength(3);
+    const old: any = JSON.parse(JSON.stringify(g.state));
+    delete old.people;
+    delete old.stats.jobs;
+    storage.setItem(SAVE_KEY, JSON.stringify(old));
+    const loaded = newGame();
+    expect(loaded.state.people).toHaveLength(4);
+    expect(loaded.state.people.filter((p) => p.away)).toHaveLength(1);
+    expect(loaded.villagers.every((v) => !!loaded.personOf(v))).toBe(true);
+    expect(loaded.state.stats.jobs).toBe(0);
+  });
+
+  it('wer wegen Hunger fortzieht, kommt mit Namen und Beruf zurück', () => {
+    const g = newGame();
+    guild(g, 'holzfaeller');
+    g.assignJob('holzfaeller');
+    const names = new Set(g.state.people.map((p) => p.name));
+    g.state.res.food = 0;
+    run(g, FOOD.leaveAfterMs / 1000 + 1);
+    // Helfer gehen zuerst, wer einen Beruf hat, bleibt
+    expect(g.villagers.filter((v) => v.job)).toHaveLength(1);
+    const gone = g.state.people.find((p) => p.away)!;
+    expect(gone.job).toBeUndefined();
+    expect(toasts().some((t) => t === `${gone.name} hat das Dorf verlassen, weil es nichts zu essen gab.`)).toBe(true);
+    g.state.res.food = 200;
+    run(g, FOOD.returnEveryMs / 1000 + 0.5);
+    expect(toasts()).toContain(`${gone.name} ist ins Dorf zurückgekehrt.`);
+    expect(new Set(g.state.people.map((p) => p.name))).toEqual(names);
+    expect(g.state.people.some((p) => p.away)).toBe(false);
+  });
+
+  it('Berufe gibt es erst mit Zunfthaus und Arbeitsstätte; zwei Helfer bleiben immer', () => {
+    const g = newGame();
+    expect(g.jobBlocker('holzfaeller')?.short).toBe('Kein Zunfthaus');
+    expect(g.assignJob('holzfaeller')).toBe(false);
+    const hall = addDone(g, 'zunfthaus');
+    expect(g.jobBlocker('holzfaeller')?.short).toBe(`Braucht ${BUILDINGS.saege.name}`);
+    expect(g.jobSlots('holzfaeller')).toBe(0);
+    addDone(g, 'saege');
+    expect(g.jobSlots('holzfaeller')).toBe(JOBS.holzfaeller.slots[0]);
+    expect(g.jobBlocker('holzfaeller')).toBeNull();
+    expect(g.assignJob('holzfaeller')).toBe(true);
+    const p = g.state.people.find((q) => q.job === 'holzfaeller')!;
+    expect(toasts().at(-1)).toBe(`${p.name} ist jetzt ${p.f ? 'Holzfällerin' : 'Holzfäller'}.`);
+    expect(g.villagers.find((v) => v.person === p.id)?.job).toBe('holzfaeller');
+    expect(g.state.stats.jobs).toBe(1);
+    expect(g.assignJob('holzfaeller')).toBe(true);
+    expect(g.jobBlocker('holzfaeller')?.short).toBe('Alle Plätze besetzt');
+    addDone(g, 'muehle');
+    expect(g.helpers()).toHaveLength(GUILD.minHelpers);
+    expect(g.jobBlocker('bauer')?.short).toBe('Zu wenig Helfer');
+    expect(g.helperCount()).toBe(GUILD.minHelpers);
+    // Wer am wenigsten kann, wird wieder Helfer; seine Erfahrung bleibt
+    const [best, least] = g.jobHolders('holzfaeller');
+    best.exp = { holzfaeller: 30 };
+    least.exp = { holzfaeller: 10 };
+    expect(g.unassignJob('holzfaeller')).toBe(true);
+    expect(least.job).toBeUndefined();
+    expect(expIn(least, 'holzfaeller')).toBe(10);
+    expect(best.job).toBe('holzfaeller');
+    // Wer schon Erfahrung hat, bekommt den Beruf zuerst wieder
+    expect(g.assignJob('holzfaeller')).toBe(true);
+    expect(least.job).toBe('holzfaeller');
+    // Ohne Zunfthaus gibt es keine Berufe mehr
+    expect(g.demolish(hall.id)).toBe(true);
+    expect(g.state.people.some((q) => q.job)).toBe(false);
+    expect(g.villagers.some((v) => v.job)).toBe(false);
+    expect(toasts().at(-1)).toContain('sind wieder Helfer.');
+  });
+
+  it('Leute mit Beruf arbeiten von selbst, aber mit Pausen', () => {
+    const g = newGame();
+    guild(g, 'holzfaeller');
+    expect(g.assignJob('holzfaeller')).toBe(true);
+    const v = holder(g, 'holzfaeller');
+    const p = g.personOf(v)!;
+    run(g, 1);
+    expect(v.task?.type).toBe('chop');
+    for (let i = 0; i < 120 && !expIn(p, 'holzfaeller'); i++) run(g, 0.5);
+    expect(expIn(p, 'holzfaeller')).toBe(JOBS.holzfaeller.exp);
+    expect(g.state.res.wood).toBeGreaterThan(0);
+    // Jetzt eine Pause
+    expect(v.task).toBeNull();
+    run(g, JOB_RANKS[0].restMs / 1000 - 2);
+    expect(v.task).toBeNull();
+    expect(g.figureInfo(v.id)?.doing).toMatch(/macht eine Pause|ist zu Hause|geht nach Hause/);
+    run(g, 3);
+    expect(v.task?.type).toBe('chop');
+    // Antippen schickt einen Helfer, nicht den Holzfäller
+    const busy = new Set(g.villagers.filter((w) => w.task).map((w) => w.id));
+    const tree = world.trees.findIndex((t, i) => g.treeAlive(i) && !g.isTreeBusy(i) && Math.hypot(t.x - 14, t.z - 14) < 8);
+    expect(g.tapTree(tree)).toBe(true);
+    const sent = g.villagers.find((w) => w.task && !busy.has(w.id))!;
+    expect(sent.job).toBeUndefined();
+  });
+
+  it('ein voller Holzvorrat ohne Markt lässt die Holzfäller ruhen', () => {
+    const g = newGame();
+    guild(g, 'holzfaeller');
+    g.state.res.wood = g.capacity('wood');
+    g.assignJob('holzfaeller');
+    run(g, 3);
+    expect(holder(g, 'holzfaeller').task).toBeNull();
+    expect(g.figureInfo(holder(g, 'holzfaeller').id)?.doing).toMatch(/sucht Arbeit|ist zu Hause|geht nach Hause/);
+  });
+
+  it('Bauern ernten reife Felder, Steinhauer bauen Stein ab', () => {
+    const g = newGame();
+    addDone(g, 'haus');
+    guild(g, 'bauer', 'steinhauer');
+    g.state.res.food = 0;
+    g.state.res.stone = 0;
+    expect(g.assignJob('bauer')).toBe(true);
+    expect(g.assignJob('steinhauer')).toBe(true);
+    const field = g.state.buildings.find((b) => b.type === 'feld' && b.done)!;
+    expect(field).toBeDefined();
+    field.planted = clock - 1e9;
+    run(g, 1);
+    expect(holder(g, 'bauer').task).toEqual({ type: 'harvest', building: field.id });
+    expect(holder(g, 'steinhauer').task?.type).toBe('mine');
+    run(g, 60);
+    expect(g.state.res.food).toBeGreaterThan(0);
+    expect(g.state.res.stone).toBeGreaterThan(0);
+  });
+
+  it('Erfahrung bringt langsam die nächste Stufe, ein besseres Zunfthaus lehrt schneller', () => {
+    const g = newGame();
+    const hall = guild(g, 'holzfaeller');
+    g.assignJob('holzfaeller');
+    const v = holder(g, 'holzfaeller');
+    const p = g.personOf(v)!;
+    expect(g.worksToNextRank(p)).toBe(JOB_RANKS[1].exp / JOBS.holzfaeller.exp);
+    hall.level = 2;
+    expect(g.worksToNextRank(p)).toBe(Math.ceil(JOB_RANKS[1].exp / (JOBS.holzfaeller.exp * GUILD.learn[1])));
+    hall.level = 1;
+    // Stufen werden schneller, aber nicht viel
+    for (let i = 1; i < JOB_RANKS.length; i++) {
+      expect(JOB_RANKS[i].exp).toBeGreaterThan(JOB_RANKS[i - 1].exp);
+      expect(JOB_RANKS[i].work).toBeLessThan(JOB_RANKS[i - 1].work);
+      expect(JOB_RANKS[i].restMs).toBeLessThan(JOB_RANKS[i - 1].restMs);
+    }
+    const chop = g.workDurationMs({ type: 'chop', tree: 0 });
+    p.exp = { holzfaeller: JOB_RANKS[1].exp - JOBS.holzfaeller.exp };
+    v.jobRank = g.jobRank(p);
+    expect(g.workDurationMs({ type: 'chop', tree: 0 }, v)).toBeCloseTo(chop);
+    for (let i = 0; i < 120 && g.jobRank(p) === 0; i++) run(g, 0.5);
+    expect(g.jobRank(p)).toBe(1);
+    expect(v.jobRank).toBe(1);
+    expect(g.state.stats.promoted).toBe(1);
+    expect(events.some((e) => e.type === 'villagerChanged' && e.promoted && e.villager === v)).toBe(true);
+    expect(toasts().at(-1)).toBe(`${p.name} ist jetzt ${p.f ? 'Gesellin (Holzfällerin)' : 'Geselle (Holzfäller)'} und arbeitet jetzt etwas schneller.`);
+    expect(g.workDurationMs({ type: 'chop', tree: 0 }, v)).toBeCloseTo(chop * JOB_RANKS[1].work);
+    expect(v.restUntil).toBeGreaterThan(clock + JOB_RANKS[1].restMs - 1000);
+    // Die Erfahrung bleibt beim Neuladen
+    const loaded = newGame();
+    const q = loaded.state.people.find((x) => x.id === p.id)!;
+    expect(q.job).toBe('holzfaeller');
+    expect(loaded.jobRank(q)).toBe(1);
+    expect(loaded.villagers.find((w) => w.person === p.id)?.jobRank).toBe(1);
+  });
+
+  it('wird die Arbeitsstätte abgerissen, werden die Leute wieder Helfer', () => {
+    const g = newGame();
+    guild(g, 'holzfaeller');
+    g.assignJob('holzfaeller');
+    const p = g.state.people.find((q) => q.job)!;
+    expect(g.demolish(byType(g, 'saege').id)).toBe(true);
+    expect(p.job).toBeUndefined();
+    expect(toasts().at(-1)).toContain(`${p.name} ist wieder ${p.f ? 'Helferin' : 'Helfer'}.`);
+    expect(g.villagers.some((v) => v.job)).toBe(false);
+  });
+
+  it('ein Soldat nimmt seinen Namen mit in die Kaserne und wieder heraus', () => {
+    const g = newGame();
+    const k = addDone(g, 'kaserne');
+    const before = g.state.people.map((p) => p.name);
+    expect(g.trainSoldier(k.id)).toBe(true);
+    const who = k.training!.who!;
+    expect(before).toContain(who.name);
+    expect(g.state.people.map((p) => p.name)).not.toContain(who.name);
+    expect(toasts().at(-1)).toMatch(new RegExp(`^${who.name} wird (zum Krieger|zur Kriegerin) ausgebildet`));
+    // Übersteht das Neuladen während der Ausbildung; ein Soldat aus einem älteren Spielstand
+    // ohne Namen bekommt dabei einen, der im Dorf noch frei ist
+    g.state.army.push({ id: 999, house: 0, drills: 0, kind: 'bogner' });
+    g.save();
+    const loaded = newGame();
+    const old = loaded.state.army.find((a) => a.id === 999)!;
+    expect(old.name).toBeTruthy();
+    expect(loaded.state.people.map((p) => p.name)).not.toContain(old.name);
+    expect(old.name).not.toBe(who.name);
+    const k2 = byType(loaded, 'kaserne');
+    expect(k2.training?.who).toEqual(who);
+    k2.training!.start -= 1e9;
+    run(loaded, 0.1);
+    const sol = loaded.state.army.find((a) => a.id !== 999)!;
+    expect(sol.name).toBe(who.name);
+    const fig = loaded.soldiers.find((v) => v.soldier === sol.id)!;
+    expect(loaded.figureInfo(fig.id)).toMatchObject({ name: who.name, title: who.f ? 'Kriegerin · Rekrutin' : 'Krieger · Rekrut' });
+    expect(loaded.figureInfo(fig.id)?.progress?.text).toBe(`Noch ${RANKS[1].drills} Übungen bis ${who.f ? 'Kämpferin' : 'Kämpfer'}`);
+  });
+
+  it('beim Antippen zeigt jede Figur Namen, Beruf und Stufe', () => {
+    const g = newGame();
+    guild(g, 'holzfaeller');
+    const helper = g.villagers[0];
+    const p0 = g.personOf(helper)!;
+    expect(g.figureInfo(helper.id)).toMatchObject({ name: p0.name, title: p0.f ? 'Helferin' : 'Helfer' });
+    expect(g.figureInfo(helper.id)?.progress).toBeUndefined();
+    g.assignJob('holzfaeller');
+    const v = holder(g, 'holzfaeller');
+    const p = g.personOf(v)!;
+    const info = g.figureInfo(v.id)!;
+    expect(info.title).toBe(p.f ? 'Holzfällerin · Lehrling' : 'Holzfäller · Lehrling');
+    expect(info.progress).toEqual({ value: 0, text: `Noch ${JOB_RANKS[1].exp} Arbeiten bis ${p.f ? 'Gesellin' : 'Geselle'}` });
+    p.exp = { holzfaeller: JOB_RANKS[2].exp };
+    expect(g.figureInfo(v.id)?.title).toBe(p.f ? 'Holzfällerin · Meisterin' : 'Holzfäller · Meister');
+    expect(g.figureInfo(v.id)?.progress?.text).toBe('Hat ausgelernt');
+    run(g, 1);
+    expect(g.figureInfo(v.id)?.doing).toMatch(/Holz hacken|hackt Holz/);
+    expect(g.figureInfo(g.builders[0].id)).toMatchObject({ name: 'Gernot', title: 'Baumeister' });
+    expect(g.figureInfo(-5)).toBeNull();
+  });
+
+  it('Spielstände aus Version 0.0.11 zeigen auf die richtige Aufgabe', () => {
+    const ins = QUEST_INSERTS.find((q) => q.version === 5)!;
+    expect(QUESTS[ins.at - 1].title).toBe('Baue eine Mühle');
+    expect(QUESTS.slice(ins.at, ins.at + 2).map((q) => q.title)).toEqual(['Baue ein Zunfthaus', 'Gib einem Bewohner einen Beruf']);
+    const load = (quest: number) => {
+      const old: any = { ...newGame().state, quest, qv: 4 };
+      delete old.people;
+      storage.setItem(SAVE_KEY, JSON.stringify(old));
+      return newGame().currentQuest()?.title;
+    };
+    const after = QUESTS[ins.at + ins.count].title;
+    expect(load(ins.at - 1)).toBe('Baue eine Mühle');
+    expect(load(ins.at)).toBe('Baue ein Zunfthaus');
+    expect(load(ins.at + 1)).toBe(QUESTS[ins.at + ins.count + 1].title);
+    expect(after).toBe('Werte ein Feld auf Stufe 2 auf');
+    expect(QUESTS.slice(-2).map((q) => q.title)).toEqual(['Habe 4 Bewohner mit Beruf', 'Ein Lehrling wird Geselle']);
   });
 });

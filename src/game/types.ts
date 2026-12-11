@@ -1,4 +1,4 @@
-import type { TroopKind } from './config';
+import type { JobKind, TroopKind } from './config';
 
 /** Rohstoffe, die der Spieler sammelt */
 export type ResKey = 'wood' | 'food' | 'stone' | 'gold';
@@ -7,7 +7,7 @@ export type Cost = Partial<Resources>;
 /** Waren, die man am Markt gegen Gold handeln kann */
 export type TradeKey = Exclude<ResKey, 'gold'>;
 
-export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'markt' | 'baeckerei' | 'schmiede' | 'kaserne' | 'uebungsplatz';
+export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'zunfthaus' | 'markt' | 'baeckerei' | 'schmiede' | 'kaserne' | 'uebungsplatz';
 
 /** Punkt auf dem Boden (Welt-Koordinaten, 1 Einheit = 1 Feld) */
 export interface Vec2 {
@@ -43,12 +43,31 @@ export interface BuildingData {
   away?: number;
   /** Nur Wohnhäuser: so viele Plätze sind frei, weil ihr Soldat im Kampf gefallen ist */
   vacant?: number;
-  /** Nur Kaserne: laufende Ausbildung eines Bewohners aus diesem Wohnhaus */
-  training?: { start: number; house: number; kind: TroopKind };
+  /** Nur Kaserne: laufende Ausbildung eines Bewohners aus diesem Wohnhaus (mit seinem Namen) */
+  training?: { start: number; house: number; kind: TroopKind; who?: Identity };
+}
+
+/** Name eines Bewohners; f = Frau (für Bezeichnungen wie „Bäckerin“) */
+export interface Identity {
+  name: string;
+  f?: boolean;
+  /** Erfahrung je Beruf; sie bleibt, auch wenn er den Beruf wechselt oder Soldat wird */
+  exp?: Partial<Record<JobKind, number>>;
+}
+
+/** Ein Bewohner eines Wohnhauses. Gespeichert, damit Name, Beruf und Erfahrung bleiben. */
+export interface PersonData extends Identity {
+  id: number;
+  /** Wohnhaus */
+  house: number;
+  /** Beruf; fehlt = Helfer, der macht, was du antippst */
+  job?: JobKind;
+  /** Wegen Hunger fortgezogen; kommt zurück, sobald wieder Nahrung da ist */
+  away?: boolean;
 }
 
 /** Ein Soldat. Gespeichert, weil er mit jeder Übung besser wird. */
-export interface SoldierData {
+export interface SoldierData extends Partial<Identity> {
   id: number;
   /** Wohnhaus, aus dem er kommt; wird er entlassen, kehrt er dorthin zurück */
   house: number;
@@ -131,6 +150,10 @@ export interface Stats {
   fallen: number;
   /** Ausgebildete Bogenschützen */
   archers: number;
+  /** Vergebene Berufe (zählt jedes Mal, wenn jemand einen Beruf bekommt) */
+  jobs: number;
+  /** Beförderungen im Beruf (zum Gesellen oder Meister) */
+  promoted: number;
   /** Besiegte Dörfer (Völker mit Jarl) */
   jarls: number;
   built: Partial<Record<BuildingType, number>>;
@@ -185,6 +208,8 @@ export interface GameState {
   buildings: BuildingData[];
   /** Soldaten der Kaserne */
   army: SoldierData[];
+  /** Alle Bewohner der Wohnhäuser mit Namen und Beruf (ohne Soldaten) */
+  people: PersonData[];
   /** Weltkarte: erkundete Gebiete, entdeckte Orte und der Kundschafter */
   map: MapState;
   /** Der laufende Kampf, oder null */
@@ -231,8 +256,13 @@ export interface Villager {
   rank?: number;
   /** Nur Soldaten: Krieger oder Bogenschütze */
   troop?: TroopKind;
-  /** Nur Soldaten: Pause nach einer Übung bis zu diesem Zeitpunkt */
+  /** Soldaten und Berufstätige: Pause nach einer Übung oder Arbeit bis zu diesem Zeitpunkt */
   restUntil?: number;
+  /** Bewohner: Id in state.people */
+  person?: number;
+  /** Bewohner mit Beruf: welcher und die Stufe darin (Index in JOB_RANKS), für die Grafik */
+  job?: JobKind;
+  jobRank?: number;
   /** Id des Wohnhauses (Baumeister wohnen am Lager, hier 0; Soldaten in der Kaserne) */
   house: number;
   /** Kleine Verschiebung, damit nicht alle Bewohner auf demselben Punkt stehen */
@@ -272,6 +302,8 @@ export type GameEvent =
   | { type: 'villagerRemoved'; id: number }
   /** Ein Soldat hat einen höheren Rang erreicht */
   | { type: 'soldierPromoted'; villager: Villager }
+  /** Ein Bewohner hat einen Beruf bekommen, abgegeben oder ist im Beruf aufgestiegen */
+  | { type: 'villagerChanged'; villager: Villager; promoted?: boolean }
   /** Auf der Weltkarte wurde ein Ort entdeckt */
   | { type: 'placeFound'; id: string }
   /** Der Kundschafter ist aufgebrochen oder zurückgekehrt */

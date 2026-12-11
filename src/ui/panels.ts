@@ -2,11 +2,33 @@
  * Fenster und Leisten: Baumenü, Gebäude-Fenster mit Aufwertung, Menü,
  * Level-Aufstieg und die Leiste für den Bau- oder Wegemodus.
  */
-import { BAKERY, BUILDINGS, BUILD_ORDER, FOOD, RANKS, RES_NAMES, TRADE_GOODS, TROOPS, TROOP_ORDER, effectText, limitFor, maxLevelOf, placeById, rankName, type TroopKind } from '../game/config';
+import {
+  BAKERY,
+  BUILDINGS,
+  BUILD_ORDER,
+  FOOD,
+  GUILD,
+  JOBS,
+  JOB_ORDER,
+  JOB_RANKS,
+  RANKS,
+  RES_NAMES,
+  TRADE_GOODS,
+  TROOPS,
+  TROOP_ORDER,
+  effectText,
+  limitFor,
+  maxLevelOf,
+  placeById,
+  rankName,
+  titleFor,
+  type JobKind,
+  type TroopKind,
+} from '../game/config';
 import { formatClock, formatDuration } from '../game/format';
 import type { Game } from '../game/game';
-import type { BuildingType, Cost, ResKey, TradeKey } from '../game/types';
-import { byId } from './dom';
+import type { BuildingType, Cost, PersonData, ResKey, TradeKey } from '../game/types';
+import { byId, morph } from './dom';
 import { buildingIcon, icon } from './icons';
 
 const costText = (c: Cost) =>
@@ -86,7 +108,7 @@ const progressBar = (p: number) => `<div class="pbar"><i style="width:${Math.rou
 type TradeSide = 'sell' | 'buy';
 /** So lange nach dem Öffnen reagieren die Knöpfe im Gebäude-Fenster noch nicht (gegen versehentliches Tippen) */
 const OPEN_GUARD_MS = 350;
-/** So lange gedrückt halten, bis der Markt immer weiter handelt */
+/** So lange einen Pfeil gedrückt halten, bis die Menge von selbst weiterzählt */
 const HOLD_DELAY_MS = 400;
 /** Abstand der ersten Wiederholung; danach wird es schneller */
 const HOLD_REPEAT_MS = 160;
@@ -105,8 +127,10 @@ export class InfoPanel {
   private armTimer = 0;
   /** Zeitpunkt des Öffnens */
   private openedAt = 0;
-  /** Gerade gedrückter Handelsknopf */
-  private hold: { side: TradeSide; k: TradeKey; pointerId: number; timer: number; repeated: boolean } | null = null;
+  /** Markt: gewählter Handel, die Menge in Losen (je 1 Gold); erst „Verkaufen“/„Kaufen“ handelt */
+  private deal: { side: TradeSide; k: TradeKey; lots: number } | null = null;
+  /** Gerade gedrückter Pfeil (−1 weniger, +1 mehr) */
+  private hold: { step: number; pointerId: number; timer: number; repeated: boolean } | null = null;
 
   constructor(
     private readonly game: Game,
@@ -117,11 +141,11 @@ export class InfoPanel {
       this.endHold(undefined, false);
       onClose();
     });
-    // Handeln: Der Knopf wird beim Neuzeichnen ersetzt, deshalb zählt das Loslassen überall
+    // Pfeile am Markt: Der Knopf wird beim Neuzeichnen ersetzt, deshalb zählt das Loslassen überall
     this.body.addEventListener('pointerdown', (e) => {
-      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-trade]');
+      const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-step]');
       if (!btn || btn.disabled || e.button > 0 || this.justOpened()) return;
-      this.startHold(btn.dataset.trade as TradeSide, btn.dataset.k as TradeKey, e.pointerId);
+      this.startHold(Number(btn.dataset.step), e.pointerId);
     });
     window.addEventListener('pointerup', (e) => this.endHold(e.pointerId, true));
     window.addEventListener('pointercancel', (e) => this.endHold(e.pointerId, false));
@@ -129,10 +153,21 @@ export class InfoPanel {
     this.body.addEventListener('click', (e) => {
       if (this.justOpened()) return;
       const target = e.target as HTMLElement;
-      const tradeBtn = target.closest<HTMLButtonElement>('[data-trade]');
-      if (tradeBtn) {
+      const stepBtn = target.closest<HTMLButtonElement>('[data-step]');
+      const dealBtn = target.closest<HTMLButtonElement>('[data-deal]');
+      if (stepBtn) {
         // Mit der Tastatur (Enter, Leertaste) gibt es kein Drücken und Loslassen
-        if (e.detail === 0) this.trade(tradeBtn.dataset.trade as TradeSide, tradeBtn.dataset.k as TradeKey);
+        if (e.detail === 0) this.step(Number(stepBtn.dataset.step));
+      } else if (dealBtn) {
+        this.deal = { side: dealBtn.dataset.deal as TradeSide, k: dealBtn.dataset.k as TradeKey, lots: 1 };
+        this.render();
+        // Fokus auf die Menge, nicht auf „Verkaufen“: Zweimal Enter soll nicht gleich handeln
+        this.focusStepper();
+      } else if (target.closest('#dealOk')) {
+        this.confirmDeal();
+      } else if (target.closest('#dealBack')) {
+        this.deal = null;
+        this.render();
       } else if (target.closest('#upBtn')) {
         this.game.upgradeBuilding(this.id);
         this.render();
@@ -150,6 +185,12 @@ export class InfoPanel {
         this.render();
       } else if (target.closest('#dismissBtn')) {
         this.dismiss();
+      } else if (target.closest('[data-job]')) {
+        this.game.assignJob(target.closest<HTMLElement>('[data-job]')?.dataset.job as JobKind);
+        this.render();
+      } else if (target.closest('[data-unjob]')) {
+        this.game.unassignJob(target.closest<HTMLElement>('[data-unjob]')?.dataset.unjob as JobKind);
+        this.render();
       }
     });
   }
@@ -171,6 +212,7 @@ export class InfoPanel {
   open(id: number): void {
     this.id = id;
     this.openedAt = performance.now();
+    this.deal = null;
     this.disarm();
     this.key = '';
     this.render();
@@ -182,6 +224,7 @@ export class InfoPanel {
     if (this.sheet.hidden) return;
     this.disarm();
     this.endHold(undefined, false);
+    this.deal = null;
     this.sheet.hidden = true;
     this.onClose();
   }
@@ -229,21 +272,53 @@ export class InfoPanel {
     this.key = '';
   }
 
-  /** Einmal handeln; false, wenn es gerade nicht geht */
-  private trade(side: TradeSide, k: TradeKey): boolean {
-    const g = this.game;
-    const ok = side === 'sell' ? g.canSell(k) && g.sell(k) : g.canBuy(k) && g.buy(k);
-    if (ok) this.render();
-    return ok;
+  /** Tastatur-Fokus auf einen Pfeil, der noch geht (sonst auf „Zurück“) */
+  private focusStepper(): void {
+    const q = (sel: string) => this.body.querySelector<HTMLButtonElement>(sel);
+    const ok = (b: HTMLButtonElement | null) => (b && !b.disabled ? b : null);
+    (ok(q('#dealMore')) ?? ok(q('#dealLess')) ?? q('#dealBack'))?.focus();
   }
 
-  private startHold(side: TradeSide, k: TradeKey, pointerId: number): void {
+  /** Höchste Menge (in Losen) für den gewählten Handel */
+  private dealMax(): number {
+    const d = this.deal;
+    if (!d) return 0;
+    return d.side === 'sell' ? this.game.maxSell(d.k) : this.game.maxBuy(d.k);
+  }
+
+  /** Menge des Handels, passend zu dem, was gerade im Lager ist (mindestens 1) */
+  private dealLots(): number {
+    return this.deal ? Math.max(1, Math.min(this.deal.lots, this.dealMax())) : 0;
+  }
+
+  /** Pfeil: Menge um ein Los ändern; false, wenn es nicht weitergeht */
+  private step(dir: number): boolean {
+    const d = this.deal;
+    if (!d) return false;
+    const lots = Math.max(1, Math.min(this.dealLots() + dir, this.dealMax()));
+    if (lots === this.dealLots()) return false;
+    d.lots = lots;
+    this.render();
+    return true;
+  }
+
+  /** „Verkaufen“ oder „Kaufen“: Erst jetzt wird gehandelt */
+  private confirmDeal(): void {
+    const d = this.deal;
+    if (!d) return;
+    const lots = this.dealLots();
+    const ok = d.side === 'sell' ? this.game.sell(d.k, lots) : this.game.buy(d.k, lots);
+    if (ok) this.deal = null;
+    this.render();
+  }
+
+  private startHold(step: number, pointerId: number): void {
     this.endHold(undefined, false);
-    const h = { side, k, pointerId, timer: 0, repeated: false };
+    const h = { step, pointerId, timer: 0, repeated: false };
     let delay = HOLD_REPEAT_MS;
     const tick = () => {
       if (this.hold !== h) return;
-      if (!this.trade(side, k)) return this.endHold(undefined, false);
+      if (!this.step(step)) return this.endHold(undefined, false);
       h.repeated = true;
       delay = Math.max(40, delay * 0.85);
       h.timer = window.setTimeout(tick, delay);
@@ -253,24 +328,25 @@ export class InfoPanel {
     this.markHeld();
   }
 
-  /** Loslassen: Ein kurzes Tippen handelt einmal, nach dem Gedrückthalten nicht noch einmal */
+  /** Loslassen: Ein kurzes Tippen zählt einmal, nach dem Gedrückthalten nicht noch einmal */
   private endHold(pointerId: number | undefined, release: boolean): void {
     const h = this.hold;
     if (!h || (pointerId !== undefined && pointerId !== h.pointerId)) return;
     window.clearTimeout(h.timer);
     this.hold = null;
-    if (release && !h.repeated) this.trade(h.side, h.k);
+    if (release && !h.repeated) this.step(h.step);
     this.markHeld();
   }
 
   private markHeld(): void {
-    for (const btn of this.body.querySelectorAll<HTMLButtonElement>('[data-trade]')) {
-      btn.classList.toggle('held', !!this.hold && btn.dataset.trade === this.hold.side && btn.dataset.k === this.hold.k);
+    for (const btn of this.body.querySelectorAll<HTMLButtonElement>('[data-step]')) {
+      btn.classList.toggle('held', !!this.hold && Number(btn.dataset.step) === this.hold.step);
     }
   }
 
-  /** Handelsknöpfe des Marktes: links verkaufen, rechts kaufen */
+  /** Markt: links verkaufen, rechts kaufen. Ein Tippen wählt den Handel, die Menge folgt danach */
   private tradeHtml(): string {
+    if (this.deal) return this.dealHtml();
     const g = this.game;
     const s = g.state;
     const coin = icon('gold', GOLD_COLOR, undefined, 16);
@@ -281,13 +357,50 @@ export class InfoPanel {
       const name = RES_NAMES[k];
       return (
         `<span class="tname">${ware}<span><b>${name}</b><small>${s.res[k]} / ${g.capacity(k)}</small></span></span>` +
-        `<button type="button" class="btn tbtn" data-trade="sell" data-k="${k}" ${g.canSell(k) ? '' : 'disabled'} aria-label="${sell} ${name} für 1 Gold verkaufen">${sell}${ware}→ 1${coin}</button>` +
-        `<button type="button" class="btn tbtn" data-trade="buy" data-k="${k}" ${g.canBuy(k) ? '' : 'disabled'} aria-label="1 Gold für ${buy} ${name} ausgeben">1${coin}→ ${buy}${ware}</button>`
+        `<button type="button" class="btn tbtn" data-deal="sell" data-k="${k}" ${g.canSell(k) ? '' : 'disabled'} aria-label="${name} verkaufen: ${sell} ${name} für 1 Gold">${sell}${ware}→ 1${coin}</button>` +
+        `<button type="button" class="btn tbtn" data-deal="buy" data-k="${k}" ${g.canBuy(k) ? '' : 'disabled'} aria-label="${name} kaufen: 1 Gold für ${buy} ${name}">1${coin}→ ${buy}${ware}</button>`
       );
     }).join('');
     return (
       `<div class="trade"><small>Ware</small><small>Verkaufen</small><small>Kaufen</small>${rows}</div>` +
-      `<p class="muted">Du hast ${s.res.gold} Gold. Gedrückt halten, um mehrmals zu handeln. Ist das Lager voll, verkauft der Markt den Überschuss von selbst.</p>`
+      `<p class="muted">Du hast ${s.res.gold} Gold. Tippe auf einen Preis, dann wählst du die Menge und bestätigst. Ist das Lager voll, verkauft der Markt den Überschuss von selbst.</p>`
+    );
+  }
+
+  /** Gewählter Handel: Pfeile für die Menge, dann bestätigen */
+  private dealHtml(): string {
+    const d = this.deal;
+    if (!d) return '';
+    const g = this.game;
+    const s = g.state;
+    const sell = d.side === 'sell';
+    const name = RES_NAMES[d.k];
+    const max = this.dealMax();
+    const lots = this.dealLots();
+    const goods = lots * g.rate(d.k, d.side);
+    const ware = `<span class="amt"><b>${goods}</b>${icon(d.k, 'currentColor', undefined, 20)}<small>${name}</small></span>`;
+    const gold = `<span class="amt"><b>${lots}</b>${icon('gold', GOLD_COLOR, undefined, 20)}<small>Gold</small></span>`;
+    const have = sell ? `Du hast ${s.res[d.k]} ${name}.` : `Du hast ${s.res.gold} Gold, im Lager ${s.res[d.k]} / ${g.capacity(d.k)} ${name}.`;
+    const note = max
+      ? `${have} Höchstens ${sell ? `${max} Gold` : `${max * g.rate(d.k, 'buy')} ${name}`}. Gedrückt halten zählt schneller.`
+      : sell
+        ? `Dafür hast du nicht mehr genug ${name}.`
+        : s.res.gold < 1
+          ? 'Dafür hast du nicht mehr genug Gold.'
+          : `Dafür ist im Lager kein Platz mehr (${name}).`;
+    const verb = sell ? 'Verkaufen' : 'Kaufen';
+    return (
+      `<div class="deal" role="group" aria-label="${name} ${verb.toLowerCase()}">` +
+      `<div class="deal-h"><b>${name} ${verb.toLowerCase()}</b><small>Preis: ${sell ? `${g.rate(d.k, 'sell')} ${name} → 1 Gold` : `1 Gold → ${g.rate(d.k, 'buy')} ${name}`}</small></div>` +
+      `<div class="stepper">` +
+      `<button type="button" class="btn step" id="dealLess" data-step="-1" aria-label="Weniger" ${lots <= 1 ? 'disabled' : ''}>${icon('left', 'currentColor', undefined, 22)}</button>` +
+      `<div class="give" aria-live="polite">${sell ? ware : gold}<span class="to">→</span>${sell ? gold : ware}</div>` +
+      `<button type="button" class="btn step" id="dealMore" data-step="1" aria-label="Mehr" ${lots >= max ? 'disabled' : ''}>${icon('right', 'currentColor', undefined, 22)}</button>` +
+      `</div>` +
+      `<p class="muted">${note}</p>` +
+      `<div class="two"><button type="button" class="btn" id="dealBack">Zurück</button>` +
+      `<button type="button" class="btn gold" id="dealOk" ${max ? '' : 'disabled'}>${icon('check', '#2B1D12')}${verb}</button></div>` +
+      `</div>`
     );
   }
 
@@ -355,6 +468,59 @@ export class InfoPanel {
     return out.join('');
   }
 
+  /** Name mit Stufe im Beruf, z. B. „Grete · Gesellin“ */
+  private personText(p: PersonData, k: JobKind): string {
+    const g = this.game;
+    const r = g.jobRank(p, k);
+    const left = g.worksToNextRank(p, k);
+    const next = JOB_RANKS[r + 1];
+    const hint = next && left !== null ? `<small>noch ${left} ${left === 1 ? 'Arbeit' : 'Arbeiten'} bis ${titleFor(next.name, p.f)}</small>` : '<small>hat ausgelernt</small>';
+    return `<li><b>${p.name}</b> · ${titleFor(JOB_RANKS[r].name, p.f)}${hint}</li>`;
+  }
+
+  /** Zunfthaus: Für jeden Beruf die Plätze, wer ihn hat, und Knöpfe zum Vergeben */
+  private guildHtml(): string {
+    const g = this.game;
+    const helpers = g.helpers().length;
+    const working = g.state.people.filter((p) => p.job && !p.away).length;
+    const cards = JOB_ORDER.map((k) => {
+      const def = JOBS[k];
+      const slots = g.jobSlots(k);
+      const holders = g.jobHolders(k);
+      const blocker = g.jobBlocker(k);
+      const list = holders.length ? holders.map((p) => this.personText(p, k)).join('') : '<li class="none">Noch niemand</li>';
+      const why = blocker && blocker.short !== 'Alle Plätze besetzt' && blocker.short !== 'Zu wenig Helfer' ? `<small class="why">${blocker.long}</small>` : '';
+      return (
+        `<div class="job">` +
+        `<div class="job-h"><i class="jd ${k}"></i><b>${def.name}</b></div>` +
+        `<p>${def.text}</p>` +
+        `<ul class="who">${list}</ul>${why}` +
+        `<div class="jobctl">` +
+        `<button type="button" class="btn jbtn" data-unjob="${k}" aria-label="Einen ${def.name} wieder zum Helfer machen" ${holders.length ? '' : 'disabled'}>−</button>` +
+        `<span class="slots" title="Plätze für ${def.plural}"><b>${holders.length} / ${slots}</b><small>Plätze</small></span>` +
+        `<button type="button" class="btn jbtn gold" data-job="${k}" aria-label="Einem Helfer den Beruf ${def.name} geben" ${blocker ? `disabled title="${blocker.long}"` : ''}>+</button>` +
+        `</div></div>`
+      );
+    }).join('');
+    const few = helpers <= GUILD.minHelpers;
+    return (
+      `<div class="stat">${icon('people', '#5C4632')} ${helpers} Helfer · ${working} mit Beruf${few ? ` · ${GUILD.minHelpers} Helfer bleiben immer` : ''}</div>` +
+      `<div class="jobs">${cards}</div>` +
+      (few && working < g.state.people.length ? `<p class="muted">Mindestens ${GUILD.minHelpers} Bewohner bleiben Helfer, die machen, was du antippst. Für mehr Berufe brauchst du mehr Wohnhäuser.</p>` : '') +
+      `<p class="muted">Wer einen Beruf hat, arbeitet von selbst und macht nach jeder Arbeit eine Pause. Mit der Zeit wird aus dem Lehrling ein Geselle und dann ein Meister: Die Arbeit geht etwas schneller, die Pausen werden kürzer. Tippe auf einen Bewohner, um seinen Namen und Beruf zu sehen.</p>`
+    );
+  }
+
+  /** Arbeitsstätte (Sägewerk, Mühle …): Wer hier seinen Beruf hat */
+  private workplaceHtml(k: JobKind): string {
+    const g = this.game;
+    const def = JOBS[k];
+    const holders = g.jobHolders(k);
+    if (!g.guildHall()) return `<div class="stat">Baue ein Zunfthaus, dann können hier ${def.plural} von selbst arbeiten.</div>`;
+    if (!holders.length) return `<div class="stat">Hier arbeitet noch niemand. Im Zunfthaus gibst du einem Helfer den Beruf ${def.name}.</div>`;
+    return `<div class="stat">${holders.length === 1 ? 'Hier arbeitet' : 'Hier arbeiten'} (${holders.length} von ${g.jobSlots(k)}):</div><ul class="who">${holders.map((p) => this.personText(p, k)).join('')}</ul>`;
+  }
+
   /** Übungsplatz: wer gerade übt */
   private yardHtml(): string {
     const g = this.game;
@@ -397,7 +563,7 @@ export class InfoPanel {
     const d = BUILDINGS[b.type];
     const s = g.state;
     const sec = (ms: number) => Math.ceil(ms / 1000);
-    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), s.army.length, g.armyPower(), g.rankCounts('bogner').join('-'), s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel()].join();
+    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), s.army.length, g.armyPower(), g.rankCounts('bogner').join('-'), s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : '', JSON.stringify(s.people), g.learnFactor()].join();
     if (key === this.key) return;
     this.key = key;
 
@@ -439,6 +605,9 @@ export class InfoPanel {
       parts.push(`<div class="stat">${text}</div>`);
     }
     if (b.type === 'markt' && b.done) parts.push(this.tradeHtml());
+    if (b.type === 'zunfthaus' && b.done) parts.push(this.guildHtml());
+    const job = JOB_ORDER.find((k) => JOBS[k].work === b.type);
+    if (job && b.done) parts.push(this.workplaceHtml(job));
     if (b.type === 'kaserne' && b.done) parts.push(this.barracksHtml());
     if (b.type === 'uebungsplatz' && b.done) parts.push(this.yardHtml());
     if (b.type === 'lager') {
@@ -462,7 +631,12 @@ export class InfoPanel {
         `<button type="button" class="btn" id="rotBtn">${icon('rotate', '#2B1D12')}Drehen</button></div>`,
     );
     parts.push(this.demolishHtml());
-    this.body.innerHTML = parts.join('');
+    // Gleiche Knöpfe bleiben stehen: So geht kein Tippen verloren, und der Tastatur-Fokus bleibt
+    const focused = this.body.contains(document.activeElement) ? document.activeElement?.id : '';
+    morph(this.body, parts.join(''));
+    // Ist der Knopf mit dem Fokus weg oder gesperrt (Pfeil am Ende), springt er auf „Verkaufen“
+    const active = document.activeElement;
+    if (focused && (!this.body.contains(active) || (active instanceof HTMLButtonElement && active.disabled))) this.focusStepper();
     this.markHeld();
   }
 }

@@ -167,6 +167,119 @@ export const TROOPS: Record<TroopKind, { name: string; plural: string; cost: Cos
 /** Name eines Soldaten mit Rang, z. B. „Kämpfer“ oder „Meisterschütze“ */
 export const rankName = (kind: TroopKind, rank: number): RankDef => TROOPS[kind].ranks[Math.max(0, Math.min(rank, TROOPS[kind].ranks.length - 1))];
 
+/* ---------- Berufe ---------- */
+
+/** Berufe: Wer einen hat, arbeitet von selbst. Vergeben werden sie im Zunfthaus. */
+export type JobKind = 'holzfaeller' | 'bauer' | 'steinhauer' | 'baecker';
+export const JOB_ORDER: JobKind[] = ['holzfaeller', 'bauer', 'steinhauer', 'baecker'];
+
+export interface JobDef {
+  name: string;
+  /** Für Frauen, zum Beispiel „Bäuerin“ */
+  female: string;
+  plural: string;
+  /** Arbeitsstätte: Ohne sie gibt es den Beruf nicht; ihre Stufe bestimmt die Plätze */
+  work: BuildingType;
+  /** Die Arbeitsstätte im Satz: „im Sägewerk“, „eine Mühle“ (Akkusativ), „die Mühle“ (Akkusativ) */
+  at: { in: string; a: string; the: string };
+  /** Plätze je Stufe der Arbeitsstätte */
+  slots: number[];
+  /** Was er von selbst tut */
+  text: string;
+  /** Erfahrung je erledigter Arbeit (Bäcker arbeiten seltener, dafür zählt jedes Brot mehr) */
+  exp: number;
+}
+
+export const JOBS: Record<JobKind, JobDef> = {
+  holzfaeller: {
+    name: 'Holzfäller', female: 'Holzfällerin', plural: 'Holzfäller', work: 'saege', slots: [2, 3], exp: 1,
+    at: { in: 'im Sägewerk', a: 'ein Sägewerk', the: 'das Sägewerk' },
+    text: 'Fällt von selbst Bäume in der Nähe des Sägewerks.',
+  },
+  bauer: {
+    name: 'Bauer', female: 'Bäuerin', plural: 'Bauern', work: 'muehle', slots: [2, 3], exp: 1,
+    at: { in: 'in der Mühle', a: 'eine Mühle', the: 'die Mühle' },
+    text: 'Erntet von selbst, sobald ein Feld reif ist.',
+  },
+  steinhauer: {
+    name: 'Steinhauer', female: 'Steinhauerin', plural: 'Steinhauer', work: 'steinbruch', slots: [2, 3], exp: 1,
+    at: { in: 'im Steinbruch', a: 'einen Steinbruch', the: 'den Steinbruch' },
+    text: 'Baut von selbst Stein an den Felsen ab.',
+  },
+  baecker: {
+    name: 'Bäcker', female: 'Bäckerin', plural: 'Bäcker', work: 'baeckerei', slots: [1, 1], exp: 3,
+    at: { in: 'in der Bäckerei', a: 'eine Bäckerei', the: 'die Bäckerei' },
+    text: 'Holt das fertige Brot von selbst aus der Bäckerei.',
+  },
+};
+
+/**
+ * Stufen im Beruf. Wer arbeitet, sammelt langsam Erfahrung. Mit jeder Stufe geht die Arbeit
+ * etwas schneller und die Pause nach jeder Arbeit wird kürzer. Gemächlich bleibt es trotzdem.
+ */
+export interface JobRankDef {
+  name: string;
+  female: string;
+  /** Ab so viel Erfahrung */
+  exp: number;
+  /** Faktor auf die Arbeitszeit */
+  work: number;
+  /** Pause nach jeder Arbeit */
+  restMs: number;
+}
+export const JOB_RANKS: JobRankDef[] = [
+  { name: 'Lehrling', female: 'Lehrling', exp: 0, work: 1, restMs: 20000 },
+  { name: 'Geselle', female: 'Gesellin', exp: 60, work: 0.9, restMs: 14000 },
+  { name: 'Meister', female: 'Meisterin', exp: 200, work: 0.8, restMs: 9000 },
+];
+
+/** Zunfthaus und Berufe */
+export const GUILD = {
+  /** So viele Bewohner bleiben immer Helfer, die machen, was du antippst */
+  minHelpers: 2,
+  /** Faktor auf die Erfahrung je Stufe des Zunfthauses */
+  learn: [1, 1.5],
+  /** Holzfäller suchen Bäume höchstens so weit (in Feldern) vom Sägewerk entfernt */
+  reach: 10,
+};
+
+/** Stufe im Beruf (Index in JOB_RANKS) bei so viel Erfahrung */
+export function jobRankOf(exp: number): number {
+  let r = 0;
+  for (let i = 1; i < JOB_RANKS.length; i++) if (exp >= JOB_RANKS[i].exp) r = i;
+  return r;
+}
+
+/** Weibliche Form einer Bezeichnung: „Kriegerin“, „Bogenschützin“, „Bäuerin“; „Lehrling“ bleibt */
+export function femaleTitle(title: string): string {
+  const fixed: Record<string, string> = { Bauer: 'Bäuerin', Lehrling: 'Lehrling', Baumeister: 'Baumeisterin' };
+  for (const job of Object.values(JOBS)) fixed[job.name] = job.female;
+  for (const r of JOB_RANKS) fixed[r.name] = r.female;
+  if (fixed[title]) return fixed[title];
+  return title.endsWith('e') ? `${title.slice(0, -1)}in` : `${title}in`;
+}
+
+/** Bezeichnung passend zum Bewohner */
+export const titleFor = (title: string, f?: boolean): string => (f ? femaleTitle(title) : title);
+
+/** Namen für Bewohner; jeder bekommt einen, der im Dorf noch frei ist */
+export const NAMES: { m: string[]; f: string[] } = {
+  m: [
+    'Albrecht', 'Arnold', 'Anselm', 'Benno', 'Berthold', 'Bernhard', 'Dietrich', 'Eberhard', 'Egbert', 'Florian',
+    'Friedrich', 'Gerhard', 'Gottfried', 'Gunther', 'Hans', 'Hartmut', 'Heinrich', 'Hermann', 'Hugo', 'Jakob',
+    'Konrad', 'Kuno', 'Leopold', 'Lothar', 'Ludwig', 'Martin', 'Matthias', 'Notker', 'Otto', 'Roland',
+    'Rudolf', 'Siegfried', 'Ulrich', 'Volkmar', 'Walther', 'Wilhelm', 'Wolfram', 'Bruno', 'Eckhard', 'Lambert',
+  ],
+  f: [
+    'Adelheid', 'Adele', 'Agnes', 'Anna', 'Barbara', 'Beatrix', 'Bertha', 'Brunhild', 'Christina', 'Dorothea',
+    'Edith', 'Elsbeth', 'Frieda', 'Gertrud', 'Gisela', 'Grete', 'Hedwig', 'Helena', 'Hildegard', 'Ida',
+    'Irmgard', 'Isolde', 'Jutta', 'Katharina', 'Klara', 'Kunigunde', 'Lena', 'Liutgard', 'Magda', 'Margarete',
+    'Mechthild', 'Notburga', 'Ottilie', 'Regina', 'Richardis', 'Rosamunde', 'Sophia', 'Ursula', 'Walburga', 'Wiltrud',
+  ],
+};
+/** Die Baumeister wohnen am Lager und haben feste Namen */
+export const BUILDER_NAMES = ['Gernot', 'Wilmar', 'Hartwig'];
+
 /**
  * Plätze auf dem Übungsplatz, vom Mittelpunkt aus bei Drehung 0 (Eingang im Süden, +z).
  * Auf den Plätzen 0 und 1 schlagen Krieger auf Strohpuppen ein, auf 2 und 3 (ab Stufe 2)
@@ -683,6 +796,10 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     name: 'Steinbruch', w: 2, h: 2, cost: { wood: 100 }, time: 3 * MIN, level: 3, xp: 20, labelHeight: 1.0, maxCount: 1,
     upgrades: [{ cost: { wood: 200, stone: 150, gold: 30 }, time: 10 * MIN, level: 8, xp: 45 }],
   },
+  zunfthaus: {
+    name: 'Zunfthaus', w: 2, h: 1, cost: { wood: 90, food: 30 }, time: 2 * MIN, level: 3, xp: 20, labelHeight: 1.35, maxCount: 1,
+    upgrades: [{ cost: { wood: 180, stone: 100, gold: 20 }, time: 8 * MIN, level: 6, xp: 40 }],
+  },
   markt: {
     name: 'Markt', w: 2, h: 2, cost: { wood: 100, stone: 30, food: 20 }, time: 3 * MIN, level: 4, xp: 30, labelHeight: 1.15, maxCount: 1,
     upgrades: [
@@ -713,7 +830,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
 };
 
 /** Reihenfolge im Baumenü */
-export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz'];
+export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'zunfthaus', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz'];
 
 export const maxLevelOf = (type: BuildingType): number => BUILDINGS[type].upgrades.length + 1;
 
@@ -735,6 +852,10 @@ export function effectText(type: BuildingType, level: number): string {
       return `+${pct(atLevel(EFFECTS.millFood, level))} % Nahrung pro Ernte`;
     case 'steinbruch':
       return `Bewohner bauen an den Felsen ${atLevel(EFFECTS.quarryStone, level)} Stein pro Gang ab`;
+    case 'zunfthaus': {
+      const learn = atLevel(GUILD.learn, level);
+      return `Hier vergibst du Berufe. Wer einen hat, arbeitet von selbst${learn > 1 ? ` und lernt ${pct(learn)} % schneller` : ''}`;
+    }
     case 'markt': {
       const r = (k: TradeKey) => atLevel(MARKET.sell[k], level);
       return `1 Gold für ${r('wood')} Holz, ${r('food')} Nahrung oder ${r('stone')} Stein`;
@@ -826,6 +947,15 @@ export const QUESTS: QuestDef[] = [
   { title: 'Baue einen Steinbruch', tip: 'Danach können deine Bewohner an den Felsen im Südosten Stein abbauen.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'steinbruch') },
   { title: 'Baue 10 Mal Stein ab', tip: 'Tippe auf einen Felsen. Nach ein paar Gängen ist er abgebaut und der Platz frei.', goal: 10, xp: 25, progress: (s) => s.stats.mine },
   { title: 'Baue eine Mühle', tip: 'Die Mühle bringt mehr Nahrung pro Ernte.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'muehle') },
+  // Version 0.0.12: Zunfthaus und Berufe (siehe QUEST_INSERTS)
+  { title: 'Baue ein Zunfthaus', tip: 'Im Zunfthaus gibst du Bewohnern einen Beruf. Dann arbeiten sie von selbst.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'zunfthaus') },
+  {
+    title: 'Gib einem Bewohner einen Beruf',
+    tip: 'Tippe auf das Zunfthaus und dann beim Holzfäller auf „+“. Er braucht ein Sägewerk als Arbeitsstätte.',
+    goal: 1,
+    xp: 25,
+    progress: (s) => s.stats.jobs,
+  },
   { title: 'Werte ein Feld auf Stufe 2 auf', tip: 'Tippe auf ein Feld, das gerade wächst, und dann auf „Aufwerten“.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'feld', 2) },
   reachLevel(4, 20),
   { title: 'Baue einen Markt', tip: 'Am Markt tauschst du Holz, Nahrung und Stein gegen Gold. Gold brauchst du für die großen Aufwertungen.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'markt') },
@@ -909,6 +1039,21 @@ export const QUESTS: QuestDef[] = [
     progress: (s) => s.stats.jarls,
   },
   { title: 'Gewinne 5 Kämpfe', tip: 'Geplünderte Orte erholen sich nach einer Weile. Dann kannst du sie wieder angreifen.', goal: 5, xp: 150, progress: (s) => s.stats.wins },
+  // Version 0.0.12: Berufe
+  {
+    title: 'Habe 4 Bewohner mit Beruf',
+    tip: 'Im Zunfthaus vergibst du Berufe. Ein besseres Sägewerk, eine bessere Mühle oder ein besserer Steinbruch haben mehr Plätze.',
+    goal: 4,
+    xp: 60,
+    progress: (s) => s.people.filter((p) => p.job && !p.away).length,
+  },
+  {
+    title: 'Ein Lehrling wird Geselle',
+    tip: `Wer einen Beruf hat, sammelt mit jeder Arbeit Erfahrung. Nach ${JOB_RANKS[1].exp} Arbeiten wird ein Lehrling zum Gesellen.`,
+    goal: 1,
+    xp: 80,
+    progress: (s) => s.people.filter((p) => Object.values(p.exp ?? {}).some((e) => (e ?? 0) >= JOB_RANKS[1].exp)).length,
+  },
 ];
 
 /** Beste Siegchance (in Prozent) gegen einen entdeckten Ort */
@@ -936,6 +1081,8 @@ export const QUEST_INSERTS: { version: number; at: number; count: number }[] = [
   // Beförderung und Kaserne Stufe 2 (nach „Erreiche Level 9“)
   { version: 4, at: 36, count: 3 },
   { version: 4, at: 42, count: 2 },
+  // Version 0.0.12: Zunfthaus und erster Beruf (nach „Baue eine Mühle“)
+  { version: 5, at: 15, count: 2 },
 ];
 /** Aktueller Stand der Aufgabenliste */
 export const QUEST_VERSION = QUEST_INSERTS.reduce((v, ins) => Math.max(v, ins.version), 1);
