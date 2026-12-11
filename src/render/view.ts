@@ -6,6 +6,8 @@ import {
   Box3,
   Color,
   Group,
+  InstancedMesh,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   Object3D,
@@ -39,8 +41,10 @@ import {
   makeSoldier,
   makeStump,
   makeTree,
+  makeJetty,
   makeVillager,
   makeWaterTile,
+  ROD_TILT,
   mat,
   part,
   dustMaterial,
@@ -86,6 +90,8 @@ interface WalkerView {
   lastPhase: number;
   /** Was beim Arbeiten aufspritzt: Holzspäne, Steinsplitter oder Stroh */
   chipMat?: Material;
+  /** Nur Fischer: Schnur mit Pose an der Rutenspitze */
+  line?: Object3D | null;
   /** Nur Krieger: Ausrüstung je Rang */
   soldier?: SoldierModel;
   /** Nur Bogenschützen: Bogen und der Pfeil, der zur Strohpuppe fliegt */
@@ -135,6 +141,10 @@ export class GameView {
   private ghost: Group | null = null;
   private readonly ghostMat = new MeshBasicMaterial({ color: COLORS.ghostOk, transparent: true, opacity: 0.55 });
   private readonly footprintMat = new MeshBasicMaterial({ color: COLORS.ghostOk, transparent: true, opacity: 0.35 });
+  /** Markierung der Bauplätze an Wegen */
+  private readonly hintMat = new MeshBasicMaterial({ color: COLORS.ghostOk, transparent: true, opacity: 0.2, depthWrite: false });
+  private readonly hintGeo = new PlaneGeometry(0.9, 0.9);
+  private hints: InstancedMesh | null = null;
 
   /* Markierungen */
   private hover: MarkTarget | null = null;
@@ -299,6 +309,9 @@ export class GameView {
       case 'soldierPromoted':
         this.promote(e.villager);
         break;
+      case 'fishCaught':
+        this.splash(e.x, e.z);
+        break;
       case 'villagerChanged':
         // Neuer Beruf oder neue Stufe: neue Kleidung, bei einer Beförderung mit Funken
         this.removeWalker(e.villager.id);
@@ -398,6 +411,10 @@ export class GameView {
       v.scaffold = makeScaffold(b.type, true);
     }
     v.root.add(model);
+    if (b.type === 'fischerhuette' && b.done) {
+      const jetty = this.jetty(b);
+      if (jetty) v.root.add(jetty);
+    }
     if (v.scaffold) v.root.add(v.scaffold);
     this.setPick(v.root, { kind: 'building', id });
     if (this.marks(id)) this.applyMarks();
@@ -430,12 +447,45 @@ export class GameView {
     v.ownMats = [];
   }
 
+  /**
+   * Bootssteg der Fischerhütte: von der Hütte ein Stück aufs Wasser hinaus, mit einem kleinen
+   * Boot daneben. Er hängt am Gebäude, zeigt aber immer zum Wasser, egal wie es gedreht ist.
+   */
+  private jetty(b: BuildingData): Group | null {
+    const { w, h } = this.game.dims(b);
+    const tiles = this.game.world.tiles;
+    const water = (x: number, z: number) => this.game.inBounds(x, z) && tiles[x][z].water;
+    // Wasserfelder an der Seite der Hütte, mit der Richtung von der Hütte weg
+    const sides: { fx: number; fz: number; dx: number; dz: number }[] = [];
+    for (let i = 0; i < w; i++) {
+      sides.push({ fx: b.x + i, fz: b.z, dx: 0, dz: -1 }, { fx: b.x + i, fz: b.z + h - 1, dx: 0, dz: 1 });
+    }
+    for (let j = 0; j < h; j++) {
+      sides.push({ fx: b.x, fz: b.z + j, dx: -1, dz: 0 }, { fx: b.x + w - 1, fz: b.z + j, dx: 1, dz: 0 });
+    }
+    const side = sides.find((s) => water(s.fx + s.dx, s.fz + s.dz) && water(s.fx + 2 * s.dx, s.fz + 2 * s.dz)) ?? sides.find((s) => water(s.fx + s.dx, s.fz + s.dz));
+    if (!side) return null;
+    const c = this.game.centerOf(b);
+    const from = tileCenter(side.fx, side.fz, this.game.size);
+    const outer = new Group();
+    // Gegen die Drehung des Gebäudes: Der Steg liegt in Weltrichtung
+    outer.rotation.y = -rotY(b.rot);
+    const g = new Group();
+    g.position.set(from.x - c.x + side.dx * 0.5, 0, from.z - c.z + side.dz * 0.5);
+    g.rotation.y = Math.atan2(side.dx, side.dz);
+    g.add(makeJetty());
+    outer.add(g);
+    return outer;
+  }
+
   private moveBuilding(b: BuildingData): void {
     const v = this.buildings.get(b.id);
     if (!v) return;
     const c = this.game.centerOf(b);
     v.root.position.set(c.x, 0, c.z);
     v.root.rotation.y = rotY(b.rot);
+    // Der Steg der Fischerhütte richtet sich am Wasser aus
+    if (b.type === 'fischerhuette') this.dress(b.id);
     if (this.marks(b.id)) this.applyMarks();
   }
 
@@ -467,7 +517,7 @@ export class GameView {
       const { root, body, arm } = makeVillager(v.id, { job: v.job, rank: v.jobRank, f: this.game.personOf(v)?.f });
       this.dynamic.add(root);
       const chipMat = v.job === 'steinhauer' ? mat(COLORS.rock) : v.job === 'bauer' ? mat(COLORS.cropGold) : undefined;
-      this.walkers.set(v.id, { root, body, arm, plank: null, lastPhase: 0, chipMat });
+      this.walkers.set(v.id, { root, body, arm, plank: null, lastPhase: 0, chipMat, line: arm?.getObjectByName('line') ?? null });
       // Gleich an die richtige Stelle, damit die neue Kleidung nicht kurz in der Mitte erscheint
       root.position.set(v.pos.x, 0, v.pos.z);
       root.rotation.y = v.heading;
@@ -561,6 +611,10 @@ export class GameView {
       view.body.rotation.x = working ? Math.sin(now / 70) * 0.25 : 0;
       return;
     }
+    if (view.line) {
+      this.animateFisher(v, view, working, now);
+      return;
+    }
     // Baumeister: hämmern an der Baustelle, sonst Hammer locker in der Hand
     if (view.plank) view.plank.visible = v.walking && v.task?.type === 'build';
     if (working) {
@@ -574,6 +628,54 @@ export class GameView {
       view.arm.rotation.x = v.walking ? -0.3 + Math.sin(now / 90) * 0.35 : -0.35;
       view.body.rotation.x = 0;
       view.lastPhase = 0;
+    }
+  }
+
+  /** Fischer: Rute ruhig übers Wasser halten, die Pose wippt; unterwegs trägt er die Rute vor sich */
+  private animateFisher(v: Villager, view: WalkerView, working: boolean, now: number): void {
+    const arm = view.arm!;
+    const line = view.line!;
+    const fishing = working && v.task?.type === 'fish';
+    line.visible = fishing;
+    view.body.rotation.x = fishing ? 0.06 : 0;
+    if (!fishing) {
+      arm.rotation.x = v.walking ? -0.3 + Math.sin(now / 90) * 0.2 : -0.35;
+      return;
+    }
+    arm.rotation.x = -0.75 + Math.sin(now / 650 + v.id) * 0.04;
+    // Die Schnur hängt senkrecht von der Spitze bis kurz über das Wasser
+    line.rotation.x = -(arm.rotation.x + ROD_TILT + view.body.rotation.x);
+    view.root.updateMatrixWorld(true);
+    const tip = line.getWorldPosition(this.tmp);
+    const len = Math.max(0.05, tip.y - 0.04);
+    const [cord, float] = line.children;
+    cord.scale.y = len / 0.5;
+    cord.position.y = -len / 2;
+    float.position.y = -len + Math.max(0, Math.sin(now / 260 + v.id)) * 0.02;
+  }
+
+  /** Ein Fisch hat angebissen: Wasser spritzt an der Pose des nächsten Fischers */
+  private splash(x: number, z: number): void {
+    const c = tileCenter(x, z, this.game.size);
+    let at: Vector3 | null = null;
+    let best = Infinity;
+    for (const v of this.game.villagers) {
+      const view = this.walkers.get(v.id);
+      if (!view?.line) continue;
+      const d = Math.hypot(v.pos.x - c.x, v.pos.z - c.z);
+      if (d < best && d < 1.6) {
+        best = d;
+        const float = view.line.children[1];
+        at = float ? float.getWorldPosition(new Vector3()) : null;
+      }
+    }
+    at ??= new Vector3(c.x, 0.05, c.z);
+    const material = mat(COLORS.water);
+    for (let i = 0; i < 5; i++) {
+      const mesh = new Mesh(box(0.03, 0.03, 0.03), material);
+      mesh.position.copy(at);
+      this.scene.add(mesh);
+      this.chips.push({ mesh, vel: new Vector3((Math.random() - 0.5) * 0.9, 0.9 + Math.random() * 0.6, (Math.random() - 0.5) * 0.9), age: 0 });
     }
   }
 
@@ -907,6 +1009,25 @@ export class GameView {
   /** Trifft ein Strahl die Vorschau (auch Dach oder Mühlenflügel, nicht nur die Grundfläche)? */
   ghostHit(ray: Raycaster): boolean {
     return !!this.ghost && ray.intersectObject(this.ghost, true).length > 0;
+  }
+
+  /** Felder direkt an einem Weg leicht grün einfärben, solange gebaut oder verschoben wird (leer = ausblenden) */
+  showBuildHints(cells: { x: number; z: number }[]): void {
+    if (this.hints) {
+      this.scene.remove(this.hints);
+      this.hints.dispose();
+      this.hints = null;
+    }
+    if (!cells.length) return;
+    const mesh = new InstancedMesh(this.hintGeo, this.hintMat, cells.length);
+    const m = new Matrix4();
+    cells.forEach((cell, i) => {
+      const c = tileCenter(cell.x, cell.z, this.game.size);
+      mesh.setMatrixAt(i, m.makeRotationX(-Math.PI / 2).setPosition(c.x, 0.045, c.z));
+    });
+    mesh.renderOrder = 1;
+    this.scene.add(mesh);
+    this.hints = mesh;
   }
 
   hideGhost(): void {

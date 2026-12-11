@@ -730,6 +730,10 @@ export class ModeBar {
     this.rotate.hidden = !visible;
   }
 
+  /** Nur den Hinweistext austauschen */
+  setText(text: string): void {
+    byId('modeTxt').textContent = text;
+  }
   setOkEnabled(enabled: boolean): void {
     this.ok.disabled = !enabled;
   }

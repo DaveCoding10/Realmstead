@@ -28,7 +28,7 @@ import { HOME_PLACE, PLACES, WORLD_MAP } from '../game/config';
 import type { Game } from '../game/game';
 import { mulberry32 } from '../game/rng';
 import type { Strip, Vec2, Vec3 } from '../game/types';
-import { createWorldMap, inStrips, type WorldMapData } from '../game/worldmap';
+import { createWorldMap, inStrips, pointAlong, routeLength, type WorldMapData } from '../game/worldmap';
 import { makePlace, makeScout, makeTargetPin, type PlaceModel } from './mapModels';
 import { COLORS, box, cone, cyl, ico, mat, part } from './models';
 
@@ -113,6 +113,8 @@ export class MapView {
   private readonly hoverRing: Mesh;
   private readonly selectRing: Mesh;
   private plan: Vec2 | null = null;
+  /** Weg zum geplanten Ziel, nur neu berechnet, wenn sich das Ziel ändert */
+  private planRoute: { x: number; z: number; line: Vec2[] } | null = null;
   private hover = '';
   private selected = '';
 
@@ -177,7 +179,7 @@ export class MapView {
     scene.add(this.scout.root);
     this.pin.visible = false;
     scene.add(this.pin);
-    this.dots = new InstancedMesh(cyl(0.08, 0.08, 0.02, 8), new MeshBasicMaterial({ color: '#B0413E' }), 90);
+    this.dots = new InstancedMesh(cyl(0.08, 0.08, 0.02, 8), new MeshBasicMaterial({ color: '#B0413E' }), 160);
     this.dots.count = 0;
     this.dots.frustumCulled = false;
     this.dots.renderOrder = 2;
@@ -605,9 +607,9 @@ export class MapView {
     if (trip && pos) {
       s.root.position.set(pos.x, 0, pos.z);
       const walking = phase === 'out' || phase === 'back';
-      const tx = phase === 'back' ? HOME_PLACE.x : trip.x;
-      const tz = phase === 'back' ? HOME_PLACE.z : trip.z;
-      if (walking) s.root.rotation.y = Math.atan2(tx - pos.x, tz - pos.z);
+      // Blickrichtung: dorthin, wo er gleich sein wird (der Weg kann um Orte herum führen)
+      const ahead = this.game.scoutPos(now + 250) ?? pos;
+      if (walking && Math.hypot(ahead.x - pos.x, ahead.z - pos.z) > 1e-4) s.root.rotation.y = Math.atan2(ahead.x - pos.x, ahead.z - pos.z);
       else s.root.rotation.y += 0.02;
       s.body.position.y = walking ? Math.abs(Math.sin(t / 140)) * 0.05 : 0;
     }
@@ -618,12 +620,15 @@ export class MapView {
     // Gepunktete Route zum geplanten Ziel
     let n = 0;
     if (this.plan) {
-      const dx = this.plan.x - HOME_PLACE.x;
-      const dz = this.plan.z - HOME_PLACE.z;
-      const len = Math.hypot(dx, dz);
+      if (!this.planRoute || this.planRoute.x !== this.plan.x || this.planRoute.z !== this.plan.z) {
+        this.planRoute = { x: this.plan.x, z: this.plan.z, line: this.game.scoutRoute(this.plan.x, this.plan.z) };
+      }
+      const line = this.planRoute.line;
+      const len = routeLength(line);
       const steps = Math.min(this.dots.instanceMatrix.count, Math.floor(len / 0.6));
       for (let i = 1; i < steps; i++) {
-        this.tmp.makeTranslation(HOME_PLACE.x + (dx * i) / steps, FOG_Y + 0.03, HOME_PLACE.z + (dz * i) / steps);
+        const p = pointAlong(line, i / steps);
+        this.tmp.makeTranslation(p.x, FOG_Y + 0.03, p.z);
         this.dots.setMatrixAt(n++, this.tmp);
       }
     }

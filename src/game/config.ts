@@ -147,12 +147,13 @@ export const BOW_RANKS: RankDef[] = [
 /** Eigene Truppenarten: Krieger kämpfen mit dem Schwert, Bogenschützen schießen aus der Ferne */
 export type TroopKind = 'krieger' | 'bogner';
 export const TROOP_ORDER: TroopKind[] = ['krieger', 'bogner'];
-export const TROOPS: Record<TroopKind, { name: string; plural: string; cost: Cost; ranks: RankDef[]; text: string }> = {
+export const TROOPS: Record<TroopKind, { name: string; plural: string; cost: Cost; ranks: RankDef[]; text: string; /** Ab dieser Stufe der Kaserne */ minLevel: number }> = {
   krieger: {
     name: 'Krieger',
     plural: 'Krieger',
     cost: ARMY.cost,
     ranks: RANKS,
+    minLevel: 1,
     text: 'Kämpft mit Schwert und Schild, hält viel aus und bricht Palisaden auf.',
   },
   bogner: {
@@ -160,6 +161,7 @@ export const TROOPS: Record<TroopKind, { name: string; plural: string; cost: Cos
     plural: 'Bogenschützen',
     cost: { wood: 30, gold: 10 },
     ranks: BOW_RANKS,
+    minLevel: 2,
     text: 'Schießt aus der Ferne und über Mauern hinweg, hält aber wenig aus.',
   },
 };
@@ -170,8 +172,8 @@ export const rankName = (kind: TroopKind, rank: number): RankDef => TROOPS[kind]
 /* ---------- Berufe ---------- */
 
 /** Berufe: Wer einen hat, arbeitet von selbst. Vergeben werden sie im Zunfthaus. */
-export type JobKind = 'holzfaeller' | 'bauer' | 'steinhauer' | 'baecker';
-export const JOB_ORDER: JobKind[] = ['holzfaeller', 'bauer', 'steinhauer', 'baecker'];
+export type JobKind = 'holzfaeller' | 'bauer' | 'steinhauer' | 'fischer' | 'baecker';
+export const JOB_ORDER: JobKind[] = ['holzfaeller', 'bauer', 'steinhauer', 'fischer', 'baecker'];
 
 export interface JobDef {
   name: string;
@@ -206,6 +208,11 @@ export const JOBS: Record<JobKind, JobDef> = {
     at: { in: 'im Steinbruch', a: 'einen Steinbruch', the: 'den Steinbruch' },
     text: 'Baut von selbst Stein an den Felsen ab.',
   },
+  fischer: {
+    name: 'Fischer', female: 'Fischerin', plural: 'Fischer', work: 'fischerhuette', slots: [2, 3], exp: 1,
+    at: { in: 'in der Fischerhütte', a: 'eine Fischerhütte', the: 'die Fischerhütte' },
+    text: 'Angelt von selbst am Wasser bei der Fischerhütte. Jeder Fang bringt Nahrung.',
+  },
   baecker: {
     name: 'Bäcker', female: 'Bäckerin', plural: 'Bäcker', work: 'baeckerei', slots: [1, 1], exp: 3,
     at: { in: 'in der Bäckerei', a: 'eine Bäckerei', the: 'die Bäckerei' },
@@ -232,6 +239,16 @@ export const JOB_RANKS: JobRankDef[] = [
   { name: 'Geselle', female: 'Gesellin', exp: 60, work: 0.9, restMs: 14000 },
   { name: 'Meister', female: 'Meisterin', exp: 200, work: 0.8, restMs: 9000 },
 ];
+
+/** Fischer angeln am Ufer in der Nähe der Fischerhütte */
+export const FISHING = {
+  /** So lange sitzt ein Fischer am Wasser, bis etwas anbeißt (Lehrling, ohne Brunnen und Werkzeug) */
+  fishMs: 8000,
+  /** Nahrung je Fang, nach Stufe der Fischerhütte */
+  catch: [4, 6],
+  /** So weit (in Feldern) von der Hütte entfernt angeln sie höchstens */
+  reach: 6,
+};
 
 /** Zunfthaus und Berufe */
 export const GUILD = {
@@ -336,6 +353,11 @@ export const SCOUT = {
   sight: 5,
   /** Abstand der Ziele zum Kartenrand */
   margin: 1,
+  /**
+   * Um fremde Dörfer, Räuberlager und Tierhöhlen macht er einen Bogen mit diesem Abstand.
+   * Kleiner als trailSight, damit er sie beim Vorbeigehen trotzdem entdeckt.
+   */
+  avoid: 2,
 };
 
 export type PlaceKind = 'heimat' | 'volk' | 'raeuber' | 'tiere' | 'fundort';
@@ -747,6 +769,8 @@ export interface BuildingDef {
   upgrades: UpgradeDef[];
   /** Dieses Gebäude muss schon (fertig) stehen */
   requires?: BuildingType;
+  /** Muss mit einer Seite direkt am Wasser stehen (Fischerhütte) */
+  shore?: boolean;
   comingSoon?: boolean;
 }
 
@@ -800,6 +824,10 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     name: 'Zunfthaus', w: 2, h: 1, cost: { wood: 90, food: 30 }, time: 2 * MIN, level: 3, xp: 20, labelHeight: 1.35, maxCount: 1,
     upgrades: [{ cost: { wood: 180, stone: 100, gold: 20 }, time: 8 * MIN, level: 6, xp: 40 }],
   },
+  fischerhuette: {
+    name: 'Fischerhütte', w: 2, h: 1, cost: { wood: 60 }, time: 90, level: 3, xp: 15, labelHeight: 1.0, maxCount: 1, requires: 'zunfthaus', shore: true,
+    upgrades: [{ cost: { wood: 120, stone: 60 }, time: 5 * MIN, level: 5, xp: 30 }],
+  },
   markt: {
     name: 'Markt', w: 2, h: 2, cost: { wood: 100, stone: 30, food: 20 }, time: 3 * MIN, level: 4, xp: 30, labelHeight: 1.15, maxCount: 1,
     upgrades: [
@@ -830,7 +858,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
 };
 
 /** Reihenfolge im Baumenü */
-export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'zunfthaus', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz'];
+export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'zunfthaus', 'fischerhuette', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz'];
 
 export const maxLevelOf = (type: BuildingType): number => BUILDINGS[type].upgrades.length + 1;
 
@@ -856,6 +884,8 @@ export function effectText(type: BuildingType, level: number): string {
       const learn = atLevel(GUILD.learn, level);
       return `Hier vergibst du Berufe. Wer einen hat, arbeitet von selbst${learn > 1 ? ` und lernt ${pct(learn)} % schneller` : ''}`;
     }
+    case 'fischerhuette':
+      return `Platz für ${atLevel(JOBS.fischer.slots, level)} Fischer · ${atLevel(FISHING.catch, level)} Nahrung je Fang`;
     case 'markt': {
       const r = (k: TradeKey) => atLevel(MARKET.sell[k], level);
       return `1 Gold für ${r('wood')} Holz, ${r('food')} Nahrung oder ${r('stone')} Stein`;
@@ -934,8 +964,8 @@ const reachLevel = (level: number, xp: number, tip = 'Holzhacken, Ernten, Steina
 export const QUESTS: QuestDef[] = [
   { title: 'Hacke 3 Bäume', tip: 'Tippe auf einen Baum. Ein Bewohner geht hin und hackt Holz.', goal: 3, xp: 10, progress: (s) => s.stats.chop },
   { title: 'Ernte das Weizenfeld', tip: 'Sobald das Feld golden ist, tippe darauf.', goal: 1, xp: 10, progress: (s) => s.stats.harvest },
-  { title: 'Baue ein neues Feld', tip: 'Deine Bewohner essen. Mehr Felder bringen mehr Nahrung. Tippe auf „Bauen“.', goal: 1, xp: 10, progress: (s) => s.stats.built.feld ?? 0 },
-  { title: 'Lege 4 Wegfelder', tip: 'Tippe auf „Wege“. Auf Wegen laufen deine Bewohner schneller.', goal: 4, xp: 10, progress: (s) => s.stats.path },
+  { title: 'Baue ein neues Feld', tip: 'Deine Bewohner essen. Mehr Felder bringen mehr Nahrung. Tippe auf „Bauen“ und wähle einen Platz direkt an einem Weg.', goal: 1, xp: 10, progress: (s) => s.stats.built.feld ?? 0 },
+  { title: 'Lege 4 Wegfelder', tip: 'Tippe auf „Wege“. Auf Wegen laufen deine Bewohner schneller, und neue Gebäude stehen immer direkt an einem Weg.', goal: 4, xp: 10, progress: (s) => s.stats.path },
   { title: 'Baue ein Wohnhaus', tip: 'Ein neues Haus bringt 2 Bewohner. Denk daran: Sie wollen auch essen.', goal: 1, xp: 15, progress: (s) => s.stats.built.haus ?? 0 },
   { title: 'Ernte 8 Mal', tip: 'Behalte deine Nahrung im Blick. Ohne Essen arbeiten deine Bewohner langsamer.', goal: 8, xp: 15, progress: (s) => s.stats.harvest },
   reachLevel(2, 10),
@@ -956,6 +986,15 @@ export const QUESTS: QuestDef[] = [
     xp: 25,
     progress: (s) => s.stats.jobs,
   },
+  // Version 0.0.13: Fischerhütte und Fischer (siehe QUEST_INSERTS)
+  {
+    title: 'Baue eine Fischerhütte',
+    tip: 'Sie steht direkt am Fluss und an einem Weg. Lege zuerst einen Weg bis ans Ufer.',
+    goal: 1,
+    xp: 25,
+    progress: (s) => builtCount(s, 'fischerhuette'),
+  },
+  { title: 'Fange 5 Fische', tip: 'Mache im Zunfthaus einen Helfer zum Fischer. Er angelt von selbst am Fluss.', goal: 5, xp: 25, progress: (s) => s.stats.fish },
   { title: 'Werte ein Feld auf Stufe 2 auf', tip: 'Tippe auf ein Feld, das gerade wächst, und dann auf „Aufwerten“.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'feld', 2) },
   reachLevel(4, 20),
   { title: 'Baue einen Markt', tip: 'Am Markt tauschst du Holz, Nahrung und Stein gegen Gold. Gold brauchst du für die großen Aufwertungen.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'markt') },
@@ -1019,7 +1058,7 @@ export const QUESTS: QuestDef[] = [
   // Version 0.0.11: Bogenschützen und die ersten Kämpfe
   {
     title: 'Bilde einen Bogenschützen aus',
-    tip: 'Tippe auf die Kaserne und dann auf „Bogenschütze“. Bogenschützen schießen aus der Ferne und über Palisaden hinweg.',
+    tip: 'Ab Kaserne Stufe 2: Tippe auf die Kaserne und dann auf „Bogenschütze“. Bogenschützen schießen aus der Ferne und über Palisaden hinweg.',
     goal: 1,
     xp: 40,
     progress: (s) => s.stats.archers,
@@ -1083,6 +1122,8 @@ export const QUEST_INSERTS: { version: number; at: number; count: number }[] = [
   { version: 4, at: 42, count: 2 },
   // Version 0.0.12: Zunfthaus und erster Beruf (nach „Baue eine Mühle“)
   { version: 5, at: 15, count: 2 },
+  // Version 0.0.13: Fischerhütte und Fischer (nach „Gib einem Bewohner einen Beruf“)
+  { version: 6, at: 17, count: 2 },
 ];
 /** Aktueller Stand der Aufgabenliste */
 export const QUEST_VERSION = QUEST_INSERTS.reduce((v, ins) => Math.max(v, ins.version), 1);

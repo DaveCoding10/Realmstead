@@ -26,6 +26,8 @@ von oben auf das Dorf.
   - **Holzfäller** (braucht ein Sägewerk): fällt Bäume bis 10 Felder um das Sägewerk.
   - **Bauer** (Mühle): erntet reife Felder.
   - **Steinhauer** (Steinbruch): baut Stein an den Felsen ab.
+  - **Fischer** (Fischerhütte): angelt am Ufer bis 6 Felder um die Hütte. Ein Fang dauert
+    8 Sekunden und bringt 4 Nahrung (Hütte auf Stufe 2: 6).
   - **Bäcker** (Bäckerei, 1 Platz): holt das fertige Brot.
 
   Jede Arbeitsstätte hat 2 Plätze (Stufe 2: 3). Leute mit Beruf arbeiten von selbst, ganz
@@ -38,6 +40,9 @@ von oben auf das Dorf.
   50 % schneller lernen. Gesellen tragen einen silbernen Kragen, Meister einen goldenen. Wer den
   Beruf wechselt, behält seine Erfahrung und bekommt den alten Beruf beim nächsten Mal zuerst.
   Wird das Zunfthaus oder die Arbeitsstätte abgerissen, werden die Leute wieder Helfer.
+- **Fischerhütte** (ab Level 3, braucht das Zunfthaus, 60 Holz): steht direkt am Fluss und an
+  einem Weg. Davor liegt ein Steg mit Ruderboot. Fischer in blauer Kleidung mit Strickmütze und
+  Fischkorb setzen sich mit der Angel ans Ufer; die rote Pose wippt, bis etwas anbeißt.
 - **Felsen:** Ein Felsen reicht für 5 Gänge und wird dabei kleiner. Danach bleibt Geröll liegen,
   über das man laufen kann. Wer darauf baut oder einen Weg legt, räumt den Platz für immer frei;
   sonst wächst nach 4 Minuten ein neuer Felsen nach.
@@ -55,8 +60,8 @@ von oben auf das Dorf.
   1:10, Stufe 3: 0:50).
   - **Krieger** (20 Holz, 10 Stein, 5 Gold): kämpfen mit Schwert und Schild, halten viel aus und
     brechen Palisaden auf.
-  - **Bogenschützen** (30 Holz, 10 Gold): schießen aus der Ferne und über Mauern hinweg, halten
-    aber wenig aus.
+  - **Bogenschützen** (30 Holz, 10 Gold, erst ab Kaserne Stufe 2): schießen aus der Ferne und
+    über Mauern hinweg, halten aber wenig aus.
 
   Es wird immer nur einer gleichzeitig ausgebildet, 2 Bewohner arbeiten immer weiter. Platz ist für 4 Soldaten (Stufe 2: 8,
   Stufe 3: 12). Soldaten zählen weiter als Bewohner und essen mit, arbeiten aber nicht.
@@ -77,7 +82,9 @@ von oben auf das Dorf.
   nähere Umgebung ist bekannt, alles andere liegt unter Nebel. Tippe in den Nebel und schicke
   einen **Kundschafter** los (25 Nahrung Proviant, immer nur einer). Er läuft in Echtzeit hin
   (3,5 Sekunden pro Kartenfeld), schaut sich um und kommt zurück; auch dann, wenn das Spiel
-  geschlossen ist. Was er unterwegs sieht, bleibt aufgedeckt. Auf der Karte gibt es 4 fremde
+  geschlossen ist. Was er unterwegs sieht, bleibt aufgedeckt. Um fremde Dörfer, Räuberlager und
+  Tierhöhlen läuft er im Abstand von 2 Feldern herum (nur das Ziel selbst betritt er); die
+  gepunktete Linie zeigt den Umweg schon vorher, und die Reisezeit zählt ihn mit. Auf der Karte gibt es 4 fremde
   Völker, 3 Räuberlager, 2 Lager wilder Tiere und 3 Fundorte. Jeder entdeckte Ort bringt 15 EP;
   Schätze von Fundorten bringt der Kundschafter mit nach Hause. Tippe auf einen Ort, um zu
   sehen, wer dort lebt und wie stark die Verteidiger im Vergleich zu deiner Armee sind.
@@ -140,7 +147,11 @@ von oben auf das Dorf.
   Bau und jeder Aufwertung läuft einer zur Baustelle und hämmert, bis das Gebäude fertig ist;
   man sieht es dabei von unten nach oben wachsen. Ab Level 3 gibt es zwei, ab Level 7 drei.
 - **Bauen:** Im Baumenü ein Gebäude wählen, auf einen freien Platz tippen (oder die Vorschau
-  dorthin ziehen) und noch einmal auf die Vorschau tippen, um zu bauen.
+  dorthin ziehen) und noch einmal auf die Vorschau tippen, um zu bauen. Jedes neue Gebäude muss
+  mit einer Seite direkt an einem Weg stehen (über Eck zählt nicht); die passenden Felder leuchten
+  dabei grün, und der Hinweis oben sagt, warum ein Platz nicht geht. Gebäude, die schon stehen,
+  bleiben stehen, auch wenn man den Weg daneben wegnimmt. Beim Verschieben und Drehen gilt die
+  Regel wieder.
 - **Verschieben:** Ein Gebäude kurz gedrückt halten oder „Verschieben“ nutzen. Das Gebäude wird
   angehoben: auf einen neuen Platz tippen oder es dorthin ziehen und dann auf das Gebäude selbst
   tippen, um es abzustellen (oder „Hier abstellen“). „Abbrechen“ lässt es, wo es war. Wege zieht
@@ -150,7 +161,7 @@ von oben auf das Dorf.
   die Taste R) dreht ein Gebäude um eine Vierteldrehung. Die Tür zeigt dann in eine andere
   Richtung, und die Bewohner stehen vor der neuen Tür.
 - **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
-- **Level und Aufgaben:** 63 Aufgaben führen bis Level 10 und weiter über die Weltkarte. Erfahrung gibt es vor allem für
+- **Level und Aufgaben:** 65 Aufgaben führen bis Level 10 und weiter über die Weltkarte. Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
 
 Ziel ist eine App für iPhone (und Android). Bis dahin läuft das Spiel im Browser.
@@ -246,11 +257,12 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Berufe: Arbeitsstätte, Plätze, Erfahrung pro Arbeit | `JOBS` |
 | Stufen im Beruf: ab wie viel Erfahrung, Arbeitstempo, Pause | `JOB_RANKS` |
 | Zunfthaus: Helfer, die immer bleiben, Lerntempo, Reichweite der Holzfäller | `GUILD` |
+| Fischer: Dauer eines Fangs, Nahrung je Fang, Reichweite am Ufer | `FISHING` |
 | Namen der Bewohner und der Baumeister | `NAMES`, `BUILDER_NAMES` |
-| Truppenarten: Namen und Kosten | `TROOPS` |
+| Truppenarten: Namen, Kosten und ab welcher Stufe der Kaserne | `TROOPS` |
 | Wo auf dem Übungsplatz geübt und geschossen wird | `DRILL_LAYOUT` |
 | Weltkarte: Größe, Sichtweite rund ums Dorf, EP pro Ort | `WORLD_MAP` |
-| Kundschafter: Proviant, Tempo, Sichtweite | `SCOUT` |
+| Kundschafter: Proviant, Tempo, Sichtweite, Abstand zu fremden Orten | `SCOUT` |
 | Orte der Weltkarte: Lage, Anführer, Schwierigkeit, Verteidiger, Beute, Schätze | `PLACES` |
 | Verteidiger und ihre Kampfkraft (Jarl, Krieger, Bär …) | `DEFENDERS` |
 | Namen der Schwierigkeitsstufen | `DIFFICULTY_NAMES` |
@@ -281,7 +293,9 @@ Dorfkarte (`MAP_SEED`) und mit ihr die Baum-Nummern im Spielstand unverändert b
 Ältere Spielstände werden beim Start übernommen: Ein Stand aus Version 0.1 behält sein Level
 und bekommt das neue Lager dazu; die Erfahrung beginnt am Anfang dieses Levels. Auch ein Stand
 aus dem ersten Browser-Prototyp funktioniert noch. Bewohner und Soldaten älterer Stände
-bekommen beim Laden Namen (`state.people` speichert Name, Beruf und Erfahrung jedes Bewohners).
+bekommen beim Laden Namen (`state.people` speichert Name, Beruf und Erfahrung jedes Bewohners). Eine Reise des
+Kundschafters speichert ihren Weg (`map.scout.route`); ältere Reisen ohne Weg laufen geradeaus zu
+Ende.
 
 Gespeichert wird nur die Nummer der aktuellen Aufgabe. Wer neue Aufgaben mitten in die Liste
 einfügt, trägt sie in `QUEST_INSERTS` (`config.ts`) ein, damit alte Spielstände weiter auf die
@@ -303,6 +317,7 @@ richtige Aufgabe zeigen.
 - [x] Jarle, Schwierigkeit, Beute, Siegchance und fremde Orte aus der Nähe ansehen
 - [x] Angriffe: Truppen selbst aufstellen und kämpfen, Bogenschützen, Gefallene
 - [x] Namen, Zunfthaus und Berufe mit Stufen; Markt mit Menge und Bestätigen
+- [x] Bauen nur an Wegen, Fischerhütte und Fischer, Kundschafter mit Umweg
 - [ ] Befehle im Kampf und weitere Truppenarten
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik

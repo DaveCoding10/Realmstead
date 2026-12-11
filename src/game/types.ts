@@ -7,7 +7,7 @@ export type Cost = Partial<Resources>;
 /** Waren, die man am Markt gegen Gold handeln kann */
 export type TradeKey = Exclude<ResKey, 'gold'>;
 
-export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'zunfthaus' | 'markt' | 'baeckerei' | 'schmiede' | 'kaserne' | 'uebungsplatz';
+export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'zunfthaus' | 'fischerhuette' | 'markt' | 'baeckerei' | 'schmiede' | 'kaserne' | 'uebungsplatz';
 
 /** Punkt auf dem Boden (Welt-Koordinaten, 1 Einheit = 1 Feld) */
 export interface Vec2 {
@@ -156,6 +156,8 @@ export interface Stats {
   promoted: number;
   /** Besiegte Dörfer (Völker mit Jarl) */
   jarls: number;
+  /** Gefangene Fische (jeder Fang zählt einmal) */
+  fish: number;
   built: Partial<Record<BuildingType, number>>;
 }
 
@@ -174,6 +176,8 @@ export interface ScoutTrip {
   start: number;
   /** Dauer des Hinwegs in Millisekunden; der Rückweg dauert genauso lange */
   out: number;
+  /** Weg von Eichenau zum Ziel um fremde Orte herum (fehlt bei älteren Reisen: gerade Linie) */
+  route?: Vec2[];
   /** Was er gesehen hat, steht schon in MapState.seen */
   seen: boolean;
   /** Fundorte, deren Schätze er mit nach Hause bringt */
@@ -230,6 +234,8 @@ export type Task =
   | { type: 'chop'; tree: number }
   | { type: 'harvest'; building: number }
   | { type: 'mine'; rock: number }
+  /** Nur Fischer: am Ufer neben diesem Wasserfeld angeln */
+  | { type: 'fish'; x: number; z: number }
   /** Nur Baumeister: an einer Baustelle oder Aufwertung arbeiten */
   | { type: 'build'; building: number }
   /** Nur Soldaten: auf einem Übungsplatz an einem Platz üben (bow = als Bogenschütze) */
@@ -295,6 +301,8 @@ export type GameEvent =
   | { type: 'inspect'; building: BuildingData }
   | { type: 'treeChanged'; index: number }
   | { type: 'rockChanged'; index: number }
+  /** Ein Fischer hat etwas gefangen (Wasserfeld) */
+  | { type: 'fishCaught'; x: number; z: number }
   | { type: 'pathAdded'; x: number; z: number }
   | { type: 'pathRemoved'; x: number; z: number }
   | { type: 'villagerAdded'; villager: Villager }

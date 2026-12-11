@@ -15,6 +15,7 @@ import {
   DRILL_LAYOUT,
   EFFECTS,
   EXTRA_UNLOCKS,
+  FISHING,
   FOOD,
   GUILD,
   HOME_PLACE,
@@ -90,7 +91,7 @@ import type {
   Villager,
 } from './types';
 import { footprintCenter, tileCenter, worldToTile, type World } from './world';
-import { HOME_STRIP, inStrips, onMap, scoutOutMs, scoutPhase, scoutPos, tripMs, tripStrips, type ScoutPhase } from './worldmap';
+import { HOME_STRIP, inStrips, onMap, scoutOutMs, scoutPhase, scoutPos, scoutRoute, tripMs, tripRoute, tripStrips, type ScoutPhase } from './worldmap';
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>;
 
@@ -132,6 +133,10 @@ export interface FigureInfo {
 const WORK_STANDOFF = 0.3;
 /** Höchstens so oft erscheint der Hinweis „Lager voll“ */
 const FULL_TOAST_MS = 15000;
+/** Hinweis, wenn ein Gebäude nicht an einem Weg stehen würde */
+export const PATH_RULE = 'Gebäude stehen nur direkt an einem Weg. Lege zuerst einen Weg an.';
+/** Hinweis, wenn ein Gebäude am Wasser stehen muss (Fischerhütte) */
+export const shoreRule = (type: BuildingType): string => `Die ${BUILDINGS[type].name} steht direkt am Wasser. Suche einen Platz am Ufer.`;
 
 function defaultStorage(): KeyValueStore | null {
   try {
@@ -154,7 +159,7 @@ function emptyState(): GameState {
     paths: [],
     trees: {},
     rocks: {},
-    stats: { chop: 0, harvest: 0, mine: 0, path: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, built: {} },
+    stats: { chop: 0, harvest: 0, mine: 0, path: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, fish: 0, built: {} },
     map: { opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null },
     battle: null,
     quest: 0,
@@ -270,9 +275,14 @@ function normalizeMap(o: any): MapState {
   const ids = (list: unknown): string[] =>
     Array.isArray(list) ? [...new Set(list.filter((id): id is string => typeof id === 'string' && id !== HOME_PLACE.id && !!placeById(id)))] : [];
   const t = m.scout;
+  // Weg um fremde Orte herum (seit Version 0.0.13); ältere Reisen gehen geradeaus
+  const route = (r: unknown): { route?: Vec2[] } => {
+    if (!Array.isArray(r) || r.length < 2 || !r.every((p) => p && isNum(p.x) && isNum(p.z))) return {};
+    return { route: r.map((p: Vec2) => ({ x: p.x, z: p.z })) };
+  };
   const scout: ScoutTrip | null =
     t && isNum(t.x) && isNum(t.z) && isNum(t.start) && isNum(t.out)
-      ? { x: t.x, z: t.z, start: t.start, out: Math.max(0, t.out), seen: !!t.seen, carry: ids(t.carry) }
+      ? { x: t.x, z: t.z, start: t.start, out: Math.max(0, t.out), seen: !!t.seen, carry: ids(t.carry), ...route(t.route) }
       : null;
   return {
     opened: !!m.opened,
@@ -330,6 +340,8 @@ export class Game {
   private readonly listeners = new Set<(e: GameEvent) => void>();
   private readonly busyTrees = new Set<number>();
   private readonly busyFields = new Set<number>();
+  /** Wasserfelder, an denen gerade ein Fischer angelt (x * Größe + z) */
+  private readonly busyWater = new Set<number>();
   private readonly busyRocks = new Set<number>();
   private readonly grid: PathGrid;
   /** Wie grid, nur dürfen Soldaten zusätzlich über Übungsplätze gehen */
@@ -448,24 +460,71 @@ export class Game {
     const t = this.world.tiles[x][z];
     return !t.water && !(t.rock >= 0 && this.rockAlive(t.rock)) && !this.bid[x][z] && !(t.tree >= 0 && this.treeAlive(t.tree));
   }
-  canPlace(type: BuildingType, x: number, z: number, rot = 0): boolean {
+  /** Ist auf diesen Feldern Platz für das Gebäude (ohne die Regel mit dem Weg)? */
+  fits(type: BuildingType, x: number, z: number, rot = 0): boolean {
     const d = footprint(type, rot);
     for (let i = 0; i < d.w; i++) for (let j = 0; j < d.h; j++) if (!this.tileFree(x + i, z + j)) return false;
     return true;
   }
-  /** Kann ein Gebäude hierhin verschoben (und gedreht) werden? Seine eigenen Felder zählen als frei. */
-  canMove(id: number, x: number, z: number, rot?: number): boolean {
+  /** Grenzt das Gebäude an dieser Stelle mit einer Seite direkt an einen Weg? */
+  touchesPath(type: BuildingType, x: number, z: number, rot = 0): boolean {
+    const d = footprint(type, rot);
+    const at = (tx: number, tz: number) => this.inBounds(tx, tz) && this.path[tx][tz];
+    for (let i = 0; i < d.w; i++) if (at(x + i, z - 1) || at(x + i, z + d.h)) return true;
+    for (let j = 0; j < d.h; j++) if (at(x - 1, z + j) || at(x + d.w, z + j)) return true;
+    return false;
+  }
+  /** Grenzt das Gebäude an dieser Stelle mit einer Seite direkt an Wasser? */
+  touchesWater(type: BuildingType, x: number, z: number, rot = 0): boolean {
+    const d = footprint(type, rot);
+    const at = (tx: number, tz: number) => this.inBounds(tx, tz) && this.world.tiles[tx][tz].water;
+    for (let i = 0; i < d.w; i++) if (at(x + i, z - 1) || at(x + i, z + d.h)) return true;
+    for (let j = 0; j < d.h; j++) if (at(x - 1, z + j) || at(x + d.w, z + j)) return true;
+    return false;
+  }
+  /** Freie Felder direkt an einem Weg (own: die Felder dieses Gebäudes zählen als frei) */
+  pathSideCells(own = 0): { x: number; z: number }[] {
+    const out: { x: number; z: number }[] = [];
+    const at = (tx: number, tz: number) => this.inBounds(tx, tz) && this.path[tx][tz];
+    for (let x = 0; x < this.size; x++) {
+      for (let z = 0; z < this.size; z++) {
+        if (!this.tileFree(x, z) && !(own && this.bid[x][z] === own)) continue;
+        if (at(x - 1, z) || at(x + 1, z) || at(x, z - 1) || at(x, z + 1)) out.push({ x, z });
+      }
+    }
+    return out;
+  }
+  /** Warum das Gebäude hier nicht stehen kann, oder null, wenn es passt */
+  placeBlocker(type: BuildingType, x: number, z: number, rot = 0): string | null {
+    if (!this.fits(type, x, z, rot)) return 'Hier ist kein Platz.';
+    if (BUILDINGS[type].shore && !this.touchesWater(type, x, z, rot)) return shoreRule(type);
+    if (!this.touchesPath(type, x, z, rot)) return PATH_RULE;
+    return null;
+  }
+  /** Gebäude stehen auf freien Feldern und direkt an einem Weg */
+  canPlace(type: BuildingType, x: number, z: number, rot = 0): boolean {
+    return this.placeBlocker(type, x, z, rot) === null;
+  }
+  /** Warum ein Gebäude nicht hierhin verschoben werden kann, oder null. Seine eigenen Felder zählen als frei. */
+  moveBlocker(id: number, x: number, z: number, rot?: number): string | null {
     const b = this.getBuilding(id);
-    if (!b) return false;
-    const d = footprint(b.type, rot ?? b.rot);
+    if (!b) return 'Hier ist kein Platz.';
+    const r = rot ?? b.rot;
+    const d = footprint(b.type, r);
     for (let i = 0; i < d.w; i++) {
       for (let j = 0; j < d.h; j++) {
         const tx = x + i;
         const tz = z + j;
-        if (!(this.inBounds(tx, tz) && this.bid[tx][tz] === id) && !this.tileFree(tx, tz)) return false;
+        if (!(this.inBounds(tx, tz) && this.bid[tx][tz] === id) && !this.tileFree(tx, tz)) return 'Hier ist kein Platz.';
       }
     }
-    return true;
+    if (BUILDINGS[b.type].shore && !this.touchesWater(b.type, x, z, r)) return shoreRule(b.type);
+    if (!this.touchesPath(b.type, x, z, r)) return PATH_RULE;
+    return null;
+  }
+  /** Kann ein Gebäude hierhin verschoben (und gedreht) werden? */
+  canMove(id: number, x: number, z: number, rot?: number): boolean {
+    return this.moveBlocker(id, x, z, rot) === null;
   }
 
   /* ---------------- Abfragen: Rohstoffe und Lager ---------------- */
@@ -701,6 +760,10 @@ export class Game {
   /** Warum gerade kein Soldat ausgebildet werden kann, oder null */
   trainBlocker(b: BuildingData, kind: TroopKind = 'krieger'): Blocker | null {
     if (!b.done) return { short: 'Wird gebaut', long: 'Die Kaserne wird noch gebaut.' };
+    const need = TROOPS[kind].minLevel;
+    if (b.level < need) {
+      return { short: `Ab Kaserne Stufe ${need}`, long: `${TROOPS[kind].plural} bildest du erst ab Kaserne Stufe ${need} aus. Werte deine Kaserne auf.` };
+    }
     if (b.training) return { short: 'Ausbildung läuft', long: 'In der Kaserne wird gerade ein Soldat ausgebildet. Warte, bis er fertig ist.' };
     const cap = this.armyCapacity();
     if (this.state.army.length >= cap) {
@@ -815,6 +878,7 @@ export class Game {
     else if (v.leaving) doing = 'zieht fort';
     else if (t?.type === 'chop') doing = there ? 'hackt Holz' : 'geht Holz hacken';
     else if (t?.type === 'mine') doing = there ? 'haut Stein' : 'geht zum Felsen';
+    else if (t?.type === 'fish') doing = there ? 'angelt' : 'geht angeln';
     else if (t?.type === 'harvest') {
       const bakery = site(t.building)?.type === 'baeckerei';
       doing = there ? (bakery ? 'holt Brot' : 'erntet das Feld') : bakery ? 'geht zur Bäckerei' : 'geht zum Feld';
@@ -927,7 +991,7 @@ export class Game {
       const b = this.getBuilding(task.building);
       return atLevel(ARMY.drillMs, b?.level ?? 1);
     }
-    const base = task.type === 'chop' ? TIMING.chopMs : task.type === 'mine' ? TIMING.mineMs : TIMING.harvestMs;
+    const base = task.type === 'chop' ? TIMING.chopMs : task.type === 'mine' ? TIMING.mineMs : task.type === 'fish' ? FISHING.fishMs : TIMING.harvestMs;
     const skill = v?.job ? (JOB_RANKS[v.jobRank ?? 0]?.work ?? 1) : 1;
     return base * skill * this.bonus('brunnen', EFFECTS.wellWork) * this.toolFactor() * (this.isHungry() ? FOOD.hungerWork : 1);
   }
@@ -1035,6 +1099,15 @@ export class Game {
   scoutPhase(now = this.now()): ScoutPhase {
     const t = this.state.map.scout;
     return t ? scoutPhase(t, now) : 'home';
+  }
+  /** Weg, den der Kundschafter zu einem Ziel nehmen würde (um fremde Orte herum) */
+  scoutRoute(x: number, z: number): Vec2[] {
+    return scoutRoute(x, z);
+  }
+  /** Weg der laufenden Reise; null = zu Hause */
+  scoutTripRoute(): Vec2[] | null {
+    const t = this.state.map.scout;
+    return t ? tripRoute(t) : null;
   }
   /** Wo der Kundschafter ist; null = zu Hause */
   scoutPos(now = this.now()): Vec2 | null {
@@ -1185,7 +1258,9 @@ export class Game {
     const blocker = this.scoutBlocker(x, z);
     if (blocker) return this.toast(blocker.long);
     this.pay(SCOUT.cost);
-    this.state.map.scout = { x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100, start: this.now(), out: scoutOutMs(x, z), seen: false, carry: [] };
+    const route = scoutRoute(x, z);
+    const end = route[route.length - 1];
+    this.state.map.scout = { x: end.x, z: end.z, start: this.now(), out: scoutOutMs(x, z), seen: false, carry: [], route };
     this.state.stats.scouts++;
     this.emit({ type: 'scoutChanged' });
     this.toast(`Dein Kundschafter bricht auf. In ${formatDuration(this.scoutRemainingMs() / 1000)} ist er zurück.`);
@@ -1243,7 +1318,8 @@ export class Game {
     const blocker = this.buildBlocker(type);
     if (blocker) return this.toast(blocker.long);
     rot = ((rot % 4) + 4) % 4;
-    if (!this.canPlace(type, x, z, rot)) return this.toast('Hier ist kein Platz.');
+    const spot = this.placeBlocker(type, x, z, rot);
+    if (spot) return this.toast(spot);
     this.pay(def.cost);
     const b: BuildingData = { id: this.state.nextId++, type, x, z, start: this.now(), dur: this.buildSeconds(def.time), done: false, level: 1, rot };
     this.forFootprint(b, (tx, tz) => this.clearRemains(tx, tz));
@@ -1441,7 +1517,8 @@ export class Game {
     if (!b) return false;
     const r = (((rot ?? b.rot) % 4) + 4) % 4;
     if (b.x === x && b.z === z && b.rot === r) return true;
-    if (!this.canMove(id, x, z, r)) return this.toast('Hier ist kein Platz.');
+    const spot = this.moveBlocker(id, x, z, r);
+    if (spot) return this.toast(spot);
     this.forFootprint(b, (tx, tz) => {
       this.bid[tx][tz] = 0;
     });
@@ -1539,10 +1616,13 @@ export class Game {
     if (!b) return false;
     const rot = (b.rot + 1) % 4;
     const tries: [number, number][] = [[0, 0], [0, -1], [-1, 0], [1, -1], [-1, 1], [0, 1], [1, 0], [-1, -1], [1, 1]];
+    let offPath = false;
     for (const [dx, dz] of tries) {
-      if (this.canMove(id, b.x + dx, b.z + dz, rot)) return this.moveBuilding(id, b.x + dx, b.z + dz, rot);
+      const why = this.moveBlocker(id, b.x + dx, b.z + dz, rot);
+      if (!why) return this.moveBuilding(id, b.x + dx, b.z + dz, rot);
+      if (why === PATH_RULE) offPath = true;
     }
-    return this.toast('Zum Drehen ist hier zu wenig Platz.');
+    return this.toast(offPath ? 'Gedreht stünde es nicht mehr direkt an einem Weg.' : 'Zum Drehen ist hier zu wenig Platz.');
   }
 
   /** Ein Wegfeld auf ein freies Feld verlegen; kostet nichts */
@@ -1966,6 +2046,7 @@ export class Game {
       if (t.type === 'chop') this.busyTrees.add(t.tree);
       else if (t.type === 'mine') this.busyRocks.add(t.rock);
       else if (t.type === 'harvest') this.busyFields.add(t.building);
+      else if (t.type === 'fish') this.busyWater.add(t.x * this.size + t.z);
     }
   }
 
@@ -1995,6 +2076,12 @@ export class Game {
         .sort((a, c) => a.d - c.d)
         .slice(0, 4)
         .map((r) => ({ type: 'mine', rock: r.i }));
+    } else if (k === 'fischer') {
+      if (this.isFull('food') && !this.marketLevel()) return null;
+      tasks = this.fishingSpots(work)
+        .filter((w) => !this.busyWater.has(w.x * this.size + w.z))
+        .slice(0, 4)
+        .map((w) => ({ type: 'fish', x: w.x, z: w.z }));
     } else {
       if (this.isFull('food') && !this.marketLevel()) return null;
       const now = this.now();
@@ -2007,6 +2094,23 @@ export class Game {
       if (plan && (!best || plan.cost < best.plan.cost)) best = { task, plan };
     }
     return best;
+  }
+
+  /** Wasserfelder in Reichweite einer Fischerhütte, an deren Ufer man stehen kann, die nächsten zuerst */
+  fishingSpots(hut: BuildingData): Cell[] {
+    const c = this.centerOf(hut);
+    const spots: { x: number; z: number; d: number }[] = [];
+    for (let x = 0; x < this.size; x++) {
+      for (let z = 0; z < this.size; z++) {
+        if (!this.world.tiles[x][z].water) continue;
+        const t = tileCenter(x, z, this.size);
+        const d = Math.hypot(t.x - c.x, t.z - c.z);
+        if (d > FISHING.reach) continue;
+        const shore = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => this.walkable(x + dx, z + dz));
+        if (shore) spots.push({ x, z, d });
+      }
+    }
+    return spots.sort((a, b) => a.d - b.d).map(({ x, z }) => ({ x, z }));
   }
 
   /** Eine Arbeit im Beruf ist geschafft: Erfahrung, vielleicht die nächste Stufe, dann eine Pause */
@@ -2175,6 +2279,11 @@ export class Game {
     if (task.type === 'mine') {
       const r = this.world.rocks[task.rock];
       return { goals: this.ring(r.x, r.z, 1, 1), face: tileCenter(r.x, r.z, this.size) };
+    }
+    if (task.type === 'fish') {
+      // Am Ufer direkt neben dem Wasserfeld (nicht über Eck), Blick aufs Wasser
+      const goals = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => ({ x: task.x + dx, z: task.z + dz })).filter((c) => this.walkable(c.x, c.z));
+      return { goals, face: tileCenter(task.x, task.z, this.size) };
     }
     const b = this.getBuilding(task.building);
     if (!b) return null;
@@ -2405,6 +2514,7 @@ export class Game {
     if (task.type === 'chop') this.busyTrees.delete(task.tree);
     else if (task.type === 'mine') this.busyRocks.delete(task.rock);
     else if (task.type === 'harvest') this.busyFields.delete(task.building);
+    else if (task.type === 'fish') this.busyWater.delete(task.x * this.size + task.z);
   }
 
   private onPathAt(p: Vec2): boolean {
@@ -2673,6 +2783,21 @@ export class Game {
       this.state.stats.mine++;
       this.showGain('stone', r, at);
       this.gainXP(YIELD.xpMine, at, 380);
+    } else if (task.type === 'fish') {
+      // Ohne Fischerhütte (abgerissen) gibt es nichts
+      const hut = this.workplaceOf('fischer');
+      if (!hut) return false;
+      const c = tileCenter(task.x, task.z, this.size);
+      const at = { x: c.x, y: 0.7, z: c.z };
+      const r = this.store('food', atLevel(FISHING.catch, hut.level));
+      if (!r.stored && !r.sold) {
+        this.storageFull('food', at);
+        return false;
+      }
+      this.state.stats.fish++;
+      this.emit({ type: 'fishCaught', x: task.x, z: task.z });
+      this.showGain('food', r, at);
+      this.gainXP(YIELD.xpHarvest, at, 380);
     } else {
       const b = this.getBuilding(task.building);
       if (!b) return false;
@@ -2884,7 +3009,7 @@ export class Game {
           if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
           const x = home.x + dx;
           const z = home.z + dz;
-          if (!this.canPlace('lager', x, z)) continue;
+          if (!this.fits('lager', x, z)) continue;
           const b: BuildingData = { id: this.state.nextId++, type: 'lager', x, z, start: this.now() - 1e7, dur: BUILDINGS.lager.time, done: true, level: 1, rot: 0 };
           this.forFootprint(b, (tx, tz) => {
             this.clearRemains(tx, tz);
@@ -2919,6 +3044,7 @@ export class Game {
     this.busyTrees.clear();
     this.busyFields.clear();
     this.busyRocks.clear();
+    this.busyWater.clear();
     this.eatAcc = 0;
     this.wasHungry = false;
     this.syncPeople();

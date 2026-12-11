@@ -1328,6 +1328,9 @@ body.onsite .actions, body.onsite .quest {
 .jd.steinhauer {
   background: #7D7A86;
 }
+.jd.fischer {
+  background: #3F6E8C;
+}
 .jd.baecker {
   background: #F1E4C6;
 }
@@ -1340,6 +1343,8 @@ body.onsite .actions, body.onsite .quest {
 .body .who {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  margin-right: 0;
   gap: 3px;
   margin: 2px 0 4px;
   padding: 0;
