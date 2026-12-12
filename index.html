@@ -44,9 +44,10 @@
 </div>
 
 <div class="sheet" id="sheet" hidden>
-  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="sheetT">
+  <div class="panel build" role="dialog" aria-modal="true" aria-labelledby="sheetT">
     <div class="ph"><h2 id="sheetT">Bauen</h2><span id="slots"></span><button type="button" class="icon" data-close aria-label="Schließen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F6EBD3" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-    <div class="list" id="blist"></div>
+    <div class="tabs" id="btabs" role="tablist" aria-label="Kategorien"></div>
+    <div class="list" id="blist" role="tabpanel"></div>
     <p class="hint">Tipp: Tippe im Dorf auf ein Gebäude, um es aufzuwerten.</p>
   </div>
 </div>
@@ -70,8 +71,9 @@
     <div class="ph"><h2 id="menuT">Menü</h2><button type="button" class="icon" data-close aria-label="Schließen"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#F6EBD3" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div class="body">
       <p><b>Steuerung:</b> Ziehen verschiebt die Karte. Zwei Finger oder das Mausrad zoomen. Tippe auf einen Baum zum Holzhacken, auf ein goldenes Feld zum Ernten und auf Felsen für Stein (mit Steinbruch). Tippe auf ein Gebäude, um es aufzuwerten. „Drehen“ (oder die Taste R) dreht ein Gebäude.</p>
+      <p><b>Baumenü:</b> Die Gebäude sind nach Wohnen, Nahrung, Rohstoffe, Handwerk und Militär sortiert. Die grüne Zahl zeigt, wie viel du dort gerade bauen kannst, der goldene Punkt den Reiter deiner Aufgabe. Rote Kosten fehlen dir noch. Unter „Schon gebaut“ bringt dich „Zeigen“ direkt zum Gebäude.</p>
       <p><b>Bauen nur an Wegen:</b> Jedes neue Gebäude muss mit einer Seite direkt an einem Weg stehen (über Eck zählt nicht). Beim Bauen und Verschieben leuchten die passenden Felder grün. Lege also zuerst einen Weg dorthin, wo du bauen willst.</p>
-      <p><b>Zäune</b> (ab Level 2): Wähle im Baumenü „Zaun“ und tippe oder ziehe über freie Felder, 2 Holz pro Feld. Zäune nebeneinander verbinden sich. Tippe auf einen Zaun, um ihn wieder abzubauen. Deine Bewohner gehen außen herum; nur wenn es gar nicht anders geht, steigen sie darüber.</p>
+      <p><b>Zäune</b> (ab Level 2): Wähle im Baumenü unter „Wohnen“ den „Zaun“ und tippe oder ziehe über freie Felder, 2 Holz pro Feld. Zäune nebeneinander verbinden sich. Tippe auf einen Zaun, um ihn wieder abzubauen. Deine Bewohner gehen außen herum; nur wenn es gar nicht anders geht, steigen sie darüber.</p>
       <p><b>Verschieben:</b> Halte ein Gebäude gedrückt oder nutze „Verschieben“. Das Gebäude wird angehoben: Tippe auf den neuen Platz oder ziehe es dorthin, dann tippe auf das Gebäude selbst, um es abzustellen. Wege ziehst du einfach an eine neue Stelle.</p>
       <p><b>Felsen</b> geben nach ein paar Gängen nichts mehr her und zerfallen zu Geröll. Baue etwas darauf oder lege einen Weg, dann ist der Platz für immer frei. Sonst wächst mit der Zeit ein neuer Felsen nach.</p>
       <p><b>Baumeister</b> (orange mit gelbem Hut) bauen deine Gebäude. Freie Bewohner spazieren über deine Wege oder ruhen sich zu Hause aus; dann raucht der Schornstein. Tippst du auf einen Baum oder ein Feld, kommt sofort ein Helfer heraus. Tippe auf einen Bewohner, dann siehst du seinen Namen, seinen Beruf und was er gerade tut.</p>

@@ -554,7 +554,18 @@ function start(): void {
     () => (screen === 'map' ? endPlan() : endMode()),
     rotateAny,
   );
-  const buildSheet = new BuildSheet(game, startPlace, () => startPath(true));
+  /** Ein vorhandenes Gebäude aus dem Baumenü heraus zeigen: Blick dorthin und sein Fenster öffnen */
+  const showBuilding = (id: number): void => {
+    const b = game.getBuilding(id);
+    if (!b) return;
+    endMode();
+    showFigure(0);
+    const c = game.centerOf(b);
+    rig.lookAt(c.x, c.z);
+    info.open(id);
+    select({ kind: 'building', id }, 0);
+  };
+  const buildSheet = new BuildSheet(game, startPlace, () => startPath(true), showBuilding);
   const menu = new Menu(() => {
     closeMap();
     endMode();
@@ -1082,6 +1093,7 @@ function start(): void {
     closeMap,
     openSite,
     closeSite,
+    buildSheet,
   };
 }
 
@@ -1091,6 +1103,7 @@ declare global {
       game: Game;
       rig: CameraRig;
       camera: import('three').PerspectiveCamera;
+      buildSheet: BuildSheet;
       mapRig: CameraRig;
       mapCamera: import('three').PerspectiveCamera;
       siteRig: CameraRig;

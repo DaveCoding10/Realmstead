@@ -900,6 +900,29 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
 /** Reihenfolge im Baumenü */
 export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'zunfthaus', 'fischerhuette', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz'];
 
+/** Ein Eintrag im Baumenü: ein Gebäude oder der Zaun */
+export type BuildEntry = BuildingType | 'zaun';
+export type BuildCategoryId = 'wohnen' | 'nahrung' | 'rohstoffe' | 'handwerk' | 'militaer';
+export interface BuildCategory {
+  id: BuildCategoryId;
+  name: string;
+  /** Kurzer Satz über dem Inhalt des Reiters */
+  text: string;
+  entries: BuildEntry[];
+}
+
+/** Reiter im Baumenü; jedes Gebäude steht in genau einem */
+export const BUILD_CATEGORIES: BuildCategory[] = [
+  { id: 'wohnen', name: 'Wohnen', text: 'Platz für deine Bewohner und alles, was das Dorf schöner macht.', entries: ['haus', 'brunnen', 'zaun'] },
+  { id: 'nahrung', name: 'Nahrung', text: 'Felder, Mühle, Fischer und Bäcker machen dein Dorf satt.', entries: ['feld', 'muehle', 'fischerhuette', 'baeckerei'] },
+  { id: 'rohstoffe', name: 'Rohstoffe', text: 'Mehr Holz und Stein und ein Lager, in das alles hineinpasst.', entries: ['lager', 'saege', 'steinbruch'] },
+  { id: 'handwerk', name: 'Handwerk', text: 'Berufe, Handel mit Gold und bessere Werkzeuge.', entries: ['zunfthaus', 'markt', 'schmiede'] },
+  { id: 'militaer', name: 'Militär', text: 'Soldaten ausbilden und üben lassen.', entries: ['kaserne', 'uebungsplatz'] },
+];
+
+/** In welchem Reiter ein Eintrag steht */
+export const categoryOf = (entry: BuildEntry): BuildCategory | undefined => BUILD_CATEGORIES.find((c) => c.entries.includes(entry));
+
 export const maxLevelOf = (type: BuildingType): number => BUILDINGS[type].upgrades.length + 1;
 
 /** Was ein Gebäude auf einer Stufe bewirkt, als Satz für die Oberfläche */
@@ -992,6 +1015,8 @@ export interface QuestDef {
   goal: number;
   xp: number;
   progress: (s: GameState) => number;
+  /** Diese Aufgabe verlangt einen Neubau: Das Baumenü öffnet sich dort und hebt das Gebäude hervor */
+  build?: BuildingType;
 }
 
 const reachLevel = (level: number, xp: number, tip = 'Holzhacken, Ernten, Steinabbau, Bauen und Aufgaben geben Erfahrung.'): QuestDef => ({
@@ -1005,21 +1030,21 @@ const reachLevel = (level: number, xp: number, tip = 'Holzhacken, Ernten, Steina
 export const QUESTS: QuestDef[] = [
   { title: 'Hacke 3 Bäume', tip: 'Tippe auf einen Baum. Ein Bewohner geht hin und hackt Holz.', goal: 3, xp: 10, progress: (s) => s.stats.chop },
   { title: 'Ernte das Weizenfeld', tip: 'Sobald das Feld golden ist, tippe darauf.', goal: 1, xp: 10, progress: (s) => s.stats.harvest },
-  { title: 'Baue ein neues Feld', tip: 'Deine Bewohner essen. Mehr Felder bringen mehr Nahrung. Tippe auf „Bauen“ und wähle einen Platz direkt an einem Weg.', goal: 1, xp: 10, progress: (s) => s.stats.built.feld ?? 0 },
+  { title: 'Baue ein neues Feld', tip: 'Deine Bewohner essen. Mehr Felder bringen mehr Nahrung. Tippe auf „Bauen“ und wähle einen Platz direkt an einem Weg.', goal: 1, xp: 10, progress: (s) => s.stats.built.feld ?? 0, build: 'feld' },
   { title: 'Lege 4 Wegfelder', tip: 'Tippe auf „Wege“. Auf Wegen laufen deine Bewohner schneller, und neue Gebäude stehen immer direkt an einem Weg.', goal: 4, xp: 10, progress: (s) => s.stats.path },
-  { title: 'Baue ein Wohnhaus', tip: 'Ein neues Haus bringt 2 Bewohner. Denk daran: Sie wollen auch essen.', goal: 1, xp: 15, progress: (s) => s.stats.built.haus ?? 0 },
+  { title: 'Baue ein Wohnhaus', tip: 'Ein neues Haus bringt 2 Bewohner. Denk daran: Sie wollen auch essen.', goal: 1, xp: 15, progress: (s) => s.stats.built.haus ?? 0, build: 'haus' },
   { title: 'Ernte 8 Mal', tip: 'Behalte deine Nahrung im Blick. Ohne Essen arbeiten deine Bewohner langsamer.', goal: 8, xp: 15, progress: (s) => s.stats.harvest },
   reachLevel(2, 10),
   { title: 'Baue das Lager auf Stufe 2 aus', tip: 'Tippe auf dein Lager und dann auf „Aufwerten“. Ein größeres Lager fasst mehr.', goal: 2, xp: 20, progress: (s) => bestLevel(s, 'lager') },
-  { title: 'Baue einen Brunnen', tip: 'Mit einem Brunnen arbeiten deine Bewohner schneller.', goal: 1, xp: 20, progress: (s) => builtCount(s, 'brunnen') },
-  { title: 'Baue ein Sägewerk', tip: 'Das Sägewerk bringt mehr Holz pro Hieb.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'saege') },
+  { title: 'Baue einen Brunnen', tip: 'Mit einem Brunnen arbeiten deine Bewohner schneller.', goal: 1, xp: 20, progress: (s) => builtCount(s, 'brunnen'), build: 'brunnen' },
+  { title: 'Baue ein Sägewerk', tip: 'Das Sägewerk bringt mehr Holz pro Hieb.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'saege'), build: 'saege' },
   { title: 'Habe 8 Bewohner', tip: 'Baue weitere Wohnhäuser, aber sorge für genug Nahrung.', goal: 8, xp: 25, progress: villagerTotal },
   reachLevel(3, 15),
-  { title: 'Baue einen Steinbruch', tip: 'Danach können deine Bewohner an den Felsen im Südosten Stein abbauen.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'steinbruch') },
+  { title: 'Baue einen Steinbruch', tip: 'Danach können deine Bewohner an den Felsen im Südosten Stein abbauen.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'steinbruch'), build: 'steinbruch' },
   { title: 'Baue 10 Mal Stein ab', tip: 'Tippe auf einen Felsen. Nach ein paar Gängen ist er abgebaut und der Platz frei.', goal: 10, xp: 25, progress: (s) => s.stats.mine },
-  { title: 'Baue eine Mühle', tip: 'Die Mühle bringt mehr Nahrung pro Ernte.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'muehle') },
+  { title: 'Baue eine Mühle', tip: 'Die Mühle bringt mehr Nahrung pro Ernte.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'muehle'), build: 'muehle' },
   // Version 0.0.12: Zunfthaus und Berufe (siehe QUEST_INSERTS)
-  { title: 'Baue ein Zunfthaus', tip: 'Im Zunfthaus gibst du Bewohnern einen Beruf. Dann arbeiten sie von selbst und bekommen dafür Lohn in Gold.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'zunfthaus') },
+  { title: 'Baue ein Zunfthaus', tip: 'Im Zunfthaus gibst du Bewohnern einen Beruf. Dann arbeiten sie von selbst und bekommen dafür Lohn in Gold.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'zunfthaus'), build: 'zunfthaus' },
   {
     title: 'Gib einem Bewohner einen Beruf',
     tip: 'Tippe auf das Zunfthaus und dann beim Holzfäller auf „+“. Er braucht ein Sägewerk. Seinen Lohn zahlst du anfangs aus der Kasse der Zunft.',
@@ -1034,32 +1059,33 @@ export const QUESTS: QuestDef[] = [
     goal: 1,
     xp: 25,
     progress: (s) => builtCount(s, 'fischerhuette'),
+    build: 'fischerhuette',
   },
   { title: 'Fange 5 Fische', tip: 'Mache im Zunfthaus einen Helfer zum Fischer. Er angelt von selbst am Fluss.', goal: 5, xp: 25, progress: (s) => s.stats.fish },
   { title: 'Werte ein Feld auf Stufe 2 auf', tip: 'Tippe auf ein Feld, das gerade wächst, und dann auf „Aufwerten“.', goal: 1, xp: 25, progress: (s) => builtCount(s, 'feld', 2) },
   reachLevel(4, 20),
-  { title: 'Baue einen Markt', tip: 'Am Markt tauschst du Holz, Nahrung und Stein gegen Gold. Gold brauchst du für die großen Aufwertungen.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'markt') },
+  { title: 'Baue einen Markt', tip: 'Am Markt tauschst du Holz, Nahrung und Stein gegen Gold. Gold brauchst du für die großen Aufwertungen.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'markt'), build: 'markt' },
   { title: 'Verdiene 15 Gold', tip: 'Tippe auf den Markt und verkaufe, was du übrig hast. Ist das Lager voll, verkauft der Markt den Rest von selbst. Gold brauchst du auch für den Lohn deiner Arbeiter.', goal: 15, xp: 30, progress: (s) => s.stats.gold },
   { title: 'Werte ein Wohnhaus auf Stufe 2 auf', tip: 'Ein größeres Haus bringt einen weiteren Bewohner.', goal: 1, xp: 40, progress: (s) => builtCount(s, 'haus', 2) },
   { title: 'Baue das Lager auf Stufe 3 aus', tip: 'Für größere Bauten brauchst du mehr Platz im Lager.', goal: 3, xp: 40, progress: (s) => bestLevel(s, 'lager') },
-  { title: 'Habe 4 Felder', tip: 'Mehr Bewohner brauchen mehr Felder.', goal: 4, xp: 30, progress: (s) => builtCount(s, 'feld') },
+  { title: 'Habe 4 Felder', tip: 'Mehr Bewohner brauchen mehr Felder.', goal: 4, xp: 30, progress: (s) => builtCount(s, 'feld'), build: 'feld' },
   reachLevel(5, 30),
-  { title: 'Baue eine Bäckerei', tip: 'Die Bäckerei backt aus Getreide Brot, das mehr satt macht. Sie braucht eine Mühle.', goal: 1, xp: 35, progress: (s) => builtCount(s, 'baeckerei') },
+  { title: 'Baue eine Bäckerei', tip: 'Die Bäckerei backt aus Getreide Brot, das mehr satt macht. Sie braucht eine Mühle.', goal: 1, xp: 35, progress: (s) => builtCount(s, 'baeckerei'), build: 'baeckerei' },
   { title: 'Hole 3 Mal frisches Brot', tip: 'Ist das Brot fertig, tippe auf die Bäckerei. Ein Bewohner holt es ab.', goal: 3, xp: 30, progress: (s) => s.stats.bread },
   { title: 'Werte das Sägewerk auf Stufe 2 auf', tip: 'Doppelt so viel Holz pro Hieb.', goal: 2, xp: 50, progress: (s) => bestLevel(s, 'saege') },
   { title: 'Werte den Brunnen auf Stufe 2 auf', tip: 'Deine Bewohner arbeiten noch schneller.', goal: 2, xp: 40, progress: (s) => bestLevel(s, 'brunnen') },
   { title: 'Habe 16 Bewohner', tip: 'Neue Häuser und Aufwertungen bringen Bewohner.', goal: 16, xp: 50, progress: villagerTotal },
   reachLevel(6, 40),
-  { title: 'Baue eine Schmiede', tip: 'Mit Werkzeugen aus der Schmiede arbeiten und bauen alle schneller.', goal: 1, xp: 40, progress: (s) => builtCount(s, 'schmiede') },
+  { title: 'Baue eine Schmiede', tip: 'Mit Werkzeugen aus der Schmiede arbeiten und bauen alle schneller.', goal: 1, xp: 40, progress: (s) => builtCount(s, 'schmiede'), build: 'schmiede' },
   { title: 'Werte ein Feld auf Stufe 3 auf', tip: 'Das Getreide wächst fast doppelt so schnell.', goal: 1, xp: 60, progress: (s) => builtCount(s, 'feld', 3) },
   { title: 'Baue das Lager auf Stufe 4 aus', tip: 'Die großen Aufwertungen kosten viel Holz und Stein.', goal: 4, xp: 60, progress: (s) => bestLevel(s, 'lager') },
   reachLevel(7, 50),
   { title: 'Werte ein Wohnhaus auf Stufe 3 auf', tip: 'Ab jetzt hast du drei Baumeister.', goal: 1, xp: 80, progress: (s) => builtCount(s, 'haus', 3) },
   { title: 'Habe 24 Bewohner', tip: 'Ein großes Dorf braucht viele Felder.', goal: 24, xp: 80, progress: villagerTotal },
   reachLevel(8, 60),
-  { title: 'Baue eine Kaserne', tip: 'In der Kaserne werden deine Bewohner zu Soldaten ausgebildet.', goal: 1, xp: 60, progress: (s) => builtCount(s, 'kaserne') },
+  { title: 'Baue eine Kaserne', tip: 'In der Kaserne werden deine Bewohner zu Soldaten ausgebildet.', goal: 1, xp: 60, progress: (s) => builtCount(s, 'kaserne'), build: 'kaserne' },
   { title: 'Bilde 3 Soldaten aus', tip: 'Tippe auf die Kaserne und dann auf „Krieger“. Ein Bewohner geht hin und lernt dort.', goal: 3, xp: 50, progress: (s) => s.stats.recruited },
-  { title: 'Baue einen Übungsplatz', tip: 'Auf dem Übungsplatz lernen deine Soldaten zu kämpfen.', goal: 1, xp: 40, progress: (s) => builtCount(s, 'uebungsplatz') },
+  { title: 'Baue einen Übungsplatz', tip: 'Auf dem Übungsplatz lernen deine Soldaten zu kämpfen.', goal: 1, xp: 40, progress: (s) => builtCount(s, 'uebungsplatz'), build: 'uebungsplatz' },
   { title: 'Werte die Mühle auf Stufe 2 auf', tip: 'Noch mehr Nahrung pro Ernte.', goal: 2, xp: 80, progress: (s) => bestLevel(s, 'muehle') },
   { title: 'Werte den Steinbruch auf Stufe 2 auf', tip: 'Mehr Stein pro Gang zu den Felsen.', goal: 2, xp: 80, progress: (s) => bestLevel(s, 'steinbruch') },
   reachLevel(9, 70),
