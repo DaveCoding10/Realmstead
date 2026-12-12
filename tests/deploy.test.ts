@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { canDeploy, deployCells } from '../src/game/battle';
-import { RANKS, WORLD_MAP, XP_LEVELS, troopPower } from '../src/game/config';
+import { RANKS, WORLD_MAP, XP_LEVELS, rankOf, troopPower } from '../src/game/config';
 import { Game } from '../src/game/game';
 import { createSite } from '../src/game/sites';
 import { createWorld } from '../src/game/world';
@@ -27,8 +27,8 @@ function warGame(krieger: number[], bogner: number[]): Game {
   g.state.xp = XP_LEVELS[WORLD_MAP.level - 1];
   g.state.level = WORLD_MAP.level;
   g.state.map.known.push('hohlweg', 'weidenfurt');
-  for (const d of krieger) g.state.army.push({ id: g.state.nextId++, house: 0, drills: d, kind: 'krieger' });
-  for (const d of bogner) g.state.army.push({ id: g.state.nextId++, house: 0, drills: d, kind: 'bogner' });
+  for (const d of krieger) g.state.army.push({ id: g.state.nextId++, house: 0, drills: d, rank: rankOf(d), kind: 'krieger' });
+  for (const d of bogner) g.state.army.push({ id: g.state.nextId++, house: 0, drills: d, rank: rankOf(d), kind: 'bogner' });
   return g;
 }
 

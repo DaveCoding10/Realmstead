@@ -29,8 +29,8 @@ import type { Game } from '../game/game';
 import { mulberry32 } from '../game/rng';
 import type { Strip, Vec2, Vec3 } from '../game/types';
 import { createWorldMap, inStrips, pointAlong, routeLength, type WorldMapData } from '../game/worldmap';
-import { makePlace, makeScout, makeTargetPin, type PlaceModel } from './mapModels';
-import { COLORS, box, cone, cyl, ico, mat, part } from './models';
+import { makePlace, makeScout, makeTargetPin, makeWrangler, type PlaceModel } from './mapModels';
+import { COLORS, box, cone, cyl, gallop, ico, mat, part } from './models';
 
 /** Höhe der Nebeldecke über dem Boden */
 const FOG_Y = 0.42;
@@ -108,6 +108,8 @@ export class MapView {
   private revealKey = '';
 
   private readonly scout = makeScout();
+  /** Pferdeknecht auf dem Weg zu einer Herde */
+  private readonly wrangler = makeWrangler();
   private readonly pin = makeTargetPin();
   private readonly dots: InstancedMesh;
   private readonly hoverRing: Mesh;
@@ -177,6 +179,8 @@ export class MapView {
     // Kundschafter, Zielfähnchen und die geplante Route
     this.scout.root.visible = false;
     scene.add(this.scout.root);
+    this.wrangler.root.visible = false;
+    scene.add(this.wrangler.root);
     this.pin.visible = false;
     scene.add(this.pin);
     this.dots = new InstancedMesh(cyl(0.08, 0.08, 0.02, 8), new MeshBasicMaterial({ color: '#B0413E' }), 160);
@@ -252,6 +256,7 @@ export class MapView {
     this.updateReveal(strips, t);
     this.animatePops(t);
     this.updateScout(now, t);
+    this.updateCatch(now, t);
     this.updateMarks();
     // Fahnen wehen, Feuer flackern, Schätze glitzern
     const s = t / 1000;
@@ -260,6 +265,14 @@ export class MapView {
       const m = p.model;
       m.flags.forEach((f, i) => (f.rotation.y = Math.sin(s * 2.2 + i + p.x) * 0.35));
       for (const f of m.fires) f.scale.set(1, 0.8 + Math.abs(Math.sin(s * 9 + p.z)) * 0.5, 1);
+      if (m.horses) {
+        // Nach dem Fangen ist die Herde scheu: Nur ein Pferd ist noch zu sehen
+        const shy = !!this.game.shyUntil(p.id, now);
+        m.horses.forEach((h, i) => {
+          h.root.visible = !shy || i === 0;
+          h.neck.rotation.x = 0.35 + Math.sin(s * 1.1 + i * 1.9 + p.x) * 0.35;
+        });
+      }
       if (m.treasure) {
         m.treasure.visible = !this.game.isLooted(p.id) && !this.game.isCarried(p.id);
         const glint = m.treasure.getObjectByName('glint');
@@ -579,7 +592,7 @@ export class MapView {
     // Lichtungen unter den Orten, Felder rund um die Dörfer
     for (const p of PLACES) {
       const settle = p.kind === 'heimat' || p.kind === 'volk';
-      blob(p.x, p.z, settle ? 1.9 : 1.4, p.kind === 'tiere' ? '#9A9078' : '#C9B07A', 0.95);
+      blob(p.x, p.z, settle ? 1.9 : 1.4, p.kind === 'tiere' ? '#9A9078' : p.kind === 'herde' ? '#A6C46A' : '#C9B07A', 0.95);
       if (!settle) continue;
       for (let i = 0; i < 4; i++) {
         const a = rnd() * Math.PI * 2;
@@ -636,6 +649,22 @@ export class MapView {
       this.dots.count = n;
       this.dots.instanceMatrix.needsUpdate = true;
     }
+  }
+
+  /** Pferdeknecht: geht zur Herde, fängt dort Pferde und führt auf dem Heimweg eines am Strick */
+  private updateCatch(now: number, t: number): void {
+    const w = this.wrangler;
+    const pos = this.game.catchPos(now);
+    w.root.visible = !!pos;
+    if (!pos) return;
+    const phase = this.game.catchPhase(now);
+    const walking = phase === 'out' || phase === 'back';
+    w.root.position.set(pos.x, 0, pos.z);
+    const ahead = this.game.catchPos(now + 250) ?? pos;
+    if (walking && Math.hypot(ahead.x - pos.x, ahead.z - pos.z) > 1e-4) w.root.rotation.y = Math.atan2(ahead.x - pos.x, ahead.z - pos.z);
+    w.body.position.y = walking ? Math.abs(Math.sin(t / 140)) * 0.05 : 0;
+    w.horse.root.visible = phase === 'back';
+    gallop(w.horse, t * 0.6, walking ? 0.6 : 0);
   }
 
   private updateMarks(): void {

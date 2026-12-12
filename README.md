@@ -42,8 +42,11 @@ von oben auf das Dorf.
   Das erste Zunfthaus bringt eine Kasse mit 20 Gold für die ersten Löhne mit (auch ältere
   Spielstände mit Zunfthaus bekommen sie einmal). Danach kommt das Gold vom Markt.
 - **Stufen im Beruf:** Jede Arbeit bringt Erfahrung (beim Bäcker dreifach, weil es seltener Brot
-  gibt). Nach 60 Arbeiten wird aus dem Lehrling ein Geselle (10 % schneller, 14 Sekunden Pause),
-  nach 200 ein Meister (20 % schneller, 9 Sekunden Pause). Ein Zunfthaus auf Stufe 2 lässt alle
+  gibt). Aufgestiegen wird nicht mehr von selbst: Nach 60 Arbeiten hat ein Lehrling genug gelernt,
+  dann erscheint im Zunfthaus ein goldener Knopf, und für 15 Gold wird er Geselle (10 % schneller,
+  14 Sekunden Pause). Nach 200 Arbeiten wird ein Geselle für 40 Gold Meister (20 % schneller,
+  9 Sekunden Pause). Über dem Zunfthaus steht dann „1 kann aufsteigen“. Wer so weit ist, lernt
+  erst nach dem Aufstieg weiter. Ein Zunfthaus auf Stufe 2 lässt alle
   50 % schneller lernen. Gesellen tragen einen silbernen Kragen, Meister einen goldenen. Wer den
   Beruf wechselt, behält seine Erfahrung und bekommt den alten Beruf beim nächsten Mal zuerst.
   Wird das Zunfthaus oder die Arbeitsstätte abgerissen, werden die Leute wieder Helfer.
@@ -73,22 +76,47 @@ von oben auf das Dorf.
     brechen Palisaden auf.
   - **Bogenschützen** (30 Holz, 10 Gold, erst ab Kaserne Stufe 2): schießen aus der Ferne und
     über Mauern hinweg, halten aber wenig aus.
+  - **Reiter** (20 Holz, 20 Gold, braucht ein freies Pferd im Stall): schnell und stark, stehen
+    beim Aufstellen vorne bei den Kriegern. Ein besseres Pferd macht sie noch stärker und
+    schneller. Fällt ein Reiter, kehrt sein Pferd allein in den Stall zurück; wird er entlassen,
+    bleibt es dort.
 
   Es wird immer nur einer gleichzeitig ausgebildet, 2 Bewohner arbeiten immer weiter. Platz ist für 4 Soldaten (Stufe 2: 8,
   Stufe 3: 12). Soldaten zählen weiter als Bewohner und essen mit, arbeiten aber nicht.
   „Soldat entlassen“ macht den Soldaten mit den wenigsten Übungen wieder zum Helfer in seinem
-  Haus. Die Kaserne lässt sich erst abreißen, wenn niemand mehr darin wohnt.
+  Haus. Die Kaserne lässt sich erst abreißen, wenn niemand mehr darin wohnt. Das Fenster zeigt
+  alle Soldaten mit Rang, Pferd und einem Balken bis zum nächsten Rang.
 - **Übungsplatz** (ab Level 8, braucht eine Kaserne, höchstens 2): Soldaten gehen von selbst
   dorthin und ruhen sich nach jeder Übung kurz aus. Krieger schlagen auf Strohpuppen ein (ab
   Stufe 2 kämpfen zusätzlich zwei gegeneinander). Bogenschützen stehen weiter hinten und
   schießen Pfeile auf eine Puppe. Eine Übung dauert 30 Sekunden (Stufe 2: 20).
-  - **Ränge der Krieger:** Nach 5 Übungen wird ein Rekrut zum Kämpfer (mit Schwert und Schild),
-    nach 15 zum Veteranen (mit Helmbusch).
-  - **Ränge der Bogenschützen:** Ein Jungschütze wird nach 5 Übungen zum Schützen (mit Weste),
-    nach 15 zum Meisterschützen (mit Feder am Hut).
+  - **Ränge der Krieger:** Nach 5 Übungen kann ein Rekrut Kämpfer werden (mit Schwert und Schild),
+    nach 15 Veteran (mit Helmbusch).
+  - **Ränge der Bogenschützen:** Ein Jungschütze kann nach 5 Übungen Schütze werden (mit Weste),
+    nach 15 Meisterschütze (mit Feder am Hut).
+  - **Ränge der Reiter:** Jungreiter, nach 5 Übungen Lanzenreiter, nach 15 Ritter.
 
-  Wer den höchsten Rang hat, hat ausgelernt. Die **Kampfkraft** zählt den ersten Rang einfach,
+  Befördert wird nicht mehr von selbst: Hat ein Soldat genug geübt, dreht sich über ihm ein
+  goldener Pfeil, er hört auf zu üben, und in der Kaserne beförderst du ihn für 15 Gold (zum
+  zweiten Rang) oder 40 Gold (zum dritten). Wer den höchsten Rang hat, hat ausgelernt. Die **Kampfkraft** zählt den ersten Rang einfach,
   den zweiten doppelt und den dritten dreifach.
+- **Stall** (ab Level 10, braucht die Kaserne, nur einmal, 180 Holz, 80 Stein, 30 Gold): Platz
+  für 3 Pferde (Stufe 2: 5). Die Pferde stehen auf der Koppel neben dem Stall und grasen. Jedes
+  Pferd frisst 1 Nahrung pro Minute; fehlt Nahrung, läuft nach 1:30 Minuten das schwächste
+  freie Pferd davon, danach jede Minute ein weiteres. Im Fenster des Stalls siehst du jedes Pferd
+  mit Stufe und Reiter, verbesserst es für Gold oder lässt ein freies Pferd laufen:
+  - **Wildpferd:** so, wie es gefangen wurde.
+  - **Reitpferd** (20 Gold): Reiter +1 Kampfkraft, kämpft 20 % besser, 10 % schneller.
+  - **Schlachtross** (50 Gold, ab Stall Stufe 2): +2 Kampfkraft, 40 % besser, 20 % schneller,
+    mit Rüstung.
+- **Wildpferde fangen:** Auf der Weltkarte grasen drei Herden (Wildpferde am Weidenhang,
+  Pferdeweide in der Au, Rossheide); sie werden wie andere Orte vom Kundschafter entdeckt. Tippe auf eine Herde und auf „Pferde fangen“ (30 Nahrung Proviant). Die
+  Pferdeknechte ziehen los, fangen so viele Pferde, wie die Herde hat und im Stall Platz ist, und
+  führen sie heim. Danach ist die Herde 20 Minuten scheu. Die Reise läuft auch weiter, wenn das
+  Spiel geschlossen ist.
+- **Weniger Text, Info-Knopf:** Die Fenster zeigen das Wichtigste als kleine Zahlen und Knöpfe.
+  Das kleine „i“ klappt die ausführliche Erklärung zu einem Gebäude, einem Beruf oder einem Ort
+  auf.
 - **Weltkarte** (ab Level 10): Der Knopf „Weltkarte“ zeigt das Land rund um Eichenau. Nur die
   nähere Umgebung ist bekannt, alles andere liegt unter Nebel. Tippe in den Nebel und schicke
   einen **Kundschafter** los (25 Nahrung Proviant, immer nur einer). Er läuft in Echtzeit hin
@@ -176,14 +204,14 @@ von oben auf das Dorf.
   Regel wieder.
 - **Verschieben:** Ein Gebäude kurz gedrückt halten oder „Verschieben“ nutzen. Das Gebäude wird
   angehoben: auf einen neuen Platz tippen oder es dorthin ziehen und dann auf das Gebäude selbst
-  tippen, um es abzustellen (oder „Hier abstellen“). „Abbrechen“ lässt es, wo es war. Wege zieht
-  man im Verschiebemodus einfach an eine neue Stelle. Das kostet nichts; Bauzeiten und Felder
+  tippen, um es abzustellen (oder „Hier abstellen“). „Abbrechen“ lässt es, wo es war. Wege und Zäune
+  zieht man im Verschiebemodus einfach an eine neue Stelle. Das kostet nichts; Bauzeiten und Felder
   laufen weiter.
 - **Drehen:** „Drehen“ im Gebäude-Fenster, beim Bauen oder beim Verschieben (am Computer auch
   die Taste R) dreht ein Gebäude um eine Vierteldrehung. Die Tür zeigt dann in eine andere
   Richtung, und die Bewohner stehen vor der neuen Tür.
 - **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
-- **Level und Aufgaben:** 65 Aufgaben führen bis Level 10 und weiter über die Weltkarte. Erfahrung gibt es vor allem für
+- **Level und Aufgaben:** 69 Aufgaben führen bis Level 10 und weiter über die Weltkarte. Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
 
 Ziel ist eine App für iPhone (und Android). Bis dahin läuft das Spiel im Browser.
@@ -240,7 +268,8 @@ src/
     siteModels.ts Modelle für fremde Orte: Langhaus, Türme, Mauern, Jarl, Krieger, Tiere
   input/         Tippen, Ziehen, Zoomen
   ui/            Kopfleiste, Baumenü, Gebäude-Fenster, Aufgaben, Hinweise
-    placePanel.ts  Fenster eines Ortes auf der Weltkarte (Jarl, Beute, Siegchance)
+    placePanel.ts  Fenster eines Ortes auf der Weltkarte (Jarl, Beute, Siegchance, Wildpferde)
+    info.ts        Info-Knopf und die ausführlichen Texte zu jedem Gebäude
     siteCard.ts    Karte unten beim fremden Ort: ansehen, aufstellen, Kampf, Ergebnis
     deploy.ts      Aufstellen vor dem Angriff: wer wo steht, Siegchance der Aufstellung
     targets.ts     Gemeinsame Texte für Angriffsziele: Schwierigkeit, Beute, Siegchance
@@ -275,7 +304,11 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Ertrag pro Arbeit und Erfahrung pro Arbeit | `YIELD` |
 | Verbrauch an Nahrung, Hunger, Fortziehen und Rückkehr | `FOOD` |
 | Kaserne und Übungsplatz: Platz, Ausbildung, Übungen | `ARMY` |
-| Ränge der Krieger und Bogenschützen und ihre Kampfkraft | `RANKS`, `BOW_RANKS` |
+| Ränge der Krieger, Bogenschützen und Reiter und ihre Kampfkraft | `RANKS`, `BOW_RANKS`, `RIDER_RANKS` |
+| Gold für den Aufstieg im Beruf und die Beförderung von Soldaten | `PROMOTION` |
+| Pferde: Plätze im Stall, Futter, Fangen, Scheu | `HORSES` |
+| Stufen der Pferde: Gold, Kampfkraft, Tempo | `HORSE_LEVELS` |
+| Werte der Reiter im Kampf | `RIDE` |
 | Berufe: Arbeitsstätte, Plätze, Erfahrung pro Arbeit | `JOBS` |
 | Stufen im Beruf: ab wie viel Erfahrung, Arbeitstempo, Pause | `JOB_RANKS` |
 | Zunfthaus: Helfer, die immer bleiben, Lerntempo, Reichweite der Holzfäller | `GUILD` |
@@ -321,7 +354,11 @@ aus dem ersten Browser-Prototyp funktioniert noch. Bewohner und Soldaten ältere
 bekommen beim Laden Namen (`state.people` speichert Name, Beruf und Erfahrung jedes Bewohners). Eine Reise des
 Kundschafters speichert ihren Weg (`map.scout.route`); ältere Reisen ohne Weg laufen geradeaus zu
 Ende. Zäune stehen in `state.fences`, bezahlter Lohn in `people[].paid` (Zeitpunkt, bis zu dem
-der Lohn reicht).
+der Lohn reicht). Pferde stehen in `state.horses`, die Reise der Pferdeknechte in `map.catch`,
+scheue Herden in `map.shy`. Seit Version 0.0.16 wird die Stufe im Beruf (`people[].ranks`) und
+der Rang der Soldaten (`army[].rank`) gespeichert, weil man beides mit Gold kauft. Ältere Stände
+(ohne `promo: 1`) bekommen beim Laden die Stufe und den Rang, die sie nach ihrer Erfahrung schon
+hatten.
 
 Gespeichert wird nur die Nummer der aktuellen Aufgabe. Wer neue Aufgaben mitten in die Liste
 einfügt, trägt sie in `QUEST_INSERTS` (`config.ts`) ein, damit alte Spielstände weiter auf die
@@ -346,6 +383,7 @@ richtige Aufgabe zeigen.
 - [x] Bauen nur an Wegen, Fischerhütte und Fischer, Kundschafter mit Umweg
 - [x] Lohn in Gold für Berufe, Erfahrung für Siege, Zäune
 - [x] Baumenü mit Reitern, Aufgaben-Hinweis, roten Kosten und „Zeigen“ für vorhandene Gebäude
+- [x] Stall, Wildpferde fangen, Reiter; Aufstieg und Beförderung gegen Gold; Info-Knopf; Zäune verschieben
 - [ ] Befehle im Kampf und weitere Truppenarten
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik

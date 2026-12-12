@@ -21,6 +21,9 @@ import {
   FOOD,
   GUILD,
   HOME_PLACE,
+  HORSES,
+  HORSE_LEVELS,
+  HORSE_NAMES,
   IDLE,
   JOBS,
   JOB_ORDER,
@@ -49,7 +52,9 @@ import {
   YIELD,
   armyPower,
   atLevel,
+  isHerd,
   isTarget,
+  promoteGold,
   winPercent,
   bestLevel,
   builtCount,
@@ -74,10 +79,12 @@ import { createSite } from './sites';
 import type {
   BattleData,
   BuildingData,
+  CatchTrip,
   BuildingType,
   Cost,
   GameEvent,
   GameState,
+  HorseData,
   Identity,
   MapState,
   PersonData,
@@ -95,7 +102,7 @@ import type {
   Villager,
 } from './types';
 import { footprintCenter, tileCenter, worldToTile, type World } from './world';
-import { HOME_STRIP, inStrips, onMap, scoutOutMs, scoutPhase, scoutPos, scoutRoute, tripMs, tripRoute, tripStrips, type ScoutPhase } from './worldmap';
+import { HOME_STRIP, catchMs, catchOutMs, catchPhase, catchPos, inStrips, onMap, scoutOutMs, scoutPhase, scoutPos, scoutRoute, tripMs, tripRoute, tripStrips, type ScoutPhase } from './worldmap';
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>;
 
@@ -132,7 +139,7 @@ export interface FigureInfo {
   /** Was die Figur gerade tut, z. B. „hackt Holz“ */
   doing: string;
   /** Fortschritt bis zur nächsten Stufe (0 bis 1) mit Text, z. B. „Noch 12 Arbeiten bis Geselle“ */
-  progress?: { value: number; text: string };
+  progress?: { value: number; text: string; /** Bereit für den Aufstieg gegen Gold */ ready?: boolean };
 }
 
 /** Abstand, in dem Bewohner vor ihrem Ziel stehen bleiben */
@@ -161,13 +168,15 @@ function emptyState(): GameState {
     nextId: 1,
     buildings: [],
     army: [],
+    horses: [],
+    promo: 1,
     people: [],
     paths: [],
     fences: [],
     trees: {},
     rocks: {},
-    stats: { chop: 0, harvest: 0, mine: 0, path: 0, fence: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, fish: 0, wages: 0, built: {} },
-    map: { opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null },
+    stats: { chop: 0, harvest: 0, mine: 0, path: 0, fence: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, fish: 0, wages: 0, horses: 0, riders: 0, horseUps: 0, ranked: 0, built: {} },
+    map: { opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null, catch: null, shy: {} },
     battle: null,
     quest: 0,
     qv: QUEST_VERSION,
@@ -191,6 +200,8 @@ export function freshState(now: number): GameState {
 export function normalizeState(o: any): GameState | null {
   if (!o || (o.v !== 1 && o.v !== 2) || !Array.isArray(o.buildings) || !Array.isArray(o.paths)) return null;
   const base = emptyState();
+  // Vor Version 0.0.16 stieg man von selbst auf: Stufen und Ränge ergeben sich dann aus Erfahrung und Übungen
+  const legacy = o.promo !== 1;
   const s: GameState = {
     ...base,
     ...o,
@@ -209,20 +220,30 @@ export function normalizeState(o: any): GameState | null {
         level: b.level ?? 1,
         rot: (((b.rot ?? 0) % 4) + 4) % 4,
         // Vor Version 0.0.11 gab es nur Krieger, vor 0.0.12 keine Namen
-        ...(b.training ? { training: normalizeTraining(b.training) } : {}),
+        ...(b.training ? { training: normalizeTraining(b.training, legacy) } : {}),
       })),
     army: Array.isArray(o.army)
       ? o.army
           .filter((a: SoldierData) => a && typeof a.id === 'number')
-          .map((a: SoldierData) => ({ id: a.id, house: a.house ?? 0, drills: a.drills ?? 0, kind: troopKind(a.kind), ...(normalizeIdentity(a) ?? {}) }))
+          .map((a: SoldierData) => {
+            const kind = troopKind(a.kind);
+            const drills = isNum(a.drills) ? Math.max(0, Math.floor(a.drills)) : 0;
+            const top = TROOPS[kind].ranks.length - 1;
+            const rank = legacy ? Math.min(rankOf(drills), top) : isNum(a.rank) ? Math.max(0, Math.min(top, Math.floor(a.rank))) : 0;
+            return { id: a.id, house: a.house ?? 0, drills, rank, kind, ...(normalizeIdentity(a, legacy) ?? {}) };
+          })
       : [],
     // Vor Version 0.0.12 hatten Bewohner keine Namen: Sie bekommen beim Laden welche (siehe syncPeople)
-    people: normalizePeople(o.people),
+    people: normalizePeople(o.people, legacy),
     map: normalizeMap(o.map),
     battle: null,
+    promo: 1,
   };
   // Ohne Kaserne gibt es keine Soldaten: Sie sind wieder Bewohner ihrer Häuser
   if (!s.buildings.some((b) => b.type === 'kaserne')) s.army = [];
+  // Pferde gibt es seit Version 0.0.16, und nur mit Stall
+  s.horses = s.buildings.some((b) => b.type === 'stall') ? normalizeHorses(o.horses, s.army) : [];
+  normalizeRiders(s);
   s.battle = normalizeBattle(o.battle, s.army);
   if (o.v === 1) migrateFromV1(s);
   else shiftQuests(s, o.qv ?? 1);
@@ -232,26 +253,38 @@ export function normalizeState(o: any): GameState | null {
   }
   s.qv = QUEST_VERSION;
   // Neue Nummern dürfen keiner vorhandenen gleichen
-  const ids = [...s.buildings.map((b) => b.id), ...s.army.map((a) => a.id), ...s.people.map((p) => p.id)];
+  const ids = [...s.buildings.map((b) => b.id), ...s.army.map((a) => a.id), ...s.people.map((p) => p.id), ...s.horses.map((h) => h.id)];
   s.nextId = Math.max(isNum(s.nextId) ? s.nextId : 1, ...ids.map((id) => id + 1));
   return s;
 }
 
 const JOB_KEYS = new Set<string>(JOB_ORDER);
 
-/** Name, Geschlecht und Erfahrung aus einem geladenen Spielstand */
-function normalizeIdentity(o: any): Identity | null {
+/** Name, Geschlecht, Erfahrung und Stufen aus einem geladenen Spielstand */
+function normalizeIdentity(o: any, legacy = false): Identity | null {
   if (!o || typeof o.name !== 'string' || !o.name.trim()) return null;
   const raw = o.exp && typeof o.exp === 'object' ? o.exp : {};
   const exp = Object.fromEntries(Object.entries(raw).filter(([k, v]) => JOB_KEYS.has(k) && isNum(v) && v > 0)) as Partial<Record<JobKind, number>>;
-  return { name: o.name.trim().slice(0, 40), ...(o.f ? { f: true } : {}), ...(Object.keys(exp).length ? { exp } : {}) };
+  const top = JOB_RANKS.length - 1;
+  const stored = o.ranks && typeof o.ranks === 'object' ? o.ranks : {};
+  // Ältere Stände: Die Stufe ergibt sich aus der Erfahrung, wie früher
+  const pairs = legacy
+    ? Object.entries(exp).map(([k, e]) => [k, jobRankOf(e ?? 0)] as const)
+    : Object.entries(stored).filter(([k, r]) => JOB_KEYS.has(k) && isNum(r)).map(([k, r]) => [k, Math.min(top, Math.floor(r as number))] as const);
+  const ranks = Object.fromEntries(pairs.filter(([, r]) => r > 0)) as Partial<Record<JobKind, number>>;
+  return { name: o.name.trim().slice(0, 40), ...(o.f ? { f: true } : {}), ...(Object.keys(exp).length ? { exp } : {}), ...(Object.keys(ranks).length ? { ranks } : {}) };
 }
 
-function normalizePeople(list: unknown): PersonData[] {
+/** Name, Geschlecht, Erfahrung und Stufen eines Bewohners oder Soldaten, zum Mitnehmen */
+function identityOf(p: Partial<Identity> & { name: string }): Identity {
+  return { name: p.name, ...(p.f ? { f: true } : {}), ...(p.exp ? { exp: { ...p.exp } } : {}), ...(p.ranks ? { ranks: { ...p.ranks } } : {}) };
+}
+
+function normalizePeople(list: unknown, legacy: boolean): PersonData[] {
   if (!Array.isArray(list)) return [];
   const seen = new Set<number>();
   return list.flatMap((p: any) => {
-    const who = normalizeIdentity(p);
+    const who = normalizeIdentity(p, legacy);
     if (!who || !isNum(p.id) || !isNum(p.house) || seen.has(p.id)) return [];
     seen.add(p.id);
     const job = JOB_KEYS.has(p.job) ? { job: p.job as JobKind, ...(isNum(p.paid) ? { paid: p.paid } : {}) } : {};
@@ -259,9 +292,35 @@ function normalizePeople(list: unknown): PersonData[] {
   });
 }
 
-function normalizeTraining(t: any): NonNullable<BuildingData['training']> {
-  const who = normalizeIdentity(t.who);
-  return { start: t.start, house: t.house ?? 0, kind: troopKind(t.kind), ...(who ? { who } : {}) };
+function normalizeTraining(t: any, legacy: boolean): NonNullable<BuildingData['training']> {
+  const who = normalizeIdentity(t.who, legacy);
+  return { start: t.start, house: t.house ?? 0, kind: troopKind(t.kind), ...(who ? { who } : {}), ...(isNum(t.horse) ? { horse: t.horse } : {}) };
+}
+
+/** Pferde aus einem geladenen Spielstand; ein Reiter, den es nicht mehr gibt, steigt ab */
+function normalizeHorses(list: unknown, army: SoldierData[]): HorseData[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<number>();
+  const ridden = new Set<number>();
+  return list.flatMap((h: any) => {
+    if (!h || !isNum(h.id) || seen.has(h.id)) return [];
+    seen.add(h.id);
+    const name = typeof h.name === 'string' && h.name.trim() ? h.name.trim().slice(0, 40) : HORSE_NAMES[h.id % HORSE_NAMES.length];
+    const level = isNum(h.level) ? Math.max(1, Math.min(HORSE_LEVELS.length, Math.floor(h.level))) : 1;
+    const rider = isNum(h.rider) && !ridden.has(h.rider) && army.some((a) => a.id === h.rider && a.kind === 'reiter') ? h.rider : undefined;
+    if (rider !== undefined) ridden.add(rider);
+    return [{ id: h.id, name, level, ...(rider !== undefined ? { rider } : {}) }];
+  });
+}
+
+/** Reiter ohne Pferd kämpfen wieder zu Fuß; ein Reiter in Ausbildung braucht ein freies Pferd */
+function normalizeRiders(s: GameState): void {
+  for (const sol of s.army) if (sol.kind === 'reiter' && !s.horses.some((h) => h.rider === sol.id)) sol.kind = 'krieger';
+  for (const b of s.buildings) {
+    const t = b.training;
+    if (!t || t.horse === undefined) continue;
+    if (t.kind !== 'reiter' || !s.horses.some((h) => h.id === t.horse && h.rider === undefined)) delete t.horse;
+  }
 }
 
 /** Erfahrung in einem Beruf */
@@ -269,7 +328,14 @@ export const expIn = (p: Identity | undefined, k: JobKind): number => p?.exp?.[k
 const totalExp = (p: Identity): number => Object.values(p.exp ?? {}).reduce((n: number, e) => n + (e ?? 0), 0);
 
 const isNum = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
-const troopKind = (k: unknown): TroopKind => (k === 'bogner' ? 'bogner' : 'krieger');
+/** „zum Krieger“, „zur Bogenschützin“, „zum Reiter“ */
+const toTroop = (k: TroopKind, f?: boolean): string => (f ? `zur ${titleFor(TROOPS[k].name, true)}` : `zum ${k === 'bogner' ? 'Bogenschützen' : TROOPS[k].name}`);
+/** „zum Kämpfer“, „zur Meisterschützin“ */
+const toRank = (k: TroopKind, rank: number, f?: boolean): string => {
+  const def = TROOPS[k].ranks[rank];
+  return f ? `zur ${titleFor(def.name, true)}` : `zum ${def.dative}`;
+};
+const troopKind = (k: unknown): TroopKind => (k === 'bogner' || k === 'reiter' ? k : 'krieger');
 
 /** Laufender Kampf aus einem geladenen Spielstand; Soldaten, die es nicht mehr gibt, fallen weg */
 function normalizeBattle(o: any, army: SoldierData[]): BattleData | null {
@@ -277,7 +343,7 @@ function normalizeBattle(o: any, army: SoldierData[]): BattleData | null {
   const ids = new Set(army.map((a) => a.id));
   const troops: TroopData[] = o.troops
     .filter((t: any) => t && ids.has(t.soldier) && isNum(t.x) && isNum(t.z) && isNum(t.rank))
-    .map((t: TroopData) => ({ soldier: t.soldier, kind: troopKind(t.kind), rank: t.rank, x: t.x, z: t.z }));
+    .map((t: TroopData) => ({ soldier: t.soldier, kind: troopKind(t.kind), rank: t.rank, ...(isNum(t.horse) ? { horse: t.horse } : {}), x: t.x, z: t.z }));
   if (!troops.length) return null;
   const fallen = Array.isArray(o.fallen) ? o.fallen.filter((id: unknown) => troops.some((t) => t.soldier === id)) : [];
   return { place: o.place, seed: o.seed, start: o.start, dur: Math.max(0, o.dur), troops, won: !!o.won, fallen, slain: isNum(o.slain) ? o.slain : 0 };
@@ -298,6 +364,13 @@ function normalizeMap(o: any): MapState {
     t && isNum(t.x) && isNum(t.z) && isNum(t.start) && isNum(t.out)
       ? { x: t.x, z: t.z, start: t.start, out: Math.max(0, t.out), seen: !!t.seen, carry: ids(t.carry), ...route(t.route) }
       : null;
+  // Pferdeknechte gibt es seit Version 0.0.16
+  const c = m.catch;
+  const herd = c && typeof c.place === 'string' ? placeById(c.place) : undefined;
+  const trip: CatchTrip | null =
+    c && isHerd(herd) && isNum(c.start) && isNum(c.out)
+      ? { place: herd.id, start: c.start, out: Math.max(0, c.out), route: route(c.route).route ?? [{ x: HOME_PLACE.x, z: HOME_PLACE.z }, { x: herd.x, z: herd.z }] }
+      : null;
   return {
     opened: !!m.opened,
     seen: Array.isArray(m.seen) ? m.seen.filter((a: unknown): a is Strip => Array.isArray(a) && a.length === 5 && a.every(isNum)).map((a: Strip) => [...a] as Strip) : [],
@@ -306,6 +379,8 @@ function normalizeMap(o: any): MapState {
     viewed: ids(m.viewed),
     raided: Object.fromEntries(Object.entries(m.raided && typeof m.raided === 'object' ? m.raided : {}).filter(([id, t]) => isTarget(placeById(id)) && isNum(t))) as Record<string, number>,
     scout,
+    catch: trip,
+    shy: Object.fromEntries(Object.entries(m.shy && typeof m.shy === 'object' ? m.shy : {}).filter(([id, t]) => isHerd(placeById(id)) && isNum(t))) as Record<string, number>,
   };
 }
 
@@ -374,6 +449,8 @@ export class Game {
   private returnMs = 0;
   /** Wie lange schon ein Wohnhaus leer steht, weil sein Soldat gefallen ist */
   private newcomerMs = 0;
+  /** Wie lange die Pferde schon nichts zu fressen haben (nur während das Spiel offen ist) */
+  private horseHungerMs = 0;
   private lastFullToast = -Infinity;
   /** Bewohner ohne Lohn, über die schon eine Meldung kam */
   private readonly unpaidShown = new Set<number>();
@@ -605,9 +682,9 @@ export class Game {
   eaters(): number {
     return this.villagers.length + this.soldiers.length;
   }
-  /** Nahrungsverbrauch aller Bewohner und Soldaten pro Minute */
+  /** Nahrungsverbrauch aller Bewohner, Soldaten und Pferde pro Minute */
   foodPerMinute(): number {
-    return this.eaters() * FOOD.perVillagerPerMin;
+    return this.eaters() * FOOD.perVillagerPerMin + this.homeHorses().length * HORSES.food;
   }
   /** Ohne Nahrung arbeiten und laufen die Bewohner langsamer, Soldaten üben nicht */
   isHungry(): boolean {
@@ -670,6 +747,12 @@ export class Game {
     }
     if (b.type === 'kaserne' && this.state.army.length) {
       return { short: 'Soldaten wohnen hier', long: 'In der Kaserne wohnen Soldaten. Entlasse sie zuerst, dann kannst du sie abreißen.' };
+    }
+    if (b.type === 'stall' && this.state.horses.length) {
+      return { short: 'Pferde wohnen hier', long: 'Im Stall stehen Pferde. Entlasse zuerst ihre Reiter und lass die Pferde frei.' };
+    }
+    if (b.type === 'stall' && this.state.map.catch) {
+      return { short: 'Pferdeknechte unterwegs', long: 'Deine Pferdeknechte bringen gleich Pferde. Warte, bis sie zurück sind.' };
     }
     return null;
   }
@@ -758,7 +841,7 @@ export class Game {
   /** Soldaten je Rang (Index wie RANKS), auf Wunsch nur einer Truppenart */
   rankCounts(kind?: TroopKind): number[] {
     const counts = RANKS.map(() => 0);
-    for (const sol of this.state.army) if (!kind || sol.kind === kind) counts[rankOf(sol.drills)]++;
+    for (const sol of this.state.army) if (!kind || sol.kind === kind) counts[Math.min(sol.rank, counts.length - 1)]++;
     return counts;
   }
   /** Ist dieser Soldat gerade im Kampf? */
@@ -784,6 +867,19 @@ export class Game {
     const need = TROOPS[kind].minLevel;
     if (b.level < need) {
       return { short: `Ab Kaserne Stufe ${need}`, long: `${TROOPS[kind].plural} bildest du erst ab Kaserne Stufe ${need} aus. Werte deine Kaserne auf.` };
+    }
+    if (TROOPS[kind].horse) {
+      const stall = this.stall();
+      if (!stall?.done) {
+        const when = this.state.level < BUILDINGS.stall.level ? ` (ab Level ${BUILDINGS.stall.level})` : '';
+        return { short: 'Braucht einen Stall', long: `Jeder Reiter braucht ein Pferd aus dem Stall. Baue zuerst einen Stall${when}.` };
+      }
+      if (!this.freeHorses().length) {
+        return {
+          short: 'Kein freies Pferd',
+          long: this.state.horses.length ? 'Alle Pferde im Stall sind schon vergeben. Fange auf der Weltkarte neue Wildpferde.' : 'Im Stall steht noch kein Pferd. Fange auf der Weltkarte Wildpferde.',
+        };
+      }
     }
     if (b.training) return { short: 'Ausbildung läuft', long: 'In der Kaserne wird gerade ein Soldat ausgebildet. Warte, bis er fertig ist.' };
     const cap = this.armyCapacity();
@@ -815,6 +911,131 @@ export class Game {
   soldierOf(v: Villager): SoldierData | undefined {
     return this.state.army.find((sol) => sol.id === v.soldier);
   }
+  /** Hat er genug geübt für den nächsten Rang? Befördert wird er dann gegen Gold. */
+  soldierReady(sol: SoldierData): boolean {
+    const next = TROOPS[sol.kind].ranks[sol.rank + 1];
+    return !!next && sol.drills >= next.drills;
+  }
+  /** Soldaten, die befördert werden können (genug Übungen, nur das Gold fehlt vielleicht) */
+  readySoldiers(): SoldierData[] {
+    return this.state.army.filter((sol) => this.soldierReady(sol));
+  }
+  /** So viele Übungen noch bis zum nächsten Rang; null beim höchsten Rang */
+  drillsToNextRank(sol: SoldierData): number | null {
+    const next = TROOPS[sol.kind].ranks[sol.rank + 1];
+    return next ? Math.max(0, next.drills - sol.drills) : null;
+  }
+  /** Fortschritt der Übungen bis zum nächsten Rang (0 bis 1); 1 beim höchsten Rang */
+  drillProgress(sol: SoldierData): number {
+    const ranks = TROOPS[sol.kind].ranks;
+    const next = ranks[sol.rank + 1];
+    if (!next) return 1;
+    const from = ranks[sol.rank]?.drills ?? 0;
+    return Math.max(0, Math.min(1, (sol.drills - from) / Math.max(1, next.drills - from)));
+  }
+  /** Warum dieser Soldat gerade nicht befördert werden kann, oder null */
+  promoteSoldierBlocker(sol: SoldierData): Blocker | null {
+    const name = sol.name ?? titleFor(TROOPS[sol.kind].name, sol.f);
+    const left = this.drillsToNextRank(sol);
+    if (left === null) return { short: 'Höchster Rang', long: `${name} hat schon den höchsten Rang.` };
+    if (left > 0) {
+      const er = sol.f ? 'sie' : 'ihn';
+      return { short: `Noch ${left} ${left === 1 ? 'Übung' : 'Übungen'}`, long: `${name} braucht noch ${left} ${left === 1 ? 'Übung' : 'Übungen'} auf dem Übungsplatz. Dann kannst du ${er} befördern.` };
+    }
+    if (this.inBattle(sol.id)) return { short: 'Im Kampf', long: `${name} ist gerade im Kampf.` };
+    return this.goldBlocker(promoteGold('troop', sol.rank + 1));
+  }
+
+  /* ---------------- Abfragen: Stall und Pferde ---------------- */
+
+  /** Der Stall (es gibt höchstens einen) */
+  stall(): BuildingData | undefined {
+    return this.state.buildings.find((b) => b.type === 'stall');
+  }
+  /** Plätze im Stall; 0 ohne fertigen Stall */
+  stallCapacity(): number {
+    const b = this.stall();
+    return b?.done ? atLevel(HORSES.stalls, b.level) : 0;
+  }
+  /** Freie Plätze im Stall */
+  stallRoom(): number {
+    return Math.max(0, this.stallCapacity() - this.state.horses.length);
+  }
+  /** Pferde ohne Reiter, die auch keinem Reiter in Ausbildung versprochen sind; die besten zuerst */
+  freeHorses(): HorseData[] {
+    const promised = this.barracks()?.training?.horse;
+    return this.state.horses.filter((h) => h.rider === undefined && h.id !== promised).sort((a, c) => c.level - a.level || a.id - c.id);
+  }
+  /** Das Pferd, auf dem dieser Soldat reitet */
+  horseOf(soldier: number): HorseData | undefined {
+    return this.state.horses.find((h) => h.rider === soldier);
+  }
+  /** Pferde im Dorf (ohne die, deren Reiter gerade im Kampf ist) */
+  homeHorses(): HorseData[] {
+    return this.state.horses.filter((h) => h.rider === undefined || !this.inBattle(h.rider));
+  }
+  /** Warum dieses Pferd gerade nicht verbessert werden kann, oder null */
+  horseUpgradeBlocker(h: HorseData): Blocker | null {
+    const next = HORSE_LEVELS[h.level];
+    if (!next) return { short: 'Bestes Pferd', long: `${h.name} ist schon ein ${HORSE_LEVELS[h.level - 1].name}. Besser wird kein Pferd.` };
+    const stall = this.stall();
+    if (!stall?.done) return { short: 'Stall wird gebaut', long: 'Dein Stall wird noch gebaut.' };
+    if (stall.level < next.stall) {
+      return { short: `Ab Stall Stufe ${next.stall}`, long: `Zum ${next.name} verbesserst du ein Pferd erst ab Stall Stufe ${next.stall}. Werte deinen Stall auf.` };
+    }
+    if (h.rider !== undefined && this.inBattle(h.rider)) return { short: 'Im Kampf', long: `${h.name} ist mit seinem Reiter im Kampf.` };
+    return this.goldBlocker(next.gold);
+  }
+
+  /* ---------------- Abfragen: Pferde fangen ---------------- */
+
+  /** Was die Pferdeknechte gerade tun; 'home' = sie sind zu Hause */
+  catchPhase(now = this.now()): ScoutPhase {
+    const t = this.state.map.catch;
+    return t ? catchPhase(t, now) : 'home';
+  }
+  /** Wo die Pferdeknechte sind; null = zu Hause */
+  catchPos(now = this.now()): Vec2 | null {
+    const t = this.state.map.catch;
+    return t ? catchPos(t, now) : null;
+  }
+  /** Bis die Pferdeknechte wieder zu Hause sind */
+  catchRemainingMs(now = this.now()): number {
+    const t = this.state.map.catch;
+    return t ? Math.max(0, t.start + catchMs(t) - now) : 0;
+  }
+  /** Ganze Reise zu einer Herde: hin, einfangen und zurück */
+  catchTripMs(id: string): number {
+    const p = placeById(id);
+    return isHerd(p) ? catchOutMs(p.x, p.z) * 2 + HORSES.catchMs : 0;
+  }
+  /** Bis zu diesem Zeitpunkt ist eine Herde scheu; 0 = nicht scheu */
+  shyUntil(id: string, now = this.now()): number {
+    const t = this.state.map.shy[id] ?? 0;
+    return t > now ? t : 0;
+  }
+  /** Warum man bei dieser Herde gerade keine Pferde fangen kann, oder null */
+  catchBlocker(id: string): Blocker | null {
+    const p = placeById(id);
+    if (!this.mapUnlocked() || !this.isKnown(id) || !isHerd(p)) return { short: 'Nicht möglich', long: 'Hier gibt es keine Wildpferde.' };
+    const stall = this.stall();
+    if (!stall) {
+      const when = this.state.level < BUILDINGS.stall.level ? ` (ab Level ${BUILDINGS.stall.level})` : '';
+      return { short: 'Braucht einen Stall', long: `Baue zuerst einen Stall in deinem Dorf${when}. Dort wohnen die Pferde, die du fängst.` };
+    }
+    if (!stall.done) return { short: 'Stall wird gebaut', long: 'Dein Stall wird noch gebaut. Sobald er fertig ist, kannst du Pferde fangen.' };
+    if (this.state.map.catch) {
+      return { short: 'Unterwegs', long: `Deine Pferdeknechte sind noch unterwegs. In ${formatDuration(this.catchRemainingMs() / 1000)} sind sie zurück.` };
+    }
+    if (!this.stallRoom()) {
+      const cap = this.stallCapacity();
+      const more = this.nextUpgrade(stall) ? ' Werte ihn auf, dann passen mehr hinein.' : '';
+      return { short: 'Stall voll', long: `In deinem Stall ist Platz für ${cap} Pferde.${more}` };
+    }
+    const shy = this.shyUntil(id);
+    if (shy) return { short: 'Herde ist scheu', long: `Die Pferde sind noch scheu. In ${formatDuration((shy - this.now()) / 1000)} kannst du hier wieder welche fangen.` };
+    return this.resourceBlocker(HORSES.catchCost);
+  }
 
   /* ---------------- Abfragen: Bewohner und Berufe ---------------- */
 
@@ -844,9 +1065,43 @@ export class Game {
   helpers(): PersonData[] {
     return this.state.people.filter((p) => !p.job && !p.away);
   }
-  /** Stufe im Beruf (Index in JOB_RANKS) */
+  /** Stufe im Beruf (Index in JOB_RANKS); sie steigt nur durch einen Aufstieg gegen Gold */
   jobRank(p: PersonData, k: JobKind | undefined = p.job): number {
-    return k ? jobRankOf(expIn(p, k)) : 0;
+    return k ? Math.max(0, Math.min(JOB_RANKS.length - 1, p.ranks?.[k] ?? 0)) : 0;
+  }
+  /** Hat er genug Erfahrung für die nächste Stufe? Aufsteigen kostet dann Gold. */
+  jobReady(p: PersonData, k: JobKind | undefined = p.job): boolean {
+    if (!k) return false;
+    const next = JOB_RANKS[this.jobRank(p, k) + 1];
+    return !!next && expIn(p, k) >= next.exp;
+  }
+  /** Bewohner mit Beruf, die aufsteigen können */
+  readyWorkers(): PersonData[] {
+    return this.state.people.filter((p) => p.job && !p.away && this.jobReady(p));
+  }
+  /** Warum dieser Bewohner gerade nicht in seinem Beruf aufsteigen kann, oder null */
+  promoteWorkerBlocker(p: PersonData): Blocker | null {
+    const k = p.job;
+    if (!k) return { short: 'Kein Beruf', long: `${p.name} hat keinen Beruf.` };
+    if (!this.guildHall()) return { short: 'Kein Zunfthaus', long: 'Aufsteigen kann man nur im Zunfthaus.' };
+    const next = JOB_RANKS[this.jobRank(p, k) + 1];
+    if (!next) return { short: 'Ausgelernt', long: `${p.name} hat ausgelernt.` };
+    const left = this.worksToNextRank(p, k) ?? 0;
+    if (left > 0) {
+      const er = p.f ? 'sie' : 'er';
+      return { short: `Noch ${left} ${left === 1 ? 'Arbeit' : 'Arbeiten'}`, long: `${p.name} braucht noch ${left} ${left === 1 ? 'Arbeit' : 'Arbeiten'}. Dann kann ${er} ${titleFor(next.name, p.f)} werden.` };
+    }
+    if (p.away) return { short: 'Fortgezogen', long: `${p.name} ist gerade nicht im Dorf.` };
+    return this.goldBlocker(promoteGold('job', this.jobRank(p, k) + 1));
+  }
+  /** Fortschritt bis zur nächsten Stufe im Beruf (0 bis 1); 1, wenn ausgelernt */
+  jobProgress(p: PersonData, k: JobKind | undefined = p.job): number {
+    if (!k) return 0;
+    const r = this.jobRank(p, k);
+    const next = JOB_RANKS[r + 1];
+    if (!next) return 1;
+    const from = JOB_RANKS[r].exp;
+    return Math.max(0, Math.min(1, (expIn(p, k) - from) / Math.max(1e-6, next.exp - from)));
   }
   /** Faktor auf die Erfahrung (ein besseres Zunfthaus lehrt schneller) */
   learnFactor(): number {
@@ -858,7 +1113,7 @@ export class Game {
     if (!k) return null;
     const next = JOB_RANKS[this.jobRank(p, k) + 1];
     if (!next) return null;
-    return Math.max(1, Math.ceil((next.exp - expIn(p, k)) / (JOBS[k].exp * this.learnFactor())));
+    return Math.max(0, Math.ceil((next.exp - expIn(p, k) - 1e-6) / (JOBS[k].exp * this.learnFactor())));
   }
   /** Figur im Dorf (Bewohner, Baumeister oder Soldat) */
   figure(id: number): Villager | undefined {
@@ -880,14 +1135,20 @@ export class Game {
     if (v.role === 'soldier') {
       const sol = this.soldierOf(v);
       if (!sol) return null;
-      const r = rankOf(sol.drills);
+      const r = sol.rank;
       const ranks = TROOPS[sol.kind].ranks;
       const title = `${titleFor(TROOPS[sol.kind].name, sol.f)} · ${titleFor(ranks[r].name, sol.f)}`;
-      const doing = v.task?.type === 'drill' ? (there ? (sol.kind === 'bogner' ? 'übt Schießen' : 'übt Kämpfen') : 'geht zum Übungsplatz') : now < (v.restUntil ?? 0) ? 'ruht sich aus' : 'steht vor der Kaserne';
+      const practise = sol.kind === 'bogner' ? 'übt Schießen' : sol.kind === 'reiter' ? 'übt Reiten' : 'übt Kämpfen';
+      const ready = this.soldierReady(sol);
+      const doing =
+        v.task?.type === 'drill' ? (there ? practise : 'geht zum Übungsplatz') : now < (v.restUntil ?? 0) ? 'ruht sich aus' : ready ? 'wartet auf die Beförderung' : 'steht vor der Kaserne';
       const next = ranks[r + 1];
-      const progress = next
-        ? { value: (sol.drills - ranks[r].drills) / (next.drills - ranks[r].drills), text: `Noch ${next.drills - sol.drills} ${next.drills - sol.drills === 1 ? 'Übung' : 'Übungen'} bis ${titleFor(next.name, sol.f)}` }
-        : { value: 1, text: 'Hat ausgelernt' };
+      const left = next ? Math.max(0, next.drills - sol.drills) : 0;
+      const progress = !next
+        ? { value: 1, text: 'Hat ausgelernt' }
+        : ready
+          ? { value: 1, text: `Bereit: ${titleFor(next.name, sol.f)} für ${promoteGold('troop', r + 1)} Gold`, ready: true }
+          : { value: Math.max(0, (sol.drills - ranks[r].drills) / (next.drills - ranks[r].drills)), text: `Noch ${left} ${left === 1 ? 'Übung' : 'Übungen'} bis ${titleFor(next.name, sol.f)}` };
       return { id, name: sol.name ?? titleFor(TROOPS[sol.kind].name, sol.f), title, doing, progress };
     }
     const p = this.personOf(v);
@@ -916,9 +1177,11 @@ export class Game {
     const next = JOB_RANKS[r + 1];
     const left = this.worksToNextRank(p, k);
     const progress =
-      next && left !== null
-        ? { value: Math.min(1, (expIn(p, k) - JOB_RANKS[r].exp) / (next.exp - JOB_RANKS[r].exp)), text: `Noch ${left} ${left === 1 ? 'Arbeit' : 'Arbeiten'} bis ${titleFor(next.name, f)}` }
-        : { value: 1, text: 'Hat ausgelernt' };
+      !next || left === null
+        ? { value: 1, text: 'Hat ausgelernt' }
+        : left === 0
+          ? { value: 1, text: `Bereit: ${titleFor(next.name, f)} für ${promoteGold('job', r + 1)} Gold`, ready: true }
+          : { value: Math.max(0, Math.min(1, (expIn(p, k) - JOB_RANKS[r].exp) / (next.exp - JOB_RANKS[r].exp))), text: `Noch ${left} ${left === 1 ? 'Arbeit' : 'Arbeiten'} bis ${titleFor(next.name, f)}` };
     return { id, name, title, doing, progress };
   }
   /** Warum gerade niemand diesen Beruf bekommen kann */
@@ -1078,6 +1341,17 @@ export class Game {
       return { short: `Fehlt: ${m}`, long: `Dir fehlt: ${m}${goldTip}` };
     }
     return null;
+  }
+
+  /** Fehlen Rohstoffe für etwas, das nicht gebaut wird (Kundschafter, Pferde, Aufstieg)? */
+  private resourceBlocker(cost: Cost): Blocker | null {
+    if (this.canAfford(cost)) return null;
+    const m = this.missing(cost);
+    const goldTip = this.state.res.gold < (cost.gold ?? 0) ? ` ${this.goldHint()}` : '';
+    return { short: `Fehlt: ${m}`, long: `Dir fehlt: ${m}.${goldTip}` };
+  }
+  private goldBlocker(gold: number): Blocker | null {
+    return this.resourceBlocker({ gold });
   }
 
   /* ---------------- Abfragen: Bewohner, Erfahrung ---------------- */
@@ -1271,7 +1545,8 @@ export class Game {
     for (const p of placed) {
       const sol = this.state.army.find((a) => a.id === p.soldier);
       if (!sol || troops.some((t) => t.soldier === sol.id) || !canDeploy(layout, p.x, p.z, cells)) return this.toast('So kannst du deine Truppen nicht aufstellen.');
-      troops.push({ soldier: sol.id, kind: sol.kind, rank: rankOf(sol.drills), x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 });
+      const horse = sol.kind === 'reiter' ? { horse: this.horseOf(sol.id)?.level ?? 1 } : {};
+      troops.push({ soldier: sol.id, kind: sol.kind, rank: sol.rank, ...horse, x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 });
     }
     const seed = Math.floor(this.random() * 2 ** 31);
     const result = new BattleSim(layout, troops, seed).run();
@@ -1303,10 +1578,17 @@ export class Game {
     this.state.battle = null;
     const p = placeById(b.place);
     const now = this.now();
+    let riderless = 0;
     for (const id of b.fallen) {
       const sol = this.state.army.find((a) => a.id === id);
       if (!sol) continue;
       this.state.army.splice(this.state.army.indexOf(sol), 1);
+      // Sein Pferd kehrt allein in den Stall zurück
+      const horse = this.horseOf(id);
+      if (horse) {
+        delete horse.rider;
+        riderless++;
+      }
       // Sein Platz im Wohnhaus bleibt leer, bis jemand Neues einzieht
       const house = this.getBuilding(sol.house);
       if (house?.type === 'haus') house.vacant = (house.vacant ?? 0) + 1;
@@ -1338,13 +1620,15 @@ export class Game {
     // Erfahrung für den Sieg (ein Dorf bringt mehr) und für jeden besiegten Verteidiger
     if (isTarget(p)) xp = battleXp(p, b.won, b.slain).total;
     const n = b.fallen.length;
-    const dead = n === 0 ? '' : n === 1 ? ' Ein Soldat ist gefallen.' : ` ${n} Soldaten sind gefallen.`;
+    const horses = riderless === 0 ? '' : riderless === 1 ? ' Ein Pferd kehrt ohne Reiter in den Stall zurück.' : ` ${riderless} Pferde kehren ohne Reiter in den Stall zurück.`;
+    const dead = n === 0 ? '' : (n === 1 ? ' Ein Soldat ist gefallen.' : ` ${n} Soldaten sind gefallen.`) + horses;
+    if (riderless) this.emit({ type: 'horsesChanged' });
     if (b.won) {
       const list = listText((Object.keys(loot) as ResKey[]).map((key) => `${loot[key]} ${RES_NAMES[key]}`));
       this.toast(`Sieg bei ${p?.name ?? 'dem Ort'}! +${xp} EP. Beute: ${list}.${lost ? ' Leider passte nicht alles ins Lager.' : ''}${dead || ' Alle Soldaten sind heil zurück.'}`);
     } else {
       const some = xp ? ` Für die besiegten Verteidiger gibt es trotzdem +${xp} EP.` : '';
-      this.toast(`Niederlage bei ${p?.name ?? 'dem Ort'}.${n === b.troops.length ? ' Keiner deiner Soldaten hat überlebt.' : `${dead} Die anderen kehren heim.`}${some}`);
+      this.toast(`Niederlage bei ${p?.name ?? 'dem Ort'}.${n === b.troops.length ? ` Keiner deiner Soldaten hat überlebt.${horses}` : `${dead} Die anderen kehren heim.`}${some}`);
     }
     this.emit({ type: 'battleEnded', battle: b, loot, xp });
     // Die Erfahrung steigt über der Kaserne auf, wohin die Truppen heimkehren
@@ -1495,6 +1779,8 @@ export class Game {
     }
     const v = best?.v ?? free[0];
     this.pay(TROOPS[kind].cost);
+    // Ein Reiter bekommt das beste freie Pferd
+    const horse = TROOPS[kind].horse ? this.freeHorses()[0] : undefined;
     this.villagers.splice(this.villagers.indexOf(v), 1);
     v.inside = false;
     v.entering = false;
@@ -1502,13 +1788,14 @@ export class Game {
     // Er wohnt jetzt in der Kaserne; Name und Erfahrung nimmt er mit
     const p = this.personOf(v);
     if (p) this.state.people.splice(this.state.people.indexOf(p), 1);
-    const who: Identity | undefined = p ? { name: p.name, ...(p.f ? { f: true } : {}), ...(p.exp ? { exp: p.exp } : {}) } : undefined;
-    b.training = { start: now, house: v.house, kind, ...(who ? { who } : {}) };
+    const who: Identity | undefined = p ? identityOf(p) : undefined;
+    b.training = { start: now, house: v.house, kind, ...(who ? { who } : {}), ...(horse ? { horse: horse.id } : {}) };
     if (this.recruitRoute(v)) this.recruits.push(v);
     else this.emit({ type: 'villagerRemoved', id: v.id });
     this.emit({ type: 'float', text: 'Ausbildung beginnt', at: this.labelAnchor(b) });
-    const target = who?.f ? `zur ${titleFor(kind === 'bogner' ? 'Bogenschütze' : 'Krieger', true)}` : `zum ${kind === 'bogner' ? 'Bogenschützen' : 'Krieger'}`;
-    this.toast(`${who?.name ?? 'Ein Bewohner'} wird ${target} ausgebildet · ${formatDuration(this.trainMs(b) / 1000)}`);
+    const on = horse ? ` auf ${horse.name}` : '';
+    this.toast(`${who?.name ?? 'Ein Bewohner'} wird ${toTroop(kind, who?.f)}${on} ausgebildet · ${formatDuration(this.trainMs(b) / 1000)}`);
+    if (horse) this.emit({ type: 'horsesChanged' });
     this.save();
     return true;
   }
@@ -1517,19 +1804,30 @@ export class Game {
    * Kaserne: Der Soldat mit den wenigsten Übungen wird entlassen und arbeitet wieder als Bewohner.
    * Gibt es sein Wohnhaus nicht mehr, zieht er fort.
    */
-  dismissSoldier(id: number): boolean {
+  dismissSoldier(id: number, soldier?: number): boolean {
     const b = this.getBuilding(id);
     if (!b || b.type !== 'kaserne') return false;
     if (!this.state.army.length) return this.toast('In der Kaserne wohnen keine Soldaten.');
     const home = this.readyTroops();
     if (!home.length) return this.toast('Alle Soldaten sind gerade im Kampf. Warte, bis sie zurück sind.');
     const now = this.now();
-    // Am liebsten einer, der gerade nicht übt
-    const sol = home.sort((a, c) => a.drills - c.drills || Number(this.isDrilling(a.id)) - Number(this.isDrilling(c.id)))[0];
-    const rank = titleFor(rankName(sol.kind, rankOf(sol.drills)).name, sol.f);
+    if (soldier !== undefined && !home.some((a) => a.id === soldier)) {
+      return this.toast(this.state.army.some((a) => a.id === soldier) ? 'Dieser Soldat ist gerade im Kampf.' : 'Diesen Soldaten gibt es nicht mehr.');
+    }
+    // Ohne Wahl: der schwächste, am liebsten einer, der gerade nicht übt
+    const sol =
+      home.find((a) => a.id === soldier) ??
+      home.sort((a, c) => a.rank - c.rank || a.drills - c.drills || Number(this.isDrilling(a.id)) - Number(this.isDrilling(c.id)))[0];
+    const rank = titleFor(rankName(sol.kind, sol.rank).name, sol.f);
     const name = sol.name ? `${rank} ${sol.name}` : rank;
     const er = sol.f ? 'Sie' : 'Er';
     this.state.army.splice(this.state.army.indexOf(sol), 1);
+    // Sein Pferd bleibt im Stall
+    const horse = this.horseOf(sol.id);
+    if (horse) {
+      delete horse.rider;
+      this.emit({ type: 'horsesChanged' });
+    }
     const w = this.soldiers.find((v) => v.soldier === sol.id);
     const house = this.getBuilding(sol.house);
     const at = this.labelAnchor(b);
@@ -1537,7 +1835,7 @@ export class Game {
     if (house?.type === 'haus' && house.done) {
       // Wird wieder Bewohner: dort, wo der Soldat gerade steht
       if (w) this.emit({ type: 'villagerRemoved', id: w.id });
-      const who = sol.name ? { name: sol.name, ...(sol.f ? { f: true } : {}), ...(sol.exp ? { exp: sol.exp } : {}) } : this.newIdentity(sol.id);
+      const who = sol.name ? identityOf({ ...sol, name: sol.name }) : this.newIdentity(sol.id);
       const p: PersonData = { id: this.state.nextId++, house: house.id, ...who };
       this.state.people.push(p);
       const v = this.newWalker('worker', house.id);
@@ -1604,6 +1902,114 @@ export class Game {
       this.emit({ type: 'villagerChanged', villager: v });
     }
     this.toast(`${p.name} ist wieder ${titleFor('Helfer', p.f)} und macht, was du antippst.`);
+    this.save();
+    return true;
+  }
+
+  /** Zunfthaus: Ein Bewohner mit genug Erfahrung steigt gegen Gold zur nächsten Stufe auf */
+  promoteWorker(personId: number): boolean {
+    const p = this.state.people.find((q) => q.id === personId);
+    if (!p) return false;
+    const blocker = this.promoteWorkerBlocker(p);
+    if (blocker) return this.toast(blocker.long);
+    const k = p.job as JobKind;
+    const rank = this.jobRank(p, k) + 1;
+    const gold = promoteGold('job', rank);
+    this.pay({ gold });
+    p.ranks = { ...p.ranks, [k]: rank };
+    this.state.stats.promoted++;
+    const v = this.villagers.find((w) => w.person === p.id);
+    const title = titleFor(JOB_RANKS[rank].name, p.f);
+    if (v) {
+      this.applyPerson(v, p);
+      this.emit({ type: 'villagerChanged', villager: v, promoted: true });
+      this.emit({ type: 'float', text: `${p.name}: ${title}`, at: { x: v.pos.x, y: 1.15, z: v.pos.z } });
+    }
+    const hall = this.guildHall();
+    if (hall) this.emit({ type: 'float', text: `−${gold} Gold`, at: this.labelAnchor(hall) });
+    const job = titleFor(JOBS[k].name, p.f);
+    const done = rank === JOB_RANKS.length - 1 ? 'hat ausgelernt. Schneller arbeitet niemand.' : 'arbeitet jetzt etwas schneller.';
+    this.toast(`${p.name} ist jetzt ${title} (${job}) und ${done} Lohn ab jetzt: ${this.wageOf(p)} Gold.`);
+    this.save();
+    return true;
+  }
+
+  /** Kaserne: Ein Soldat mit genug Übungen wird gegen Gold befördert */
+  promoteSoldier(soldier: number): boolean {
+    const sol = this.state.army.find((a) => a.id === soldier);
+    if (!sol) return false;
+    const blocker = this.promoteSoldierBlocker(sol);
+    if (blocker) return this.toast(blocker.long);
+    const gold = promoteGold('troop', sol.rank + 1);
+    this.pay({ gold });
+    sol.rank++;
+    this.state.stats.ranked++;
+    const title = titleFor(rankName(sol.kind, sol.rank).name, sol.f);
+    const v = this.soldiers.find((w) => w.soldier === sol.id);
+    if (v) {
+      v.rank = sol.rank;
+      v.ready = false;
+      this.emit({ type: 'soldierPromoted', villager: v });
+      this.emit({ type: 'float', text: `Befördert: ${title}`, at: { x: v.pos.x, y: 1.15, z: v.pos.z } });
+    }
+    const k = this.barracks();
+    if (k) this.emit({ type: 'float', text: `−${gold} Gold`, at: this.labelAnchor(k) });
+    const top = sol.rank >= TROOPS[sol.kind].ranks.length - 1;
+    const name = sol.name ?? titleFor(TROOPS[sol.kind].name, sol.f);
+    this.toast(`${name} wurde ${toRank(sol.kind, sol.rank, sol.f)} befördert!${top ? ` ${sol.f ? 'Sie' : 'Er'} hat ausgelernt und bewacht jetzt das Dorf.` : ''}`);
+    this.save();
+    return true;
+  }
+
+  /** Stall: Ein Pferd wird gegen Gold zur nächsten Stufe verbessert */
+  upgradeHorse(id: number): boolean {
+    const h = this.state.horses.find((x) => x.id === id);
+    if (!h) return false;
+    const blocker = this.horseUpgradeBlocker(h);
+    if (blocker) return this.toast(blocker.long);
+    const next = HORSE_LEVELS[h.level];
+    this.pay({ gold: next.gold });
+    h.level++;
+    this.state.stats.horseUps++;
+    const stall = this.stall();
+    const at = stall ? this.labelAnchor(stall) : undefined;
+    if (at) this.emit({ type: 'float', text: `${h.name}: ${next.name}`, at });
+    const v = h.rider === undefined ? undefined : this.soldiers.find((w) => w.soldier === h.rider);
+    if (v) {
+      v.horse = h.level;
+      this.emit({ type: 'soldierPromoted', villager: v });
+    }
+    this.emit({ type: 'horsesChanged' });
+    this.toast(`${h.name} ist jetzt ein ${next.name}.${h.rider !== undefined ? ' Sein Reiter wird damit stärker und schneller.' : ''}`);
+    this.gainXP(HORSES.xpTrain, at, 300);
+    this.save();
+    return true;
+  }
+
+  /** Stall: Ein Pferd ohne Reiter läuft zurück in die Wildnis */
+  releaseHorse(id: number): boolean {
+    const h = this.state.horses.find((x) => x.id === id);
+    if (!h) return false;
+    if (!this.freeHorses().includes(h)) {
+      return this.toast(h.rider !== undefined ? `${h.name} hat einen Reiter. Entlasse zuerst den Reiter in der Kaserne.` : `${h.name} ist einem Reiter in Ausbildung versprochen.`);
+    }
+    this.state.horses.splice(this.state.horses.indexOf(h), 1);
+    this.emit({ type: 'horsesChanged' });
+    this.toast(`${h.name} läuft zurück in die Wildnis.`);
+    this.save();
+    return true;
+  }
+
+  /** Weltkarte: Pferdeknechte ziehen zu einer Herde und fangen Wildpferde für den Stall */
+  catchHorses(id: string): boolean {
+    const blocker = this.catchBlocker(id);
+    if (blocker) return this.toast(blocker.long);
+    const p = placeById(id);
+    if (!isHerd(p)) return false;
+    this.pay(HORSES.catchCost);
+    this.state.map.catch = { place: id, start: this.now(), out: catchOutMs(p.x, p.z), route: scoutRoute(p.x, p.z) };
+    this.emit({ type: 'catchChanged' });
+    this.toast(`Deine Pferdeknechte ziehen los zu ${p.name}. In ${formatDuration(this.catchRemainingMs() / 1000)} sind sie mit den Pferden zurück.`);
     this.save();
     return true;
   }
@@ -1757,6 +2163,23 @@ export class Game {
     return true;
   }
 
+  /** Ein Zaunfeld auf ein freies Feld versetzen; kostet nichts */
+  moveFence(fx: number, fz: number, tx: number, tz: number): boolean {
+    if (!this.hasFence(fx, fz)) return false;
+    if (fx === tx && fz === tz) return true;
+    if (!this.tileFree(tx, tz)) return false;
+    const f = this.state.fences.find(([a, b]) => a === fx && b === fz);
+    if (!f) return false;
+    f[0] = tx;
+    f[1] = tz;
+    this.fence[fx][fz] = false;
+    this.fence[tx][tz] = true;
+    this.clearRemains(tx, tz);
+    this.emit({ type: 'fenceChanged' });
+    this.save();
+    return true;
+  }
+
   /** Ein Wegfeld auf ein freies Feld verlegen; kostet nichts */
   movePath(fx: number, fz: number, tx: number, tz: number): boolean {
     if (!this.hasPath(fx, fz)) return false;
@@ -1828,6 +2251,7 @@ export class Game {
       this.payWages(now);
       this.dispatchWorkers(now);
       this.updateScout(now);
+      this.updateCatch(now);
     }
     this.saveAcc += dt;
     if (this.saveAcc >= 4) {
@@ -1873,30 +2297,48 @@ export class Game {
   /** Ein Soldat ist fertig ausgebildet und kommt aus der Kaserne */
   private finishTraining(b: BuildingData): void {
     const house = b.training?.house ?? 0;
-    const kind = b.training?.kind ?? 'krieger';
+    let kind = b.training?.kind ?? 'krieger';
+    const promised = b.training?.horse;
+    const rider = kind === 'reiter';
     const id = this.state.nextId++;
     const who = b.training?.who ?? this.newIdentity(id);
     delete b.training;
-    const sol: SoldierData = { id, house: this.getBuilding(house) ? house : 0, drills: 0, kind, ...who };
+    // Ein Reiter steigt auf sein Pferd; ist keines mehr frei, kämpft er zu Fuß
+    let horse: HorseData | undefined;
+    if (kind === 'reiter') {
+      horse = this.state.horses.find((h) => h.id === promised && h.rider === undefined) ?? this.freeHorses()[0];
+      if (horse) horse.rider = id;
+      else kind = 'krieger';
+    }
+    const sol: SoldierData = { id, house: this.getBuilding(house) ? house : 0, drills: 0, rank: 0, kind, ...who };
     this.state.army.push(sol);
     this.state.stats.recruited++;
     if (kind === 'bogner') this.state.stats.archers++;
+    if (horse) {
+      this.state.stats.riders++;
+      this.emit({ type: 'horsesChanged' });
+    }
     // Ist der Bewohner noch auf dem Weg zur Kaserne, geht er jetzt hinein
     for (const v of this.recruits) this.emit({ type: 'villagerRemoved', id: v.id });
     this.recruits.length = 0;
     this.spawnSoldier(sol, b, false);
     const at = this.labelAnchor(b);
-    this.emit({ type: 'float', text: kind === 'bogner' ? '+1 Bogenschütze' : '+1 Krieger', at });
+    this.emit({ type: 'float', text: `+1 ${TROOPS[kind].name}`, at });
     const ground = this.state.buildings.some((g) => g.type === 'uebungsplatz' && g.done);
-    const title = titleFor(kind === 'bogner' ? 'Bogenschütze' : 'Krieger', who.f);
-    this.toast(`${who.name} ist ${who.f ? 'als neue' : 'als neuer'} ${title} fertig ausgebildet!${ground ? '' : ` Baue einen Übungsplatz, dort lernt ${who.f ? 'sie' : 'er'} ${kind === 'bogner' ? 'zu schießen' : 'zu kämpfen'}.`}`);
+    const title = titleFor(TROOPS[kind].name, who.f);
+    const er = who.f ? 'sie' : 'er';
+    const learn = kind === 'bogner' ? 'zu schießen' : kind === 'reiter' ? 'zu reiten' : 'zu kämpfen';
+    const ride = horse ? ` ${who.f ? 'Sie' : 'Er'} reitet auf ${horse.name}.` : '';
+    const walk = rider && !horse ? ` Es war kein Pferd mehr frei, deshalb kämpft ${er} zu Fuß.` : '';
+    this.toast(`${who.name} ist ${who.f ? 'als neue' : 'als neuer'} ${title} fertig ausgebildet!${ride}${walk}${ground ? '' : ` Baue einen Übungsplatz, dort lernt ${er} ${learn}.`}`);
     this.gainXP(ARMY.xpTrain, at, 400);
     this.save();
   }
 
   /** Nahrung wird laufend gegessen; ohne Nahrung hungern die Bewohner */
   private eat(dt: number): void {
-    if (!this.eaters()) return;
+    const horses = this.homeHorses().length;
+    if (!this.eaters() && !horses) return;
     this.eatAcc += (dt * this.foodPerMinute()) / 60;
     while (this.eatAcc >= 1 && this.state.res.food > 0) {
       this.state.res.food--;
@@ -1904,9 +2346,53 @@ export class Game {
     }
     this.eatAcc = Math.min(this.eatAcc, 1);
     const hungry = this.isHungry();
-    if (hungry && !this.wasHungry) this.toast('Deine Bewohner hungern und arbeiten langsamer. Ernte deine Felder, sonst verlassen sie das Dorf!');
+    const also = horses ? ' Auch deine Pferde bekommen nichts und laufen bald davon.' : '';
+    if (hungry && !this.wasHungry) this.toast(`Deine Bewohner hungern und arbeiten langsamer. Ernte deine Felder, sonst verlassen sie das Dorf!${also}`);
     else if (!hungry && this.wasHungry) this.toast('Deine Bewohner sind wieder satt.');
     this.wasHungry = hungry;
+    this.starveHorses(dt);
+  }
+
+  /** Ohne Nahrung läuft nach einer Weile ein Pferd davon, dann immer wieder eines */
+  private starveHorses(dt: number): void {
+    if (this.state.res.food > 0 || !this.homeHorses().length) {
+      this.horseHungerMs = 0;
+      return;
+    }
+    this.horseHungerMs += dt * 1000;
+    if (this.horseHungerMs < HORSES.runAfterMs) return;
+    this.horseHungerMs = HORSES.runAfterMs - HORSES.runEveryMs;
+    // Zuerst eines ohne Reiter, das schwächste
+    const weakest = (list: HorseData[]) => [...list].sort((a, c) => a.level - c.level || c.id - a.id)[0];
+    const home = this.homeHorses();
+    const h = weakest(home.filter((x) => x.rider === undefined)) ?? weakest(home);
+    if (!h) return;
+    this.state.horses.splice(this.state.horses.indexOf(h), 1);
+    const k = this.barracks();
+    if (k?.training?.horse === h.id) delete k.training.horse;
+    let walk = '';
+    const sol = h.rider === undefined ? undefined : this.state.army.find((a) => a.id === h.rider);
+    if (sol) {
+      this.dismount(sol);
+      walk = ` ${sol.name ?? 'Sein Reiter'} kämpft jetzt zu Fuß.`;
+    }
+    const stall = this.stall();
+    if (stall) this.emit({ type: 'float', text: '−1 Pferd', at: this.labelAnchor(stall) });
+    this.emit({ type: 'horsesChanged' });
+    this.toast(`${h.name} hatte Hunger und ist davongelaufen!${walk} Sorge für Nahrung, sonst laufen noch mehr Pferde fort.`);
+    this.save();
+  }
+
+  /** Ein Reiter ohne Pferd kämpft als Krieger weiter; sein Rang bleibt */
+  private dismount(sol: SoldierData): void {
+    sol.kind = 'krieger';
+    sol.rank = Math.min(sol.rank, TROOPS.krieger.ranks.length - 1);
+    const v = this.soldiers.find((w) => w.soldier === sol.id);
+    if (!v) return;
+    v.troop = 'krieger';
+    delete v.horse;
+    if (v.task?.type === 'drill') v.task = { ...v.task, bow: undefined };
+    this.emit({ type: 'soldierPromoted', villager: v });
   }
 
   /** Die Bäckerei nimmt sich Getreide für das nächste Blech, wenn genug für die Bewohner bleibt */
@@ -2088,9 +2574,11 @@ export class Game {
     if (p.job) {
       v.job = p.job;
       v.jobRank = this.jobRank(p);
+      v.ready = this.jobReady(p);
     } else {
       delete v.job;
       delete v.jobRank;
+      delete v.ready;
     }
   }
 
@@ -2263,20 +2751,20 @@ export class Game {
     const p = this.personOf(v);
     const k = p?.job;
     if (!p || !k) return;
-    const before = this.jobRank(p, k);
-    p.exp = { ...p.exp, [k]: Math.round((expIn(p, k) + JOBS[k].exp * this.learnFactor()) * 10) / 10 };
+    const was = this.jobReady(p, k);
     const rank = this.jobRank(p, k);
+    const next = JOB_RANKS[rank + 1];
+    // Mehr Erfahrung als für die nächste Stufe sammelt niemand, bevor er aufgestiegen ist
+    const exp = expIn(p, k) + JOBS[k].exp * this.learnFactor();
+    p.exp = { ...p.exp, [k]: Math.round((next ? Math.min(next.exp, exp) : exp) * 10) / 10 };
     v.restUntil = now + JOB_RANKS[rank].restMs;
     this.save();
-    if (rank === before) return;
-    v.jobRank = rank;
-    this.state.stats.promoted++;
-    this.emit({ type: 'villagerChanged', villager: v, promoted: true });
-    const title = titleFor(JOB_RANKS[rank].name, p.f);
-    this.emit({ type: 'float', text: `${p.name}: ${title}`, at: { x: v.pos.x, y: 1.15, z: v.pos.z }, delay: 350 });
-    const job = titleFor(JOBS[k].name, p.f);
-    const done = rank === JOB_RANKS.length - 1 ? 'hat ausgelernt. Schneller arbeitet niemand.' : 'arbeitet jetzt etwas schneller.';
-    this.toast(`${p.name} ist jetzt ${title} (${job}) und ${done}`);
+    if (was || !next || !this.jobReady(p, k)) return;
+    v.ready = true;
+    this.emit({ type: 'villagerChanged', villager: v });
+    this.emit({ type: 'float', text: 'Aufstieg möglich', at: { x: v.pos.x, y: 1.15, z: v.pos.z }, delay: 350 });
+    const er = p.f ? 'sie' : 'er';
+    this.toast(`${p.name} hat genug gelernt: Im Zunfthaus kann ${er} für ${promoteGold('job', rank + 1)} Gold ${titleFor(next.name, p.f)} werden.`);
   }
 
   /** Ein Soldat zieht in den Kampf: Er geht zum Kartenrand und verschwindet dort */
@@ -2314,8 +2802,11 @@ export class Game {
   private spawnSoldier(sol: SoldierData, barracks: BuildingData, silent: boolean): void {
     const v = this.newWalker('soldier', barracks.id);
     v.soldier = sol.id;
-    v.rank = rankOf(sol.drills);
+    v.rank = sol.rank;
     v.troop = sol.kind;
+    v.ready = this.soldierReady(sol);
+    const horse = this.horseOf(sol.id);
+    if (horse) v.horse = horse.level;
     this.soldiers.push(v);
     const home = this.homeCell(v);
     v.pos = home ? this.homeSpot(v, home) : this.centerOf(barracks);
@@ -2574,13 +3065,17 @@ export class Game {
     v.route = plan.route;
   }
 
-  /** Freie Soldaten gehen auf einen Übungsplatz, wenn dort ein Platz frei ist (Veteranen haben ausgelernt) */
+  /**
+   * Freie Soldaten gehen auf einen Übungsplatz, wenn dort ein Platz frei ist. Wer den höchsten Rang hat
+   * oder genug geübt hat und auf seine Beförderung wartet, übt nicht.
+   */
   private dispatchSoldiers(now: number): void {
     if (!this.soldiers.length || this.isHungry()) return;
     const grounds = this.state.buildings.filter((b) => b.type === 'uebungsplatz' && b.done && !b.up);
     if (!grounds.length) return;
     for (const v of this.soldiers) {
-      if (v.task || now < (v.restUntil ?? 0) || (v.rank ?? 0) >= RANKS.length - 1) continue;
+      const sol = this.soldierOf(v);
+      if (v.task || now < (v.restUntil ?? 0) || !sol || this.drillsToNextRank(sol) === null || this.soldierReady(sol)) continue;
       let best: { task: Task; plan: { route: Vec2[]; cost: number; face: Vec2 } } | null = null;
       for (const g of grounds) {
         const spot = this.freeDrillSpot(g);
@@ -2604,18 +3099,19 @@ export class Game {
   private finishDrill(v: Villager, now: number): void {
     const sol = this.soldierOf(v);
     if (!sol) return;
-    sol.drills++;
+    const next = TROOPS[sol.kind].ranks[sol.rank + 1];
+    // Mehr Übungen als für den nächsten Rang zählen erst nach der Beförderung
+    sol.drills = next ? Math.min(next.drills, sol.drills + 1) : sol.drills + 1;
     this.state.stats.drill++;
     v.restUntil = now + ARMY.restMs;
     const at = { x: v.pos.x, y: 0.85, z: v.pos.z };
     this.gainXP(ARMY.xpDrill, at);
-    const rank = rankOf(sol.drills);
-    if (rank !== v.rank) {
-      v.rank = rank;
+    if (next && this.soldierReady(sol) && !v.ready) {
+      v.ready = true;
       this.emit({ type: 'soldierPromoted', villager: v });
-      const name = rankName(sol.kind, rank);
-      this.emit({ type: 'float', text: `Befördert: ${name.name}`, at: { ...at, y: 1.15 }, delay: 350 });
-      this.toast(`Ein ${sol.kind === 'bogner' ? 'Bogenschütze' : 'Soldat'} wurde zum ${name.dative} befördert!${rank === RANKS.length - 1 ? ' Er hat ausgelernt und bewacht jetzt das Dorf.' : ''}`);
+      this.emit({ type: 'float', text: 'Beförderung möglich', at: { ...at, y: 1.15 }, delay: 350 });
+      const name = sol.name ?? titleFor(TROOPS[sol.kind].name, sol.f);
+      this.toast(`${name} hat genug geübt: In der Kaserne kannst du ${sol.f ? 'sie' : 'ihn'} für ${promoteGold('troop', sol.rank + 1)} Gold ${toRank(sol.kind, sol.rank + 1, sol.f)} befördern.`);
     }
     this.save();
   }
@@ -3003,6 +3499,54 @@ export class Game {
     this.discover(now);
     this.pickUp(t, now);
     if (phase === 'home') this.scoutReturned(t);
+  }
+
+  /** Pferdeknechte unterwegs: Sind sie zurück, kommen die Pferde in den Stall */
+  private updateCatch(now: number): void {
+    const t = this.state.map.catch;
+    if (t && catchPhase(t, now) === 'home') this.catchReturned(t);
+  }
+
+  /** Die Pferdeknechte sind zurück: so viele Pferde, wie die Herde hergibt und in den Stall passen */
+  private catchReturned(t: CatchTrip): void {
+    const m = this.state.map;
+    m.catch = null;
+    const p = placeById(t.place);
+    // Danach ist die Herde eine Weile scheu
+    m.shy[t.place] = t.start + catchMs(t) + HORSES.shyMs;
+    const n = Math.min(isHerd(p) ? p.herd : 1, this.stallRoom());
+    const names: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const id = this.state.nextId++;
+      const h: HorseData = { id, name: this.horseName(id), level: 1 };
+      this.state.horses.push(h);
+      names.push(h.name);
+    }
+    this.state.stats.horses += n;
+    this.emit({ type: 'catchChanged' });
+    if (!n) {
+      this.toast('Deine Pferdeknechte sind zurück, aber im Stall war kein Platz mehr. Sie haben die Pferde wieder laufen lassen.');
+      this.save();
+      return;
+    }
+    this.emit({ type: 'horsesChanged' });
+    const stall = this.stall();
+    const at = stall ? this.labelAnchor(stall) : undefined;
+    if (at) this.emit({ type: 'float', text: `+${n} ${n === 1 ? 'Pferd' : 'Pferde'}`, at });
+    this.toast(`Deine Pferdeknechte sind zurück und bringen ${listText(names)} mit! ${n === 1 ? 'Das Pferd steht' : 'Die Pferde stehen'} jetzt im Stall.`);
+    this.gainXP(HORSES.xpCatch * n, at, 300);
+    this.save();
+  }
+
+  /** Ein Name für ein neues Pferd, den es im Stall noch nicht gibt (hängt nur von der Nummer ab) */
+  private horseName(seed: number): string {
+    const used = new Set(this.state.horses.map((h) => h.name));
+    const start = (seed * 7) % HORSE_NAMES.length;
+    for (let i = 0; i < HORSE_NAMES.length; i++) {
+      const name = HORSE_NAMES[(start + i) % HORSE_NAMES.length];
+      if (!used.has(name)) return name;
+    }
+    return `${HORSE_NAMES[start]} ${seed}`;
   }
 
   /** Schätze bekannter Fundorte, an denen der Kundschafter vorbeikommt, nimmt er mit */
