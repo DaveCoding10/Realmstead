@@ -34,7 +34,7 @@ import { SITE, placeById, type DefenderKind, type TroopKind } from '../game/conf
 import { mulberry32 } from '../game/rng';
 import { createSite, type SiteLayout, type SiteThing, type SiteUnit } from '../game/sites';
 import type { BattleData, Vec3 } from '../game/types';
-import { COLORS, aimArcher, box, cone, cyl, dustMaterial, ico, makeRock, makeTree, part, smokeGeometry } from './models';
+import { COLORS, aimArcher, box, cone, cyl, dustMaterial, gallop, ico, makeRock, makeTree, part, smokeGeometry } from './models';
 import { TOWER_TOP, makeDefender, makeGate, makeSiteBuilding, makeTroop, makeWallPiece, type SiteAnim, type SiteFigure } from './siteModels';
 
 /** Was unter dem Finger liegt */
@@ -45,6 +45,8 @@ export interface PlacedTroop {
   soldier: number;
   kind: TroopKind;
   rank: number;
+  /** Nur Reiter: Stufe des Pferdes */
+  horse?: number;
   x: number;
   z: number;
 }
@@ -82,7 +84,7 @@ const barBack = new MeshBasicMaterial({ color: '#1A120B', transparent: true, opa
 const barOwn = new MeshBasicMaterial({ color: '#5BC236', transparent: true, depthTest: false });
 const barFoe = new MeshBasicMaterial({ color: '#D9452B', transparent: true, depthTest: false });
 /** Höhe des Balkens über den Füßen */
-const BAR_Y: Partial<Record<string, number>> = { jarl: 1.02, baer: 0.95, wolf: 0.62, hauptmann: 0.86 };
+const BAR_Y: Partial<Record<string, number>> = { jarl: 1.02, baer: 0.95, wolf: 0.62, hauptmann: 0.86, reiter: 1.0 };
 
 interface Bar {
   root: Group;
@@ -460,14 +462,14 @@ export class SiteView {
     const keep = new Set<number>();
     for (const t of list) {
       keep.add(t.soldier);
-      const key = `${t.kind}${t.rank}`;
+      const key = `${t.kind}${t.rank}${t.horse ?? ''}`;
       let entry = this.troopFigs.get(t.soldier);
       if (entry && entry.key !== key) {
         this.troopGroup.remove(entry.fig.root);
         entry = undefined;
       }
       if (!entry) {
-        const fig = makeTroop(t.kind, t.rank);
+        const fig = makeTroop(t.kind, t.rank, t.horse);
         const hit = new Mesh(hitGeo, hitMat);
         hit.visible = false;
         hit.position.y = 0.45;
@@ -530,7 +532,7 @@ export class SiteView {
     for (const f of sim.fighters) {
       let fig: SiteFigure;
       if (f.side === 'a') {
-        fig = makeTroop(f.kind as TroopKind, f.rank);
+        fig = makeTroop(f.kind as TroopKind, f.rank, f.horse);
         group.add(fig.root);
       } else {
         fig = e.units[f.id - nTroops].fig;
@@ -716,6 +718,7 @@ export class SiteView {
       // Nach dem Sieg jubeln die Überlebenden
       const cheer = sim.done && (sim.won ? f.side === 'a' : f.side === 'd') ? Math.abs(Math.sin(t * 6 + f.id)) * 0.09 : 0;
       fig.body.position.set(0, bob + cheer, 0);
+      if (fig.horse) gallop(fig.horse, t * 1000, f.moving && !f.dead ? 1 : 0);
       if (fig.bow) {
         const ready = f.alert && !f.moving && !sim.done;
         const pull = ready ? Math.max(0, Math.min(1, 1 - f.cool / f.s.every)) : 0;

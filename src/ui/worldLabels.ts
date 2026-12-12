@@ -1,6 +1,7 @@
 /*
  * Welche Beschriftungen über der Welt schweben: Baustellen und Aufwertungen
- * mit Restzeit, reife Felder, fertiges Brot, die Ausbildung in der Kaserne und der
+ * mit Restzeit, reife Felder, fertiges Brot, die Ausbildung in der Kaserne, wer gegen Gold
+ * aufsteigen kann, und der
  * Fortschritt der Bewohner bei der Arbeit und der Soldaten beim Üben. Über einer angetippten
  * Figur steht ein Schild mit Name, Beruf und Stufe.
  */
@@ -13,7 +14,10 @@ import { icon } from './icons';
 const bar = (p: number) => `<div class="pb"><i style="width:${Math.round(p * 100)}%"></i></div>`;
 
 export function updateWorldLabels(game: Game, labels: LabelLayer, now: number, figure = 0): void {
+  // Wer genug gelernt oder geübt hat: Das goldene Schild zeigt, wo man ihn befördert
+  const ready: Partial<Record<string, number>> = { zunfthaus: game.readyWorkers().length, kaserne: game.readySoldiers().length };
   for (const b of game.state.buildings) {
+    const up = b.done ? (ready[b.type] ?? 0) : 0;
     const name = BUILDINGS[b.type].name;
     if (!b.done) {
       labels.set(`b${b.id}`, game.labelAnchor(b), `<b>${name}</b>${formatClock(game.buildRemainingMs(b, now))}${bar(game.buildProgress(b, now))}`);
@@ -25,6 +29,8 @@ export function updateWorldLabels(game: Game, labels: LabelLayer, now: number, f
       labels.set(`r${b.id}`, game.labelAnchor(b), `${icon('food', '#2B1D12')} Brot fertig · antippen`, 'ripe');
     } else if (b.training) {
       labels.set(`t${b.id}`, game.labelAnchor(b), `<b>Ausbildung</b>${formatClock(game.trainRemainingMs(b, now))}${bar(game.trainProgress(b, now))}`);
+    } else if (up) {
+      labels.set(`p${b.id}`, game.labelAnchor(b), `${icon('up', '#2B1D12')} ${up} ${up === 1 ? 'kann' : 'können'} aufsteigen`, 'ripe');
     }
   }
   // Fortschritt bei der Arbeit und beim Üben

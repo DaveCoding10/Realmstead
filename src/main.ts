@@ -50,20 +50,28 @@ interface Held {
   /** Gerade erst angehoben: Das Loslassen dieser Geste stellt es noch nicht ab */
   fresh: boolean;
 }
-/** Wegfeld, das gerade gezogen wird */
+/** Weg- oder Zaunfeld, das gerade gezogen wird */
 interface PathLift {
   fx: number;
   fz: number;
   x: number;
   z: number;
   valid: boolean;
+  /** Ein Zaun statt eines Wegs */
+  fence: boolean;
+}
+/** Ausgewähltes Weg- oder Zaunfeld im Verschiebemodus */
+interface TileSel {
+  x: number;
+  z: number;
+  fence: boolean;
 }
 
 type Mode =
   | { kind: 'place'; type: BuildingType; x: number; z: number; rot: number; valid: boolean }
   /** Wege oder Zäune: Tippen und Ziehen setzt sie, Tippen auf einen vorhandenen entfernt ihn */
   | { kind: 'path'; add: boolean; last: string; fence: boolean }
-  | { kind: 'move'; held: Held | null; path: PathLift | null; sel: { x: number; z: number } | null }
+  | { kind: 'move'; held: Held | null; path: PathLift | null; sel: TileSel | null }
   | null;
 
 const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
@@ -351,7 +359,7 @@ function start(): void {
     mode = { kind: 'move', held: null, path: null, sel: null };
     moveBtn.classList.add('on');
     grid.visible = true;
-    modeBar.show('Verschieben: Tippe auf ein Gebäude, um es anzuheben, oder ziehe einen Weg an eine neue Stelle.', 'Fertig', false);
+    modeBar.show('Verschieben: Tippe auf ein Gebäude, um es anzuheben, oder ziehe einen Weg oder Zaun an eine neue Stelle.', 'Fertig', false);
     if (id) pickUp(id);
   };
 
@@ -465,21 +473,28 @@ function start(): void {
     moveHeld(h.x, h.z);
   };
 
-  /** Ausgewähltes Wegfeld; das nächste Tippen auf einen freien Platz verlegt es */
-  const selPath = (p: { x: number; z: number } | null): void => {
+  /** Ausgewähltes Weg- oder Zaunfeld; das nächste Tippen auf einen freien Platz verlegt es */
+  const selPath = (p: TileSel | null): void => {
     if (mode?.kind !== 'move') return;
     mode.sel = p;
-    select(p ? { kind: 'path', x: p.x, z: p.z } : null);
+    select(p ? { kind: p.fence ? 'fence' : 'path', x: p.x, z: p.z } : null);
   };
+  /** Weg oder Zaun auf diesem Feld (Wege zuerst); null = keiner */
+  const tileThing = (t: { x: number; z: number } | null): TileSel | null =>
+    !t ? null : game.hasPath(t.x, t.z) ? { ...t, fence: false } : game.hasFence(t.x, t.z) ? { ...t, fence: true } : null;
+  /** Ein Weg- oder Zaunfeld verlegen */
+  const moveTile = (from: TileSel, x: number, z: number): boolean => (from.fence ? game.moveFence(from.x, from.z, x, z) : game.movePath(from.x, from.z, x, z));
+  const hideTile = (t: TileSel, hidden: boolean): void => (t.fence ? view.setFenceHidden(t.x, t.z, hidden) : view.setPathHidden(t.x, t.z, hidden));
 
   const liftPath = (cx: number, cy: number): boolean => {
     if (mode?.kind !== 'move') return false;
-    const t = tileAt(cx, cy);
-    if (!t || !game.hasPath(t.x, t.z)) return false;
-    mode.path = { fx: t.x, fz: t.z, x: t.x, z: t.z, valid: true };
-    view.showPathGhost();
+    const t = tileThing(tileAt(cx, cy));
+    if (!t) return false;
+    mode.path = { fx: t.x, fz: t.z, x: t.x, z: t.z, valid: true, fence: t.fence };
+    if (t.fence) view.showFenceGhost();
+    else view.showPathGhost();
     view.moveGhost(1, 1, t.x, t.z, true);
-    view.setPathHidden(t.x, t.z, true);
+    hideTile(t, true);
     view.setHover(null);
     return true;
   };
@@ -494,16 +509,17 @@ function start(): void {
     view.moveGhost(1, 1, l.x, l.z, l.valid);
   };
 
-  /** Wegfeld loslassen: nach dem Ziehen verlegen, nur angetippt = auswählen */
+  /** Weg- oder Zaunfeld loslassen: nach dem Ziehen verlegen, nur angetippt = auswählen */
   const dropPath = (moved: boolean): void => {
     if (mode?.kind !== 'move' || !mode.path) return;
     const l = mode.path;
     mode.path = null;
     view.hideGhost();
-    view.setPathHidden(l.fx, l.fz, false);
-    if (moved && !l.valid) toast.show('Hier kann kein Weg hin.');
-    const done = moved && l.valid && game.movePath(l.fx, l.fz, l.x, l.z);
-    selPath(done ? { x: l.x, z: l.z } : { x: l.fx, z: l.fz });
+    const from: TileSel = { x: l.fx, z: l.fz, fence: l.fence };
+    hideTile(from, false);
+    if (moved && !l.valid) toast.show(l.fence ? 'Hier kann kein Zaun hin.' : 'Hier kann kein Weg hin.');
+    const done = moved && l.valid && moveTile(from, l.x, l.z);
+    selPath(done ? { x: l.x, z: l.z, fence: l.fence } : from);
   };
 
   /** Tippen im Verschiebemodus */
@@ -516,13 +532,14 @@ function start(): void {
       return;
     }
     const t = tileAt(cx, cy);
-    if (t && game.hasPath(t.x, t.z)) return selPath(t);
+    const thing = tileThing(t);
+    if (thing) return selPath(thing);
     if (mode.sel && t) {
-      if (game.movePath(mode.sel.x, mode.sel.z, t.x, t.z)) selPath(t);
-      else toast.show('Hier kann kein Weg hin.');
+      if (moveTile(mode.sel, t.x, t.z)) selPath({ ...t, fence: mode.sel.fence });
+      else toast.show(mode.sel.fence ? 'Hier kann kein Zaun hin.' : 'Hier kann kein Weg hin.');
       return;
     }
-    toast.show('Tippe auf ein Gebäude oder einen Weg.');
+    toast.show('Tippe auf ein Gebäude, einen Weg oder einen Zaun.');
   };
 
   /** Gedrückt halten auf einem Gebäude: anheben und gleich ziehen */
@@ -965,12 +982,13 @@ function start(): void {
       target = person ? null : view.pick(ray);
       if (!target && !person) {
         const t = tileAt(mouse.x, mouse.y);
-        if (t && mode?.kind === 'move' && game.hasPath(t.x, t.z)) target = { kind: 'path', x: t.x, z: t.z };
+        const thing = mode?.kind === 'move' ? tileThing(t) : null;
+        if (thing) target = { kind: thing.fence ? 'fence' : 'path', x: thing.x, z: thing.z };
         else if (t && !mode && treeAt(mouse.x, mouse.y) >= 0) target = { kind: 'tree', index: world.tiles[t.x][t.z].tree };
         else if (t && !mode && game.isRubble(world.tiles[t.x][t.z].rock)) target = { kind: 'rock', index: world.tiles[t.x][t.z].rock };
       }
-      // Im Verschiebemodus lassen sich nur Gebäude und Wege anfassen
-      if (mode?.kind === 'move' && target && target.kind !== 'building' && target.kind !== 'path') target = null;
+      // Im Verschiebemodus lassen sich nur Gebäude, Wege und Zäune anfassen
+      if (mode?.kind === 'move' && target && target.kind !== 'building' && target.kind !== 'path' && target.kind !== 'fence') target = null;
     }
     view.setHover(target);
     canvas.style.cursor = mode?.kind === 'move' ? (mode.held || mode.path ? 'grabbing' : target ? 'grab' : '') : target || person ? 'pointer' : '';
@@ -1093,6 +1111,7 @@ function start(): void {
     closeMap,
     openSite,
     closeSite,
+    openPlace: (id: string) => placePanel.open(id),
     buildSheet,
   };
 }
@@ -1114,6 +1133,7 @@ declare global {
       closeMap: () => void;
       openSite: (id: string, deploy?: boolean) => void;
       closeSite: () => void;
+      openPlace: (id: string) => void;
     };
   }
 }

@@ -7,7 +7,7 @@ export type Cost = Partial<Resources>;
 /** Waren, die man am Markt gegen Gold handeln kann */
 export type TradeKey = Exclude<ResKey, 'gold'>;
 
-export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'zunfthaus' | 'fischerhuette' | 'markt' | 'baeckerei' | 'schmiede' | 'kaserne' | 'uebungsplatz';
+export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'zunfthaus' | 'fischerhuette' | 'markt' | 'baeckerei' | 'schmiede' | 'kaserne' | 'uebungsplatz' | 'stall';
 
 /** Punkt auf dem Boden (Welt-Koordinaten, 1 Einheit = 1 Feld) */
 export interface Vec2 {
@@ -44,7 +44,7 @@ export interface BuildingData {
   /** Nur Wohnhäuser: so viele Plätze sind frei, weil ihr Soldat im Kampf gefallen ist */
   vacant?: number;
   /** Nur Kaserne: laufende Ausbildung eines Bewohners aus diesem Wohnhaus (mit seinem Namen) */
-  training?: { start: number; house: number; kind: TroopKind; who?: Identity };
+  training?: { start: number; house: number; kind: TroopKind; who?: Identity; /** Nur Reiter: das Pferd, das er bekommt */ horse?: number };
 }
 
 /** Name eines Bewohners; f = Frau (für Bezeichnungen wie „Bäckerin“) */
@@ -53,6 +53,11 @@ export interface Identity {
   f?: boolean;
   /** Erfahrung je Beruf; sie bleibt, auch wenn er den Beruf wechselt oder Soldat wird */
   exp?: Partial<Record<JobKind, number>>;
+  /**
+   * Stufe je Beruf (Index in JOB_RANKS). Seit Version 0.0.16 steigt niemand von selbst auf:
+   * Mit genug Erfahrung ist er bereit, und der Aufstieg im Zunfthaus kostet Gold.
+   */
+  ranks?: Partial<Record<JobKind, number>>;
 }
 
 /** Ein Bewohner eines Wohnhauses. Gespeichert, damit Name, Beruf und Erfahrung bleiben. */
@@ -73,10 +78,22 @@ export interface SoldierData extends Partial<Identity> {
   id: number;
   /** Wohnhaus, aus dem er kommt; wird er entlassen, kehrt er dorthin zurück */
   house: number;
-  /** Übungen auf dem Übungsplatz; daraus ergibt sich der Rang */
+  /** Übungen auf dem Übungsplatz; mit genug davon kann er befördert werden */
   drills: number;
-  /** Krieger oder Bogenschütze */
+  /** Rang (Index in den Rängen der Truppenart); steigt nur durch eine Beförderung gegen Gold */
+  rank: number;
+  /** Krieger, Bogenschütze oder Reiter */
   kind: TroopKind;
+}
+
+/** Ein Pferd im Stall */
+export interface HorseData {
+  id: number;
+  name: string;
+  /** Stufe 1 bis HORSE_LEVELS.length; wird gegen Gold verbessert */
+  level: number;
+  /** Id des Reiters in state.army, der auf ihm reitet */
+  rider?: number;
 }
 
 /** Ein Soldat, wie er zum Kampf aufgestellt wurde */
@@ -86,6 +103,8 @@ export interface TroopData {
   kind: TroopKind;
   /** Rang beim Aufbruch */
   rank: number;
+  /** Nur Reiter: Stufe seines Pferdes beim Aufbruch */
+  horse?: number;
   /** Platz auf dem Plan des Ortes (Rasterfelder, Kommazahlen) */
   x: number;
   z: number;
@@ -164,6 +183,12 @@ export interface Stats {
   fish: number;
   /** Gold, das insgesamt als Lohn gezahlt wurde */
   wages: number;
+  /** Gefangene Wildpferde, ausgebildete Reiter, verbesserte Pferde */
+  horses: number;
+  riders: number;
+  horseUps: number;
+  /** Beförderte Soldaten (gegen Gold) */
+  ranked: number;
   built: Partial<Record<BuildingType, number>>;
 }
 
@@ -190,6 +215,18 @@ export interface ScoutTrip {
   carry: string[];
 }
 
+/** Pferdeknechte unterwegs zu einer Herde Wildpferde */
+export interface CatchTrip {
+  /** Die Herde (Schlüssel aus PLACES) */
+  place: string;
+  /** Aufbruch (Millisekunden seit 1970) */
+  start: number;
+  /** Dauer des Hinwegs in Millisekunden; der Rückweg dauert genauso lange */
+  out: number;
+  /** Weg von Eichenau zur Herde */
+  route: Vec2[];
+}
+
 /** Stand der Weltkarte */
 export interface MapState {
   /** Wurde die Weltkarte schon einmal geöffnet? */
@@ -206,6 +243,10 @@ export interface MapState {
   raided: Record<string, number>;
   /** Der Kundschafter, solange er unterwegs ist */
   scout: ScoutTrip | null;
+  /** Die Pferdeknechte, solange sie unterwegs sind */
+  catch: CatchTrip | null;
+  /** Herden, die bis zu diesem Zeitpunkt scheu sind und sich nicht fangen lassen */
+  shy: Record<string, number>;
 }
 
 /** Alles, was gespeichert wird */
@@ -218,6 +259,13 @@ export interface GameState {
   buildings: BuildingData[];
   /** Soldaten der Kaserne */
   army: SoldierData[];
+  /** Pferde im Stall */
+  horses: HorseData[];
+  /**
+   * Seit Version 0.0.16: Aufstieg nur gegen Gold. Fehlt das Feld (älterer Stand), bekommen
+   * alle ihre Stufen beim Laden aus Erfahrung und Übungen.
+   */
+  promo?: 1;
   /** Alle Bewohner der Wohnhäuser mit Namen und Beruf (ohne Soldaten) */
   people: PersonData[];
   /** Weltkarte: erkundete Gebiete, entdeckte Orte und der Kundschafter */
@@ -268,8 +316,12 @@ export interface Villager {
   soldier?: number;
   /** Nur Soldaten: Rang (Index in den Rängen der Truppenart), damit die Grafik die Ausrüstung zeigt */
   rank?: number;
-  /** Nur Soldaten: Krieger oder Bogenschütze */
+  /** Nur Soldaten: Krieger, Bogenschütze oder Reiter */
   troop?: TroopKind;
+  /** Nur Reiter: Stufe seines Pferdes, damit die Grafik das Pferd zeigt */
+  horse?: number;
+  /** Bewohner und Soldaten: bereit für den nächsten Aufstieg (kostet Gold) */
+  ready?: boolean;
   /** Soldaten und Berufstätige: Pause nach einer Übung oder Arbeit bis zu diesem Zeitpunkt */
   restUntil?: number;
   /** Bewohner: Id in state.people */
@@ -317,7 +369,7 @@ export type GameEvent =
   | { type: 'villagerAdded'; villager: Villager }
   /** Ein Bewohner hat das Dorf verlassen (die Figur ist schon vom Spielfeld gegangen) */
   | { type: 'villagerRemoved'; id: number }
-  /** Ein Soldat hat einen höheren Rang erreicht */
+  /** Ein Soldat hat sich verändert: höherer Rang, bereit zur Beförderung oder ein anderes Pferd */
   | { type: 'soldierPromoted'; villager: Villager }
   /** Ein Bewohner hat einen Beruf bekommen, abgegeben oder ist im Beruf aufgestiegen */
   | { type: 'villagerChanged'; villager: Villager; promoted?: boolean }
@@ -325,6 +377,10 @@ export type GameEvent =
   | { type: 'placeFound'; id: string }
   /** Der Kundschafter ist aufgebrochen oder zurückgekehrt */
   | { type: 'scoutChanged' }
+  /** Die Pferdeknechte sind aufgebrochen oder zurückgekehrt */
+  | { type: 'catchChanged' }
+  /** Ein Pferd ist dazugekommen, verbessert worden, fortgelaufen oder hat einen Reiter bekommen */
+  | { type: 'horsesChanged' }
   /** Ein Kampf hat begonnen oder ist vorbei (das Ergebnis steht in battle) */
   | { type: 'battleStarted'; battle: BattleData }
   | { type: 'battleEnded'; battle: BattleData; loot: Cost; xp: number }
