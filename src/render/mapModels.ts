@@ -3,8 +3,8 @@
  * Sie sind kleiner als die Gebäude im Dorf, weil die Weltkarte ein ganzes Land zeigt.
  * Jede Funktion liefert eine Gruppe, deren Ursprung unten in der Mitte des Ortes liegt.
  */
-import { Group, Mesh, MeshBasicMaterial, Object3D, SphereGeometry } from 'three';
-import { box, cone, cyl, ico, part, roof } from './models';
+import { Group, Mesh, MeshBasicMaterial, Object3D, SphereGeometry, TorusGeometry } from 'three';
+import { box, cone, cyl, ico, makeHorse, part, roof, type HorseModel } from './models';
 
 /** Teile eines Ortes, die die Ansicht bewegt oder ein- und ausblendet */
 export interface PlaceModel {
@@ -15,6 +15,8 @@ export interface PlaceModel {
   fires: Mesh[];
   /** Schatz, solange er noch nicht geholt ist */
   treasure: Group | null;
+  /** Herden: Wildpferde, die grasen (und fortlaufen, wenn man welche gefangen hat) */
+  horses?: HorseModel[];
 }
 
 /** Farben der Völker: Wände, Dächer und Banner */
@@ -300,6 +302,15 @@ const MAKERS: Record<string, Maker> = {
     m.treasure = treasure(0.05, 0.3, 'goods');
     g.add(m.treasure);
   },
+  weidenhang(m) {
+    herd(m, [[-0.38, -0.12, 0.7], [0.4, 0.32, -2.0]]);
+  },
+  pferdeau(m) {
+    herd(m, [[0.38, -0.25, -0.8], [-0.38, 0.3, 2.3]]);
+  },
+  rossheide(m) {
+    herd(m, [[-0.55, -0.2, 0.4], [0.5, -0.38, -1.6], [0.05, 0.52, 2.6]]);
+  },
   mine(m) {
     const g = m.root;
     cave(g, 0, -0.15, 1.1);
@@ -315,6 +326,22 @@ const MAKERS: Record<string, Maker> = {
     g.add(m.treasure);
   },
 };
+
+/** Herde Wildpferde auf einer Wiese mit ein paar Büschen */
+function herd(m: PlaceModel, spots: [number, number, number][]): void {
+  const g = m.root;
+  m.horses = spots.map(([x, z, rot], i) => {
+    const h = makeHorse(1);
+    // Wildpferde haben verschiedene Farben
+    h.coat.color.set(['#9A6E46', '#C9A27A', '#5E4030', '#E6DCCB'][i % 4]);
+    h.root.position.set(x, 0, z);
+    h.root.rotation.y = rot;
+    h.root.scale.setScalar(1.35);
+    g.add(h.root);
+    return h;
+  });
+  for (const [x, z, s] of [[-0.75, -0.45, 1], [0.7, -0.6, 0.8], [0.15, 0.85, 0.7]]) g.add(part(ico(0.18 * s), '#5F8A45', x, 0.12 * s, z));
+}
 
 /** Räuberlager: Zelte, Lagerfeuer, schwarze Fahne */
 function robbers(m: PlaceModel, tents: number, r: number): void {
@@ -352,6 +379,26 @@ export function makeScout(): { root: Group; body: Group } {
   root.add(body);
   root.scale.setScalar(1.9);
   return { root, body };
+}
+
+/** Pferdeknecht: brauner Umhang, Lasso über der Schulter; auf dem Heimweg führt er ein Pferd */
+export function makeWrangler(): { root: Group; body: Group; horse: HorseModel } {
+  const root = new Group();
+  const body = new Group();
+  body.add(part(cyl(0.07, 0.12, 0.3, 7), '#8B5E3C', 0, 0.15, 0));
+  body.add(part(new SphereGeometry(0.085, 8, 6), '#F1D2B0', 0, 0.37, 0));
+  body.add(part(cyl(0.13, 0.13, 0.02, 10), '#5C4632', 0, 0.44, 0));
+  body.add(part(cyl(0.07, 0.08, 0.08, 8), '#5C4632', 0, 0.48, 0));
+  const lasso = part(new TorusGeometry(0.09, 0.015, 5, 12), '#D9B85B', 0.1, 0.24, 0);
+  lasso.rotation.y = Math.PI / 2;
+  body.add(lasso);
+  root.add(body);
+  const horse = makeHorse(1);
+  horse.root.position.set(0.12, 0, -0.42);
+  horse.root.scale.setScalar(0.95);
+  root.add(horse.root);
+  root.scale.setScalar(1.9);
+  return { root, body, horse };
 }
 
 /** Fähnchen am Ziel des Kundschafters; steht höher als der Nebel */

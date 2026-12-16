@@ -157,10 +157,28 @@ export const BOW_RANKS: RankDef[] = [
   { name: 'Meisterschütze', plural: 'Meisterschützen', dative: 'Meisterschützen', drills: 15, power: 3 },
 ];
 
-/** Eigene Truppenarten: Krieger kämpfen mit dem Schwert, Bogenschützen schießen aus der Ferne */
-export type TroopKind = 'krieger' | 'bogner';
-export const TROOP_ORDER: TroopKind[] = ['krieger', 'bogner'];
-export const TROOPS: Record<TroopKind, { name: string; plural: string; cost: Cost; ranks: RankDef[]; text: string; /** Ab dieser Stufe der Kaserne */ minLevel: number }> = {
+/** Ränge der Reiter: Sie reiten auf einem Pferd aus dem Stall und sind von Anfang an stärker */
+export const RIDER_RANKS: RankDef[] = [
+  { name: 'Jungreiter', plural: 'Jungreiter', dative: 'Jungreiter', drills: 0, power: 2 },
+  { name: 'Lanzenreiter', plural: 'Lanzenreiter', dative: 'Lanzenreiter', drills: 5, power: 3 },
+  { name: 'Ritter', plural: 'Ritter', dative: 'Ritter', drills: 15, power: 4 },
+];
+
+/** Eigene Truppenarten: Krieger kämpfen mit dem Schwert, Bogenschützen schießen aus der Ferne, Reiter reiten */
+export type TroopKind = 'krieger' | 'bogner' | 'reiter';
+export const TROOP_ORDER: TroopKind[] = ['krieger', 'bogner', 'reiter'];
+export interface TroopDef {
+  name: string;
+  plural: string;
+  cost: Cost;
+  ranks: RankDef[];
+  text: string;
+  /** Ab dieser Stufe der Kaserne */
+  minLevel: number;
+  /** Braucht ein freies Pferd aus dem Stall */
+  horse?: boolean;
+}
+export const TROOPS: Record<TroopKind, TroopDef> = {
   krieger: {
     name: 'Krieger',
     plural: 'Krieger',
@@ -176,6 +194,15 @@ export const TROOPS: Record<TroopKind, { name: string; plural: string; cost: Cos
     ranks: BOW_RANKS,
     minLevel: 2,
     text: 'Schießt aus der Ferne und über Mauern hinweg, hält aber wenig aus.',
+  },
+  reiter: {
+    name: 'Reiter',
+    plural: 'Reiter',
+    cost: { wood: 20, gold: 20 },
+    ranks: RIDER_RANKS,
+    minLevel: 1,
+    horse: true,
+    text: 'Reitet auf einem Pferd aus dem Stall: schnell, stark und schwer aufzuhalten. Ein besseres Pferd macht ihn noch stärker.',
   },
 };
 
@@ -252,6 +279,66 @@ export const JOB_RANKS: JobRankDef[] = [
   { name: 'Geselle', female: 'Gesellin', exp: 60, work: 0.9, restMs: 14000 },
   { name: 'Meister', female: 'Meisterin', exp: 200, work: 0.8, restMs: 9000 },
 ];
+
+/**
+ * Aufstieg gegen Gold: Wer genug Erfahrung (Beruf) oder Übungen (Soldaten) hat, steigt nicht
+ * von selbst auf. Er ist dann bereit, und der Aufstieg kostet Gold.
+ */
+export const PROMOTION = {
+  /** Gold für den Aufstieg zum Gesellen und zum Meister */
+  job: [15, 40],
+  /** Gold für die Beförderung zum zweiten und dritten Rang der Soldaten */
+  troop: [15, 40],
+};
+/** Gold für den Aufstieg auf eine Stufe (1 = zweite Stufe) */
+export const promoteGold = (kind: keyof typeof PROMOTION, toRank: number): number => PROMOTION[kind][toRank - 1] ?? 0;
+
+/* ---------- Pferde ---------- */
+
+/** Stufen eines Pferdes: Gold für die Verbesserung, Kampfkraft für den Reiter, Faktoren im Kampf */
+export interface HorseLevelDef {
+  name: string;
+  plural: string;
+  /** Gold, um ein Pferd auf diese Stufe zu verbessern */
+  gold: number;
+  /** So viel Kampfkraft gibt das Pferd seinem Reiter dazu */
+  power: number;
+  /** Faktor auf Lebenspunkte und Schaden des Reiters */
+  combat: number;
+  /** Faktor auf sein Tempo */
+  speed: number;
+  /** Ab dieser Stufe des Stalls */
+  stall: number;
+}
+export const HORSE_LEVELS: HorseLevelDef[] = [
+  { name: 'Wildpferd', plural: 'Wildpferde', gold: 0, power: 0, combat: 1, speed: 1, stall: 1 },
+  { name: 'Reitpferd', plural: 'Reitpferde', gold: 20, power: 1, combat: 1.2, speed: 1.1, stall: 1 },
+  { name: 'Schlachtross', plural: 'Schlachtrösser', gold: 50, power: 2, combat: 1.4, speed: 1.2, stall: 2 },
+];
+
+/** Pferde wohnen im Stall, fressen mit und werden auf der Weltkarte gefangen */
+export const HORSES = {
+  /** Plätze im Stall je Stufe */
+  stalls: [3, 5],
+  /** Nahrung je Pferd und Minute */
+  food: 1,
+  /** Ohne Nahrung läuft nach dieser Zeit ein Pferd davon … */
+  runAfterMs: 90000,
+  /** … und danach alle so viele Millisekunden ein weiteres */
+  runEveryMs: 60000,
+  /** Fangen auf der Weltkarte: Proviant für die Pferdeknechte */
+  catchCost: { food: 30 } as Cost,
+  /** Millisekunden pro Karten-Einheit, hin wie zurück */
+  catchMsPerUnit: 3000,
+  /** So lange dauert das Einfangen bei der Herde */
+  catchMs: 8000,
+  /** Danach ist die Herde so lange scheu und lässt sich nicht fangen */
+  shyMs: 20 * 60 * 1000,
+  /** Erfahrung je gefangenem Pferd und je Verbesserung */
+  xpCatch: 20,
+  xpTrain: 10,
+};
+export const HORSE_NAMES = ['Blitz', 'Falbe', 'Stern', 'Wind', 'Donner', 'Ronja', 'Fuchs', 'Mondschein', 'Asche', 'Hafer', 'Sturm', 'Flocke', 'Rabe', 'Funke', 'Nebel', 'Brauner', 'Schimmel', 'Lotte', 'Goldie', 'Herbst'];
 
 /** Fischer angeln am Ufer in der Nähe der Fischerhütte */
 export const FISHING = {
@@ -389,7 +476,7 @@ export const SCOUT = {
   avoid: 2,
 };
 
-export type PlaceKind = 'heimat' | 'volk' | 'raeuber' | 'tiere' | 'fundort';
+export type PlaceKind = 'heimat' | 'volk' | 'raeuber' | 'tiere' | 'fundort' | 'herde';
 export type Mood = 'friedlich' | 'misstrauisch' | 'feindselig';
 
 /** Wer einen fremden Ort verteidigt. Wachtürme zählen mit, weil von dort Bogenschützen schießen. */
@@ -478,6 +565,8 @@ export interface FighterStats {
 
 const melee = (hp: number, dmg: number, o: Partial<FighterStats> = {}): FighterStats => ({ hp, dmg, every: 1, range: 0.3, speed: 1.5, ranged: false, aggro: 6, radius: 0.22, ...o });
 const bow = (hp: number, dmg: number, o: Partial<FighterStats> = {}): FighterStats => ({ hp, dmg, every: 1.5, range: 4.5, speed: 1.4, ranged: true, aggro: 6, radius: 0.22, ...o });
+/** Reiter sind schnell und brauchen mehr Platz */
+const RIDE: Partial<FighterStats> = { speed: 2.5, radius: 0.3, every: 1.1 };
 
 /** Kampf: Werte aller Kämpfer, Mauern und Türme */
 export const COMBAT = {
@@ -485,6 +574,7 @@ export const COMBAT = {
   troops: {
     krieger: [melee(45, 7), melee(80, 12), melee(115, 17)],
     bogner: [bow(28, 6), bow(48, 10), bow(68, 14)],
+    reiter: [melee(85, 12, RIDE), melee(120, 17, RIDE), melee(160, 22, RIDE)],
   } as Record<TroopKind, FighterStats[]>,
   /** Verteidiger (Wachtürme stehen in tower) */
   defenders: {
@@ -538,6 +628,8 @@ export interface PlaceDef {
   power?: number;
   /** Nur Fundorte: was der Kundschafter mit nach Hause bringt */
   treasure?: Cost;
+  /** Nur Herden: so viele Wildpferde lassen sich auf einmal fangen */
+  herd?: number;
 }
 
 /** Kampfkraft einer Gruppe von Verteidigern */
@@ -667,10 +759,16 @@ export const PLACES: PlaceDef[] = (
     loot: { wood: 100, stone: 100, gold: 70 },
     text: 'Der Räuberhauptmann Kunz hat sich in einer alten Burg verschanzt.',
   },
+  // Version 0.0.16: Wildpferde. Sie stehen auf freien Wiesen und verändern die Karte nicht (siehe createWorldMap)
+  { id: 'weidenhang', name: 'Wildpferde am Weidenhang', kind: 'herde', x: -11, z: 9, herd: 2, text: 'Eine kleine Herde Wildpferde grast am Hang. Mit einem Stall kannst du hier Pferde fangen.' },
+  { id: 'pferdeau', name: 'Pferdeweide in der Au', kind: 'herde', x: 9.5, z: 14, herd: 2, text: 'Auf der saftigen Wiese am Fluss weiden Wildpferde. Mit einem Stall kannst du hier Pferde fangen.' },
+  { id: 'rossheide', name: 'Rossheide', kind: 'herde', x: -19, z: -5, herd: 3, text: 'Eine große Herde zieht über die weite Heide. Der Weg ist lang, dafür fängst du hier mehr Pferde.' },
   ] satisfies PlaceDef[]
 ).map(place);
 
-export const KIND_NAMES: Record<PlaceKind, string> = { heimat: 'Dein Dorf', volk: 'Fremdes Volk', raeuber: 'Räuber', tiere: 'Wilde Tiere', fundort: 'Fundort' };
+export const KIND_NAMES: Record<PlaceKind, string> = { heimat: 'Dein Dorf', volk: 'Fremdes Volk', raeuber: 'Räuber', tiere: 'Wilde Tiere', fundort: 'Fundort', herde: 'Wildpferde' };
+/** Eine Herde Wildpferde? */
+export const isHerd = (p: PlaceDef | undefined): p is PlaceDef & { herd: number } => !!p && p.kind === 'herde' && !!p.herd;
 export const MOOD_NAMES: Record<Mood, string> = { friedlich: 'friedlich', misstrauisch: 'misstrauisch', feindselig: 'feindselig' };
 
 export const placeById = (id: string): PlaceDef | undefined => PLACES.find((p) => p.id === id);
@@ -895,10 +993,15 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     plural: 'Übungsplätze',
     upgrades: [{ cost: { wood: 200, stone: 120, gold: 30 }, time: 6 * MIN, level: 9, xp: 40 }],
   },
+  stall: {
+    name: 'Stall', w: 2, h: 2, cost: { wood: 180, stone: 80, gold: 30 }, time: 4 * MIN, level: 10, xp: 50, labelHeight: 1.15, maxCount: 1, requires: 'kaserne',
+    plural: 'Ställe',
+    upgrades: [{ cost: { wood: 260, stone: 160, gold: 60 }, time: 8 * MIN, level: 10, xp: 60 }],
+  },
 };
 
 /** Reihenfolge im Baumenü */
-export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'zunfthaus', 'fischerhuette', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz'];
+export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'zunfthaus', 'fischerhuette', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz', 'stall'];
 
 /** Ein Eintrag im Baumenü: ein Gebäude oder der Zaun */
 export type BuildEntry = BuildingType | 'zaun';
@@ -917,7 +1020,7 @@ export const BUILD_CATEGORIES: BuildCategory[] = [
   { id: 'nahrung', name: 'Nahrung', text: 'Felder, Mühle, Fischer und Bäcker machen dein Dorf satt.', entries: ['feld', 'muehle', 'fischerhuette', 'baeckerei'] },
   { id: 'rohstoffe', name: 'Rohstoffe', text: 'Mehr Holz und Stein und ein Lager, in das alles hineinpasst.', entries: ['lager', 'saege', 'steinbruch'] },
   { id: 'handwerk', name: 'Handwerk', text: 'Berufe, Handel mit Gold und bessere Werkzeuge.', entries: ['zunfthaus', 'markt', 'schmiede'] },
-  { id: 'militaer', name: 'Militär', text: 'Soldaten ausbilden und üben lassen.', entries: ['kaserne', 'uebungsplatz'] },
+  { id: 'militaer', name: 'Militär', text: 'Soldaten ausbilden und üben lassen, Pferde für Reiter.', entries: ['kaserne', 'uebungsplatz', 'stall'] },
 ];
 
 /** In welchem Reiter ein Eintrag steht */
@@ -945,7 +1048,7 @@ export function effectText(type: BuildingType, level: number): string {
       return `Bewohner bauen an den Felsen ${atLevel(EFFECTS.quarryStone, level)} Stein pro Gang ab`;
     case 'zunfthaus': {
       const learn = atLevel(GUILD.learn, level);
-      return `Hier vergibst du Berufe. Wer einen hat, arbeitet von selbst für Lohn${learn > 1 ? ` und lernt ${pct(learn)} % schneller` : ''}`;
+      return `Hier vergibst du Berufe${learn > 1 ? ` · Lernen geht ${pct(learn)} % schneller` : ''}`;
     }
     case 'fischerhuette':
       return `Platz für ${atLevel(JOBS.fischer.slots, level)} Fischer · ${atLevel(FISHING.catch, level)} Nahrung je Fang`;
@@ -961,6 +1064,8 @@ export function effectText(type: BuildingType, level: number): string {
       return `Platz für ${atLevel(ARMY.capacity, level)} Soldaten · Ausbildung dauert ${formatDuration(atLevel(ARMY.trainMs, level) / 1000)}`;
     case 'uebungsplatz':
       return `${atLevel(ARMY.drillSpots, level)} Soldaten üben gleichzeitig · eine Übung dauert ${formatDuration(atLevel(ARMY.drillMs, level) / 1000)}`;
+    case 'stall':
+      return `Platz für ${atLevel(HORSES.stalls, level)} Pferde`;
   }
 }
 
@@ -984,19 +1089,30 @@ export function bestLevel(s: GameState, type: BuildingType): number {
   return s.buildings.reduce((m, b) => (b.type === type && b.done ? Math.max(m, b.level) : m), 0);
 }
 
-/** Kampfkraft aller Soldaten zusammen (jeder Rang zählt anders) */
+/** Kampfkraft eines Soldaten: sein Rang, bei Reitern dazu die Stufe seines Pferdes */
+export function troopPowerOf(kind: TroopKind, rank: number, horse = 1): number {
+  const base = rankName(kind, rank).power;
+  return kind === 'reiter' ? base + (HORSE_LEVELS[Math.max(0, Math.min(horse, HORSE_LEVELS.length) - 1)]?.power ?? 0) : base;
+}
+
+/** Stufe des Pferdes, auf dem ein Soldat reitet (1, wenn er keines hat) */
+export function horseLevelOf(s: GameState, soldier: number): number {
+  return s.horses.find((h) => h.rider === soldier)?.level ?? 1;
+}
+
+/** Kampfkraft aller Soldaten zusammen (jeder Rang zählt anders, Reiter mit ihrem Pferd) */
 export function armyPower(s: GameState): number {
-  return s.army.reduce((n, sol) => n + RANKS[rankOf(sol.drills)].power, 0);
+  return s.army.reduce((n, sol) => n + troopPowerOf(sol.kind, sol.rank, horseLevelOf(s, sol.id)), 0);
 }
 
 /** Kampfkraft einer Gruppe von Soldaten mit Rang (zum Beispiel der aufgestellten) */
-export function troopPower(list: { rank: number }[]): number {
-  return list.reduce((n, t) => n + (RANKS[t.rank]?.power ?? 1), 0);
+export function troopPower(list: { kind?: TroopKind; rank: number; horse?: number }[]): number {
+  return list.reduce((n, t) => n + troopPowerOf(t.kind ?? 'krieger', t.rank, t.horse), 0);
 }
 
 /** Soldaten ab einem Rang */
 export function soldiersAtRank(s: GameState, rank: number): number {
-  return s.army.filter((sol) => rankOf(sol.drills) >= rank).length;
+  return s.army.filter((sol) => sol.rank >= rank).length;
 }
 
 /**
@@ -1089,7 +1205,7 @@ export const QUESTS: QuestDef[] = [
   { title: 'Werte die Mühle auf Stufe 2 auf', tip: 'Noch mehr Nahrung pro Ernte.', goal: 2, xp: 80, progress: (s) => bestLevel(s, 'muehle') },
   { title: 'Werte den Steinbruch auf Stufe 2 auf', tip: 'Mehr Stein pro Gang zu den Felsen.', goal: 2, xp: 80, progress: (s) => bestLevel(s, 'steinbruch') },
   reachLevel(9, 70),
-  { title: 'Befördere einen Rekruten zum Kämpfer', tip: `Soldaten üben von selbst auf dem Übungsplatz. Nach ${RANKS[1].drills} Übungen wird ein Rekrut zum Kämpfer.`, goal: 1, xp: 60, progress: (s) => soldiersAtRank(s, 1) },
+  { title: 'Befördere einen Rekruten zum Kämpfer', tip: `Soldaten üben von selbst auf dem Übungsplatz. Nach ${RANKS[1].drills} Übungen kannst du einen Rekruten in der Kaserne für ${PROMOTION.troop[0]} Gold befördern.`, goal: 1, xp: 60, progress: (s) => soldiersAtRank(s, 1) },
   { title: 'Werte die Kaserne auf Stufe 2 auf', tip: 'Eine größere Kaserne hat Platz für mehr Soldaten und bildet schneller aus.', goal: 2, xp: 80, progress: (s) => bestLevel(s, 'kaserne') },
   { title: 'Baue das Lager auf Stufe 5 aus', tip: 'Das größte Lager des Reiches.', goal: 5, xp: 100, progress: (s) => bestLevel(s, 'lager') },
   reachLevel(10, 0, 'Mit Level 10 öffnet sich die Weltkarte.'),
@@ -1155,11 +1271,22 @@ export const QUESTS: QuestDef[] = [
   },
   {
     title: 'Ein Lehrling wird Geselle',
-    tip: `Wer einen Beruf hat, sammelt mit jeder Arbeit Erfahrung. Nach ${JOB_RANKS[1].exp} Arbeiten wird ein Lehrling zum Gesellen.`,
+    tip: `Wer einen Beruf hat, sammelt mit jeder Arbeit Erfahrung. Nach ${JOB_RANKS[1].exp} Arbeiten kannst du ihn im Zunfthaus für ${PROMOTION.job[0]} Gold zum Gesellen machen.`,
     goal: 1,
     xp: 80,
-    progress: (s) => s.people.filter((p) => Object.values(p.exp ?? {}).some((e) => (e ?? 0) >= JOB_RANKS[1].exp)).length,
+    progress: (s) => s.people.filter((p) => Object.values(p.ranks ?? {}).some((r) => (r ?? 0) >= 1)).length,
   },
+  // Version 0.0.16: Stall, Pferde und Reiter
+  { title: 'Baue einen Stall', tip: 'Im Stall wohnen Pferde. Jeder Reiter braucht ein eigenes.', goal: 1, xp: 50, progress: (s) => builtCount(s, 'stall'), build: 'stall' },
+  {
+    title: 'Fange ein Wildpferd',
+    tip: 'Dein Kundschafter findet Wildpferde auf der Weltkarte. Tippe auf die Herde und dann auf „Pferde fangen“.',
+    goal: 1,
+    xp: 40,
+    progress: (s) => s.stats.horses,
+  },
+  { title: 'Bilde einen Reiter aus', tip: 'Tippe auf die Kaserne und dann auf „Reiter“. Er bekommt ein freies Pferd aus dem Stall.', goal: 1, xp: 60, progress: (s) => s.stats.riders },
+  { title: 'Verbessere ein Pferd', tip: 'Tippe auf den Stall. Ein besseres Pferd macht seinen Reiter stärker und schneller.', goal: 1, xp: 50, progress: (s) => s.stats.horseUps },
 ];
 
 /** Beste Siegchance (in Prozent) gegen einen entdeckten Ort */

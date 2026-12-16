@@ -7,7 +7,7 @@ import { Group, Mesh, MeshBasicMaterial, SphereGeometry, type Material, type Obj
 import type { DefenderKind, TroopKind } from '../game/config';
 import type { SiteThing } from '../game/sites';
 import { LOOKS, bear, campfire, cave, tent, treasure, wolf } from './mapModels';
-import { box, cone, cyl, makeArcher, makeBuilding, makeSoldier, mat, part, roof, showArcherRank, showRank, type ArcherModel } from './models';
+import { box, cone, cyl, makeArcher, makeBuilding, makeRider, makeSoldier, mat, part, roof, showArcherRank, showRank, type ArcherModel, type HorseModel } from './models';
 
 /** Teile, die sich bewegen: Fahnen wehen, Feuer flackern, Schätze glitzern */
 export interface SiteAnim {
@@ -260,13 +260,20 @@ export interface SiteFigure {
   arm?: Group;
   /** Bogenschützen: Bogen, Pfeil und Zugarm */
   bow?: ArcherModel;
+  /** Reiter: das Pferd, dessen Beine beim Reiten galoppieren */
+  horse?: HorseModel;
 }
 
 const SKIN = '#F1D2B0';
 const headGeo = new SphereGeometry(0.085, 8, 6);
 
-/** Eigene Truppen im Kampf: roter Waffenrock wie zu Hause, Ausrüstung je Rang */
-export function makeTroop(kind: TroopKind, rank: number): SiteFigure {
+/** Eigene Truppen im Kampf: Waffenrock wie zu Hause, Ausrüstung je Rang, Reiter auf ihrem Pferd */
+export function makeTroop(kind: TroopKind, rank: number, horse = 1): SiteFigure {
+  if (kind === 'reiter') {
+    const m = makeRider(horse);
+    showRank(m, rank);
+    return { root: m.root, body: m.seat, arm: m.arm, horse: m.horse };
+  }
   if (kind === 'bogner') {
     const m = makeArcher();
     showArcherRank(m, rank);

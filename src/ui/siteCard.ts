@@ -149,13 +149,15 @@ export class SiteCard {
     const p = placeById(this.id);
     if (!d || !isTarget(p)) return ['', ''];
     const placed = d.placed.length;
-    const left = d.left('krieger') + d.left('bogner');
+    const left = TROOP_ORDER.reduce((n, k) => n + d.left(k), 0);
     const percent = placed ? winPercent(d.power(), p.power) : 0;
     const cls = chanceClass(percent);
-    const chips = TROOP_ORDER.map((kind) => {
+    // Nur Truppenarten, die es gibt (Krieger immer, damit die Leiste nicht leer ist)
+    const kinds = TROOP_ORDER.filter((kind) => kind === 'krieger' || d.total(kind) > 0);
+    const chips = kinds.map((kind) => {
       const total = d.total(kind);
       const on = d.kind === kind && total > 0;
-      const sym = kind === 'bogner' ? 'bow' : 'sword';
+      const sym = kind === 'bogner' ? 'bow' : kind === 'reiter' ? 'horse' : 'sword';
       return (
         `<button type="button" class="chip${on ? ' on' : ''}" data-kind="${kind}" aria-pressed="${on}" ${total ? '' : 'disabled'} ` +
         `aria-label="${TROOPS[kind].plural}: noch ${d.left(kind)} von ${total}">${icon(sym, on ? '#2B1D12' : '#5C4632', undefined, 16)}${TROOPS[kind].plural}<b>${d.left(kind)}</b></button>`

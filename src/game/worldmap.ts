@@ -3,9 +3,9 @@
  * erkundete Gebiete und der Weg des Kundschafters. Alles hängt nur vom Startwert
  * WORLD_MAP.seed und von Zeitpunkten ab und lässt sich deshalb testen.
  */
-import { HOME_PLACE, PLACES, SCOUT, WORLD_MAP } from './config';
+import { HOME_PLACE, HORSES, PLACES, SCOUT, WORLD_MAP } from './config';
 import { mulberry32 } from './rng';
-import type { ScoutTrip, Strip, Vec2 } from './types';
+import type { CatchTrip, ScoutTrip, Strip, Vec2 } from './types';
 
 /* ---------- Geometrie ---------- */
 
@@ -196,6 +196,32 @@ export function tripStrips(t: ScoutTrip, now: number): Strip[] {
   return out;
 }
 
+/* ---------- Pferdeknechte ---------- */
+
+/** Dauer des Hinwegs der Pferdeknechte zu einer Herde in Millisekunden */
+export function catchOutMs(x: number, z: number): number {
+  return Math.round(routeLength(scoutRoute(x, z)) * HORSES.catchMsPerUnit);
+}
+
+/** Hin, Pferde einfangen und zurück */
+export const catchMs = (t: CatchTrip): number => t.out * 2 + HORSES.catchMs;
+
+/** Was die Pferdeknechte gerade tun: hingehen, einfangen ('look'), heimkehren, zu Hause */
+export function catchPhase(t: CatchTrip, now: number): ScoutPhase {
+  const e = now - t.start;
+  if (e < t.out) return 'out';
+  if (e < t.out + HORSES.catchMs) return 'look';
+  if (e < catchMs(t)) return 'back';
+  return 'home';
+}
+
+/** Wo die Pferdeknechte gerade sind */
+export function catchPos(t: CatchTrip, now: number): Vec2 {
+  const e = Math.max(0, now - t.start);
+  const leg = e < t.out ? (t.out > 0 ? e / t.out : 1) : e < t.out + HORSES.catchMs ? 1 : Math.max(0, 1 - (e - t.out - HORSES.catchMs) / Math.max(1, t.out));
+  return pointAlong(t.route, leg);
+}
+
 /* ---------- Landschaft ---------- */
 
 export interface Lake {
@@ -287,7 +313,8 @@ export function createWorldMap(seed = WORLD_MAP.seed): WorldMapData {
     makeRoad(rnd, [place('weidenfurt'), { x: -6, z: 15 }, place('nebelmoor')]),
   ];
 
-  const nearPlace = (x: number, z: number, d: number): boolean => PLACES.some((p) => Math.hypot(p.x - x, p.z - z) < d + (p.kind === 'heimat' ? 1 : 0));
+  // Herden (seit Version 0.0.16) stehen auf freien Wiesen: Sie zählen hier nicht, sonst änderte sich die ganze Karte
+  const nearPlace = (x: number, z: number, d: number): boolean => PLACES.some((p) => p.kind !== 'herde' && Math.hypot(p.x - x, p.z - z) < d + (p.kind === 'heimat' ? 1 : 0));
   const nearRoad = (x: number, z: number, d: number): boolean => roads.some((r) => polylineDistance(x, z, r) < d);
 
   // Seen: der Spiegelsee im Süden und Tümpel rund um das Nebelmoor

@@ -51,15 +51,23 @@ import {
   smokeGeometry,
   smokeMaterial,
   showArcherRank,
+  showHorseLevel,
   showRank,
+  gallop,
+  makeHorse,
+  makeRider,
+  cone,
+  PADDOCK_SPOTS,
   type ArcherModel,
+  type HorseModel,
   type ModelInfo,
+  type RiderModel,
   type SoldierModel,
 } from './models';
 
 export type PickResult = { kind: 'tree'; index: number } | { kind: 'building'; id: number } | { kind: 'rock'; index: number };
 /** Was markiert werden kann: alles Antippbare und Wegfelder */
-export type MarkTarget = PickResult | { kind: 'path'; x: number; z: number };
+export type MarkTarget = PickResult | { kind: 'path'; x: number; z: number } | { kind: 'fence'; x: number; z: number };
 
 interface BuildingView {
   data: BuildingData;
@@ -97,6 +105,10 @@ interface WalkerView {
   /** Nur Bogenschützen: Bogen und der Pfeil, der zur Strohpuppe fliegt */
   archer?: ArcherModel;
   arrow?: Group;
+  /** Nur Reiter: Soldat und Pferd */
+  rider?: RiderModel;
+  /** Goldener Pfeil über dem Kopf: bereit für den Aufstieg */
+  badge?: Mesh;
 }
 interface Chip {
   mesh: Mesh;
@@ -147,6 +159,8 @@ export class GameView {
   private hints: InstancedMesh | null = null;
   /** Zäune: Pfosten und Latten, bei jeder Änderung neu aufgebaut */
   private fenceMeshes: InstancedMesh[] = [];
+  /** Zaunfeld, das gerade verschoben wird (x,z) und deshalb nicht gezeichnet wird */
+  private hiddenFence: string | null = null;
   private readonly postGeo = box(0.08, 0.44, 0.08);
   private readonly railGeo = box(0.045, 0.055, 1);
   private readonly postMat = mat(COLORS.fencePost);
@@ -165,6 +179,8 @@ export class GameView {
   private readonly chips: Chip[] = [];
   private readonly chipMat = mat(COLORS.chip);
   private readonly sparkMat = mat('#E8C547');
+  /** Pferde ohne Reiter auf der Koppel des Stalls */
+  private paddock: HorseModel[] = [];
   private readonly tmp = new Vector3();
   private readonly tmp2 = new Vector3();
   /** Angetippte Figur (0 = keine) und der goldene Ring zu ihren Füßen */
@@ -312,6 +328,9 @@ export class GameView {
       case 'fenceChanged':
         this.buildFences();
         break;
+      case 'horsesChanged':
+        this.fillPaddock();
+        break;
       case 'villagerAdded':
         this.addWalker(e.villager);
         break;
@@ -388,10 +407,11 @@ export class GameView {
       m.dispose();
     }
     this.fenceMeshes = [];
-    const list = this.game.state.fences;
+    const hidden = this.hiddenFence;
+    const list = this.game.state.fences.filter(([x, z]) => `${x},${z}` !== hidden);
     if (!list.length) return;
     const n = this.game.size;
-    const has = (x: number, z: number) => this.game.hasFence(x, z);
+    const has = (x: number, z: number) => this.game.hasFence(x, z) && `${x},${z}` !== hidden;
     const linked = (x: number, z: number, dx: number, dz: number) =>
       has(x + dx, z + dz) && (dx === 0 || dz === 0 || (!has(x + dx, z) && !has(x, z + dz)));
     const posts: { x: number; z: number }[] = [];
@@ -486,7 +506,29 @@ export class GameView {
     }
     if (v.scaffold) v.root.add(v.scaffold);
     this.setPick(v.root, { kind: 'building', id });
+    if (info.paddock) this.fillPaddock();
     if (this.marks(id)) this.applyMarks();
+  }
+
+  /** Pferde ohne Reiter auf die Koppel stellen */
+  private fillPaddock(): void {
+    const b = this.game.stall();
+    const v = b ? this.buildings.get(b.id) : undefined;
+    const pen = v?.info.paddock;
+    this.paddock = [];
+    if (!pen || !b?.done) return;
+    pen.clear();
+    const free = this.game.state.horses.filter((h) => h.rider === undefined);
+    free.slice(0, PADDOCK_SPOTS.length).forEach((h, i) => {
+      const m = makeHorse(h.level);
+      const [x, z, rot] = PADDOCK_SPOTS[i];
+      m.root.position.set(x, 0, z);
+      m.root.rotation.y = rot;
+      m.root.scale.setScalar(1.1);
+      pen.add(m.root);
+      this.paddock.push(m);
+    });
+    this.setPick(v!.root, { kind: 'building', id: b.id });
   }
 
   /** Abgerissen: Modell weg, eine Staubwolke bleibt kurz stehen */
@@ -566,7 +608,12 @@ export class GameView {
 
   private addWalker(v: Villager): void {
     if (this.walkers.has(v.id)) return;
-    if (v.role === 'soldier' && v.troop === 'bogner') {
+    if (v.role === 'soldier' && v.troop === 'reiter') {
+      const rider = makeRider(v.horse ?? 1);
+      showRank(rider, v.rank ?? 0);
+      this.dynamic.add(rider.root);
+      this.walkers.set(v.id, { root: rider.root, body: rider.seat, arm: rider.arm, plank: null, lastPhase: 0, soldier: rider, rider });
+    } else if (v.role === 'soldier' && v.troop === 'bogner') {
       const archer = makeArcher();
       showArcherRank(archer, v.rank ?? 0);
       const arrow = makeFlyingArrow();
@@ -594,13 +641,20 @@ export class GameView {
     }
   }
 
-  /** Soldat befördert: neue Ausrüstung und ein paar goldene Funken */
+  /** Soldat befördert, bereit dafür oder auf einem anderen Pferd: neue Ausrüstung und ein paar goldene Funken */
   private promote(v: Villager): void {
     const view = this.walkers.get(v.id);
     if (!view?.soldier && !view?.archer) return;
+    // Ohne Pferd kämpft ein Reiter zu Fuß: neue Figur
+    if (!!view.rider !== (v.troop === 'reiter')) {
+      this.removeWalker(v.id);
+      this.addWalker(v);
+      return;
+    }
     if (view.soldier) showRank(view.soldier, v.rank ?? 0);
     if (view.archer) showArcherRank(view.archer, v.rank ?? 0);
-    this.sparkle(v);
+    if (view.rider) showHorseLevel(view.rider.horse, v.horse ?? 1);
+    if (!v.ready) this.sparkle(v);
   }
 
   /** Ein paar goldene Funken über einer Figur */
@@ -655,6 +709,8 @@ export class GameView {
       }
     }
     for (const v of this.allWalkers()) this.updateWalker(v, now);
+    // Pferde auf der Koppel grasen
+    this.paddock.forEach((h, i) => (h.neck.rotation.x = 0.35 + Math.sin(now / 900 + i * 1.7) * 0.35));
     this.updateFigureRing(now);
     this.updateChips(dt);
     if (this.selFrame.visible) (this.selFrame.material as MeshBasicMaterial).opacity = 0.75 + 0.25 * Math.sin(now / 160);
@@ -667,7 +723,9 @@ export class GameView {
     view.root.position.set(v.pos.x, 0, v.pos.z);
     view.root.rotation.y = v.heading;
     view.body.position.y = v.walking ? Math.abs(Math.sin(now / 90)) * 0.05 : 0;
+    this.updateBadge(v, view, now);
     const working = this.game.isWorking(v);
+    if (view.rider) gallop(view.rider.horse, now, v.walking ? 1 : 0);
     if (view.soldier) {
       this.animateSoldier(v, view, working, now);
       return;
@@ -698,6 +756,21 @@ export class GameView {
       view.body.rotation.x = 0;
       view.lastPhase = 0;
     }
+  }
+
+  /** Goldener Pfeil über Bewohnern und Soldaten, die aufsteigen können */
+  private updateBadge(v: Villager, view: WalkerView, now: number): void {
+    if (!v.ready && !view.badge) return;
+    if (!view.badge) {
+      const badge = new Mesh(cone(0.06, 0.1, 4), this.sparkMat);
+      badge.castShadow = false;
+      view.root.add(badge);
+      view.badge = badge;
+    }
+    view.badge.visible = !!v.ready;
+    if (!v.ready) return;
+    view.badge.position.y = (view.rider ? 0.98 : 0.66) + Math.sin(now / 260 + v.id) * 0.03;
+    view.badge.rotation.y = now / 500;
   }
 
   /** Fischer: Rute ruhig übers Wasser halten, die Pose wippt; unterwegs trägt er die Rute vor sich */
@@ -950,6 +1023,8 @@ export class GameView {
       const m = this.paths.get(`${t.x},${t.z}`);
       return m ? [m] : [];
     }
+    // Zäune sind ein gemeinsames Netz: Sie bekommen nur den Rahmen
+    if (t.kind === 'fence') return [];
     const b = this.buildings.get(t.id);
     return b ? [b.root] : [];
   }
@@ -1037,6 +1112,27 @@ export class GameView {
     this.ghost = ghost;
   }
 
+  /** Vorschau eines Zaunfelds beim Verschieben: ein kurzes Stück Zaun */
+  showFenceGhost(): void {
+    this.hideGhost();
+    const ghost = new Group();
+    for (const x of [-0.4, 0, 0.4]) {
+      const p = new Mesh(this.postGeo, this.postMat);
+      p.position.set(x, 0.22, 0);
+      ghost.add(p);
+    }
+    for (const y of [0.17, 0.32]) {
+      const r = new Mesh(this.railGeo, this.railMat);
+      r.position.set(0, y, 0);
+      r.rotation.y = Math.PI / 2;
+      r.scale.z = 0.8;
+      ghost.add(r);
+    }
+    this.ghostify(ghost);
+    this.scene.add(ghost);
+    this.ghost = ghost;
+  }
+
   /** Vorschau eines Wegfelds beim Verschieben */
   showPathGhost(): void {
     this.hideGhost();
@@ -1117,6 +1213,14 @@ export class GameView {
   setPathHidden(x: number, z: number, hidden: boolean): void {
     const m = this.paths.get(`${x},${z}`);
     if (m) m.visible = !hidden;
+  }
+
+  /** Zaunfeld ausblenden, solange es verschoben wird */
+  setFenceHidden(x: number, z: number, hidden: boolean): void {
+    const key = hidden ? `${x},${z}` : null;
+    if (key === this.hiddenFence) return;
+    this.hiddenFence = key;
+    this.buildFences();
   }
 }
 

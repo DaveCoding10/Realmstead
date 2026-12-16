@@ -24,6 +24,7 @@ import {
   QUESTS,
   QUEST_INSERTS,
   QUEST_VERSION,
+  PROMOTION,
   RANKS,
   SAVE_KEY,
   SCOUT,
@@ -1953,7 +1954,7 @@ describe('Kaserne und Soldaten', () => {
     expect(third.state.army[0].house).toBe(again.state.army[0].house);
   });
 
-  it('Soldaten üben auf dem Übungsplatz und werden befördert', () => {
+  it('Soldaten üben auf dem Übungsplatz und werden dann gegen Gold befördert', () => {
     const g = newGame();
     const { k, u } = army(g, true);
     train(g, k);
@@ -1974,11 +1975,45 @@ describe('Kaserne und Soldaten', () => {
     sol.drills = RANKS[1].drills - 1;
     const before = events.length;
     run(g, 60);
-    expect(sol.drills).toBeGreaterThanOrEqual(RANKS[1].drills);
-    expect(v.rank).toBe(1);
+    // Er steigt nicht von selbst auf: Er ist bereit, und mehr Übungen zählen nicht
+    expect(sol.drills).toBe(RANKS[1].drills);
+    expect(sol.rank).toBe(0);
+    expect(v.ready).toBe(true);
+    expect(g.soldierReady(sol)).toBe(true);
+    expect(g.readySoldiers()).toEqual([sol]);
     expect(events.slice(before).some((e) => e.type === 'soldierPromoted')).toBe(true);
-    expect(toasts().some((t) => t === 'Ein Soldat wurde zum Kämpfer befördert!')).toBe(true);
+    const er = sol.f ? 'sie' : 'ihn';
+    const to = sol.f ? 'zur Kämpferin' : 'zum Kämpfer';
+    expect(toasts()).toContain(`${sol.name} hat genug geübt: In der Kaserne kannst du ${er} für ${PROMOTION.troop[0]} Gold ${to} befördern.`);
+    expect(g.figureInfo(v.id)?.progress).toEqual({ value: 1, text: `Bereit: ${sol.f ? 'Kämpferin' : 'Kämpfer'} für ${PROMOTION.troop[0]} Gold`, ready: true });
+    // Wer bereit ist, übt nicht weiter
+    run(g, 30);
+    expect(v.task).toBeNull();
+    expect(sol.drills).toBe(RANKS[1].drills);
+    expect(g.armyPower()).toBe(RANKS[0].power);
+    // Ohne Gold geht es nicht
+    g.state.res.gold = PROMOTION.troop[0] - 1;
+    expect(g.promoteSoldierBlocker(sol)?.short).toBe('Fehlt: 1 Gold');
+    expect(g.promoteSoldier(sol.id)).toBe(false);
+    g.state.res.gold = PROMOTION.troop[0] + 5;
+    expect(g.promoteSoldierBlocker(sol)).toBeNull();
+    expect(g.promoteSoldier(sol.id)).toBe(true);
+    expect(g.state.res.gold).toBe(5);
+    expect(sol.rank).toBe(1);
+    expect(v.rank).toBe(1);
+    expect(v.ready).toBe(false);
+    expect(g.state.stats.ranked).toBe(1);
+    expect(toasts().at(-1)).toBe(`${sol.name} wurde ${to} befördert!`);
     expect(g.armyPower()).toBe(RANKS[1].power);
+    // Danach übt er weiter, für den nächsten Rang
+    expect(g.promoteSoldierBlocker(sol)?.short).toBe(`Noch ${RANKS[2].drills - RANKS[1].drills} Übungen`);
+    run(g, 90);
+    expect(sol.drills).toBeGreaterThan(RANKS[1].drills);
+    // Rang und Übungen bleiben beim Neuladen
+    g.save();
+    const loaded = newGame();
+    expect(loaded.state.army[0].rank).toBe(1);
+    expect(loaded.soldiers[0].rank).toBe(1);
   });
 
   it('Veteranen haben ausgelernt, hungrige Soldaten üben nicht', () => {
@@ -1988,6 +2023,7 @@ describe('Kaserne und Soldaten', () => {
     train(g, k);
     const [a, b] = g.soldiers;
     g.state.army[0].drills = RANKS[2].drills;
+    g.state.army[0].rank = 2;
     a.rank = 2;
     g.state.res.food = 0;
     run(g, 5);
@@ -2224,9 +2260,9 @@ describe('Weltkarte', () => {
     expect(g.state.xp).toBe(xp + WORLD_MAP.xpFind);
     expect(toasts().at(-1)).toBe('Dein Kundschafter hat Wolfsbau entdeckt!');
     expect(events).toContainEqual({ type: 'placeFound', id: wolf.id });
-    // Kein zweites Mal
+    // Kein zweites Mal (am Ziel sieht er dann noch die Wildpferde am Weidenhang)
     jump(g, t.out);
-    expect(g.state.map.known).toEqual([wolf.id]);
+    expect(g.state.map.known.filter((id) => id === wolf.id)).toHaveLength(1);
   });
 
   it('läuft um fremde Dörfer herum statt hindurch und entdeckt sie dabei', () => {
@@ -2365,13 +2401,13 @@ describe('Weltkarte', () => {
     delete old.stats.scouts;
     storage.setItem(SAVE_KEY, JSON.stringify(old));
     const a = newGame();
-    expect(a.state.map).toEqual({ opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null });
+    expect(a.state.map).toEqual({ opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null, catch: null, shy: {} });
     expect(a.state.stats.scouts).toBe(0);
 
     old.map = { opened: 1, seen: [[0, 0, 5, 5, 2], [1, 2], 'x', [0, 0, 0, 0, NaN]], known: ['wolfsbau', 'gibtsnicht', 'eichenau', 'wolfsbau'], looted: [3], viewed: ['wolfsbau', 7, 'wolfsbau'], raided: { wolfsbau: 123, gibtsnicht: 5, hohlweg: 'x', ruine: 9 }, scout: { x: 1 } };
     storage.setItem(SAVE_KEY, JSON.stringify(old));
     const b = newGame();
-    expect(b.state.map).toEqual({ opened: true, seen: [[0, 0, 5, 5, 2]], known: ['wolfsbau'], looted: [], viewed: ['wolfsbau'], raided: { wolfsbau: 123 }, scout: null });
+    expect(b.state.map).toEqual({ opened: true, seen: [[0, 0, 5, 5, 2]], known: ['wolfsbau'], looted: [], viewed: ['wolfsbau'], raided: { wolfsbau: 123 }, scout: null, catch: null, shy: {} });
   });
 
   it('neue Aufgaben nach „Erreiche Level 10“, auch für Spielstände, die schon alles erfüllt hatten', () => {
@@ -2399,15 +2435,17 @@ describe('Weltkarte', () => {
       expect(Math.abs(p.z)).toBeLessThan(WORLD_MAP.size / 2 - SCOUT.margin);
       expect(Math.hypot(p.x, p.z)).toBeGreaterThan(WORLD_MAP.homeSight);
       if (p.kind === 'fundort') expect(p.treasure).toBeDefined();
+      else if (p.kind === 'herde') expect(p.herd).toBeGreaterThan(0);
       else expect(p.power).toBeGreaterThan(0);
     }
     expect(PLACES.filter((p) => p.kind === 'volk')).toHaveLength(4);
     expect(PLACES.filter((p) => p.kind === 'raeuber')).toHaveLength(3);
+    expect(PLACES.filter((p) => p.kind === 'herde')).toHaveLength(3);
   });
 
   /** Soldaten mit so vielen Übungen dazustellen */
   function enlist(g: Game, ...drills: number[]): void {
-    for (const d of drills) g.state.army.push({ id: g.state.army.length + 1, house: 0, drills: d, kind: 'krieger' });
+    for (const d of drills) g.state.army.push({ id: g.state.army.length + 1, house: 0, drills: d, rank: rankOf(d), kind: 'krieger' });
   }
 
   it('fremde Orte ansehen: nur entdeckte Dörfer, Lager und Höhlen', () => {
@@ -2473,7 +2511,7 @@ describe('Kampf und Bogenschützen', () => {
     addDone(g, 'kaserne');
     g.state.xp = XP_LEVELS[WORLD_MAP.level - 1];
     g.state.map.known.push('wolfsbau', 'hohlweg', 'weidenfurt');
-    for (const d of drills) g.state.army.push({ id: g.state.nextId++, house, drills: d, kind });
+    for (const d of drills) g.state.army.push({ id: g.state.nextId++, house, drills: d, rank: rankOf(d), kind });
     g.save();
     // Neu laden, damit die Soldaten-Figuren entstehen
     const loaded = newGame();
@@ -2747,13 +2785,14 @@ describe('Kampf und Bogenschützen', () => {
   });
 
   it('neue Aufgaben: Bogenschütze, erster Sieg, ein Jarl und fünf Siege', () => {
-    const titles = QUESTS.slice(-6, -2).map((q) => q.title);
+    const at = QUESTS.findIndex((q) => q.title === 'Bilde einen Bogenschützen aus');
+    const titles = QUESTS.slice(at, at + 4).map((q) => q.title);
     expect(titles).toEqual(['Bilde einen Bogenschützen aus', 'Gewinne deinen ersten Kampf', 'Besiege einen Jarl', 'Gewinne 5 Kämpfe']);
     const s = newGame().state;
     s.stats.archers = 1;
     s.stats.wins = 5;
     s.stats.jarls = 1;
-    for (const q of QUESTS.slice(-6, -2)) expect(q.progress(s)).toBeGreaterThanOrEqual(q.goal);
+    for (const q of QUESTS.slice(at, at + 4)) expect(q.progress(s)).toBeGreaterThanOrEqual(q.goal);
   });
 });
 
@@ -2935,7 +2974,7 @@ describe('Namen und Berufe', () => {
     expect(g.state.res.stone).toBeGreaterThan(0);
   });
 
-  it('Erfahrung bringt langsam die nächste Stufe, ein besseres Zunfthaus lehrt schneller', () => {
+  it('Erfahrung macht bereit für die nächste Stufe, der Aufstieg kostet Gold, ein besseres Zunfthaus lehrt schneller', () => {
     const g = newGame();
     const hall = guild(g, 'holzfaeller');
     g.assignJob('holzfaeller');
@@ -2955,13 +2994,34 @@ describe('Namen und Berufe', () => {
     p.exp = { holzfaeller: JOB_RANKS[1].exp - JOBS.holzfaeller.exp };
     v.jobRank = g.jobRank(p);
     expect(g.workDurationMs({ type: 'chop', tree: 0 }, v)).toBeCloseTo(chop);
-    for (let i = 0; i < 120 && g.jobRank(p) === 0; i++) run(g, 0.5);
+    for (let i = 0; i < 120 && !g.jobReady(p); i++) run(g, 0.5);
+    // Bereit, aber noch nicht aufgestiegen; mehr Erfahrung sammelt er nicht
+    expect(g.jobReady(p)).toBe(true);
+    expect(g.jobRank(p)).toBe(0);
+    expect(v.ready).toBe(true);
+    expect(g.worksToNextRank(p)).toBe(0);
+    expect(g.readyWorkers()).toEqual([p]);
+    const er = p.f ? 'sie' : 'er';
+    expect(toasts()).toContain(`${p.name} hat genug gelernt: Im Zunfthaus kann ${er} für ${PROMOTION.job[0]} Gold ${p.f ? 'Gesellin' : 'Geselle'} werden.`);
+    for (let i = 0; i < 40; i++) run(g, 0.5);
+    expect(expIn(p, 'holzfaeller')).toBe(JOB_RANKS[1].exp);
+    expect(g.workDurationMs({ type: 'chop', tree: 0 }, v)).toBeCloseTo(chop);
+    // Aufstieg gegen Gold
+    g.state.res.gold = PROMOTION.job[0] - 1;
+    expect(g.promoteWorkerBlocker(p)?.short).toBe('Fehlt: 1 Gold');
+    expect(g.promoteWorker(p.id)).toBe(false);
+    g.state.res.gold = PROMOTION.job[0];
+    expect(g.promoteWorker(p.id)).toBe(true);
+    expect(g.state.res.gold).toBe(0);
     expect(g.jobRank(p)).toBe(1);
     expect(v.jobRank).toBe(1);
+    expect(v.ready).toBe(false);
     expect(g.state.stats.promoted).toBe(1);
     expect(events.some((e) => e.type === 'villagerChanged' && e.promoted && e.villager === v)).toBe(true);
-    expect(toasts().at(-1)).toBe(`${p.name} ist jetzt ${p.f ? 'Gesellin (Holzfällerin)' : 'Geselle (Holzfäller)'} und arbeitet jetzt etwas schneller.`);
+    expect(toasts().at(-1)).toBe(`${p.name} ist jetzt ${p.f ? 'Gesellin (Holzfällerin)' : 'Geselle (Holzfäller)'} und arbeitet jetzt etwas schneller. Lohn ab jetzt: ${WAGES.gold[1]} Gold.`);
     expect(g.workDurationMs({ type: 'chop', tree: 0 }, v)).toBeCloseTo(chop * JOB_RANKS[1].work);
+    for (let i = 0; i < 40 && expIn(p, 'holzfaeller') === JOB_RANKS[1].exp; i++) run(g, 0.5);
+    expect(expIn(p, 'holzfaeller')).toBeGreaterThan(JOB_RANKS[1].exp);
     expect(v.restUntil).toBeGreaterThan(clock + JOB_RANKS[1].restMs - 1000);
     // Die Erfahrung bleibt beim Neuladen
     const loaded = newGame();
@@ -2993,7 +3053,7 @@ describe('Namen und Berufe', () => {
     expect(toasts().at(-1)).toMatch(new RegExp(`^${who.name} wird (zum Krieger|zur Kriegerin) ausgebildet`));
     // Übersteht das Neuladen während der Ausbildung; ein Soldat aus einem älteren Spielstand
     // ohne Namen bekommt dabei einen, der im Dorf noch frei ist
-    g.state.army.push({ id: 999, house: 0, drills: 0, kind: 'bogner' });
+    g.state.army.push({ id: 999, house: 0, drills: 0, rank: 0, kind: 'bogner' });
     g.save();
     const loaded = newGame();
     const old = loaded.state.army.find((a) => a.id === 999)!;
@@ -3025,6 +3085,7 @@ describe('Namen und Berufe', () => {
     expect(info.title).toBe(p.f ? 'Holzfällerin · Lehrling' : 'Holzfäller · Lehrling');
     expect(info.progress).toEqual({ value: 0, text: `Noch ${JOB_RANKS[1].exp} Arbeiten bis ${p.f ? 'Gesellin' : 'Geselle'}` });
     p.exp = { holzfaeller: JOB_RANKS[2].exp };
+    p.ranks = { holzfaeller: 2 };
     expect(g.figureInfo(v.id)?.title).toBe(p.f ? 'Holzfällerin · Meisterin' : 'Holzfäller · Meister');
     expect(g.figureInfo(v.id)?.progress?.text).toBe('Hat ausgelernt');
     run(g, 1);
@@ -3047,7 +3108,8 @@ describe('Namen und Berufe', () => {
     expect(load(ins.at)).toBe('Baue ein Zunfthaus');
     // Damals folgte „Werte ein Feld auf Stufe 2 auf“, danach „Erreiche Level 4“
     expect(load(ins.at + 1)).toBe('Erreiche Level 4');
-    expect(QUESTS.slice(-2).map((q) => q.title)).toEqual(['Habe 4 Bewohner mit Beruf', 'Ein Lehrling wird Geselle']);
+    const at = QUESTS.findIndex((q) => q.title === 'Habe 4 Bewohner mit Beruf');
+    expect(QUESTS.slice(at, at + 3).map((q) => q.title)).toEqual(['Habe 4 Bewohner mit Beruf', 'Ein Lehrling wird Geselle', 'Baue einen Stall']);
   });
 
   it('Spielstände aus Version 0.0.12 bekommen die Fischerhütte als nächste Aufgabe', () => {
@@ -3158,9 +3220,13 @@ describe('Lohn', () => {
     const [a, b] = g.jobHolders('holzfaeller');
     a.exp = { holzfaeller: JOB_RANKS[1].exp };
     b.exp = { holzfaeller: 0 };
+    // Bereit allein reicht nicht: Erst der Aufstieg bringt mehr Lohn
+    expect(g.wageOf(a)).toBe(WAGES.gold[0]);
+    a.ranks = { holzfaeller: 1 };
     expect(g.wageOf(a)).toBe(WAGES.gold[1]);
     expect(g.wageOf(b)).toBe(WAGES.gold[0]);
     a.exp = { holzfaeller: JOB_RANKS[2].exp };
+    a.ranks = { holzfaeller: 2 };
     expect(g.wageOf(a)).toBe(WAGES.gold[2]);
     expect(g.wageTotal()).toBe(WAGES.gold[2] + WAGES.gold[0]);
     g.state.res.gold = WAGES.gold[2];

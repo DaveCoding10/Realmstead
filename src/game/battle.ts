@@ -15,7 +15,7 @@
  * - Gewonnen ist, wenn kein Verteidiger und kein Turm mehr steht; verloren, wenn alle
  *   Angreifer gefallen sind oder die Zeit abläuft.
  */
-import { COMBAT, type DefenderKind, type FighterStats, type TroopKind } from './config';
+import { COMBAT, HORSE_LEVELS, type DefenderKind, type FighterStats, type TroopKind } from './config';
 import { Heap } from './pathfinding';
 import { mulberry32 } from './rng';
 import type { SiteLayout } from './sites';
@@ -35,6 +35,8 @@ export interface Fighter {
   /** Nur eigene Truppen: Rang und Id des Soldaten */
   rank: number;
   soldier: number;
+  /** Nur Reiter: Stufe des Pferdes */
+  horse?: number;
   x: number;
   z: number;
   /** Blickrichtung um die Hochachse (0 = nach Süden) */
@@ -171,10 +173,13 @@ export function canDeploy(layout: SiteLayout, x: number, z: number, cells = depl
   return cx >= 0 && cz >= 0 && cx < layout.size && cz < layout.size && cells[cx * layout.size + cz] === 1;
 }
 
-/** Werte eines eigenen Soldaten */
-export function troopStats(kind: TroopKind, rank: number): FighterStats {
+/** Werte eines eigenen Soldaten; ein Reiter wird mit einem besseren Pferd stärker und schneller */
+export function troopStats(kind: TroopKind, rank: number, horse = 1): FighterStats {
   const list = COMBAT.troops[kind];
-  return list[Math.max(0, Math.min(rank, list.length - 1))];
+  const s = list[Math.max(0, Math.min(rank, list.length - 1))];
+  if (kind !== 'reiter') return s;
+  const h = HORSE_LEVELS[Math.max(0, Math.min(horse, HORSE_LEVELS.length) - 1)];
+  return { ...s, hp: Math.round(s.hp * h.combat), dmg: Math.round(s.dmg * h.combat), speed: s.speed * h.speed };
 }
 
 export class BattleSim {
@@ -224,10 +229,11 @@ export class BattleSim {
       this.towers.push({ x: b.x, z: b.z, hp: COMBAT.tower.hp, max: COMBAT.tower.hp, cool: 0.5 + this.rnd(), struck: -1, dead: false, diedAt: -1 });
     }
     for (const t of troops) {
-      const s = troopStats(t.kind, t.rank);
+      const s = troopStats(t.kind, t.rank, t.horse);
       const f = this.add('a', t.kind, s, t.x, t.z, Math.PI);
       f.rank = t.rank;
       f.soldier = t.soldier;
+      if (t.horse !== undefined) f.horse = t.horse;
       f.alert = true;
     }
     for (const u of layout.units) {
@@ -753,7 +759,7 @@ export class BattleSim {
 
 /**
  * Truppen automatisch aufstellen: auf freie Felder nahe einer Seite (Süden, Osten, Norden
- * oder Westen), Krieger vorne, Bogenschützen dahinter.
+ * oder Westen), Krieger und Reiter vorne, Bogenschützen dahinter.
  */
 export function autoDeploy(layout: SiteLayout, troops: Omit<TroopData, 'x' | 'z'>[], side: 0 | 1 | 2 | 3 = 0, cells = deployCells(layout)): TroopData[] {
   const n = layout.size;
@@ -771,9 +777,10 @@ export function autoDeploy(layout: SiteLayout, troops: Omit<TroopData, 'x' | 'z'
   const toCore = (p: { x: number; z: number }): number => Math.hypot(Math.max(core.x0 - p.x, 0, p.x - core.x1), Math.max(core.z0 - p.z, 0, p.z - core.z1));
   const near = free.sort((a, b) => a.d - b.d).slice(0, Math.max(troops.length * 2, 12));
   near.sort((a, b) => toCore(a) - toCore(b) || a.d - b.d);
-  const order = [...troops].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'krieger' ? -1 : 1));
-  const front = order.filter((t) => t.kind === 'krieger');
-  const back = order.filter((t) => t.kind !== 'krieger');
+  const rows: Record<TroopKind, number> = { krieger: 0, reiter: 1, bogner: 2 };
+  const order = [...troops].sort((a, b) => rows[a.kind] - rows[b.kind]);
+  const front = order.filter((t) => t.kind !== 'bogner');
+  const back = order.filter((t) => t.kind === 'bogner');
   const spots = [...near];
   const out: TroopData[] = [];
   const take = (t: Omit<TroopData, 'x' | 'z'>, fromBack: boolean): void => {

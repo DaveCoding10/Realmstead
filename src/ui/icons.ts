@@ -23,6 +23,9 @@ const PATHS = {
   home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>',
   eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  horse: '<path d="M7 21l1.5-6.5L5 12l3.5-7.5 2 1.5 5 .5 3.5 4.5-1.5 2-3.5-1-1 9"/><path d="M10.5 6l-1-3"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.6v.2"/>',
+  up: '<path d="M12 19V6"/><path d="M6.5 11.5L12 6l5.5 5.5"/>',
 };
 export type IconName = keyof typeof PATHS;
 
@@ -32,7 +35,7 @@ export function icon(name: IconName, color = '#F3D58A', label?: string, size = 1
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" ${a11y}>${PATHS[name]}</svg>`;
 }
 
-const ROOF: Partial<Record<BuildingType, string>> = { haus: '#B4643A', brunnen: '#5E9BC0', saege: '#8B5A35', muehle: '#C9A36A', steinbruch: '#9A948A' };
+const ROOF: Partial<Record<BuildingType, string>> = { haus: '#B4643A', brunnen: '#5E9BC0', saege: '#8B5A35', muehle: '#C9A36A', steinbruch: '#9A948A', stall: '#9C5B3A' };
 
 /** Kleines Bild eines Gebäudes für das Baumenü */
 export function buildingIcon(type: BuildingType): string {

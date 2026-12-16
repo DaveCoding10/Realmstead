@@ -3,12 +3,13 @@
  * was es zu holen gibt und wie gut die Siegchance steht. Von hier aus sieht man sich
  * einen Ort aus der Nähe an, greift ihn an oder schaut einem laufenden Kampf zu.
  */
-import { BATTLE, MOOD_NAMES, PLACES, SCOUT, battleXp, isTarget, placeById } from '../game/config';
-import { formatDuration } from '../game/format';
+import { BATTLE, HORSES, MOOD_NAMES, PLACES, SCOUT, battleXp, isHerd, isTarget, placeById, type PlaceDef } from '../game/config';
+import { formatClock, formatDuration } from '../game/format';
 import type { Game } from '../game/game';
 import { scoutOutMs } from '../game/worldmap';
 import { byId } from './dom';
 import { icon } from './icons';
+import { InfoTips } from './info';
 import { chanceHtml, defenseText, difficultyHtml, lootHtml, lootText, placeKindText, viewLabel } from './targets';
 
 /** So lange nach dem Öffnen reagieren die Knöpfe noch nicht (gegen versehentliches Tippen) */
@@ -20,6 +21,7 @@ export class PlacePanel {
   private id = '';
   private key = '';
   private openedAt = 0;
+  private readonly tips = new InfoTips();
 
   constructor(
     private readonly game: Game,
@@ -35,7 +37,14 @@ export class PlacePanel {
     this.body.addEventListener('click', (e) => {
       if (performance.now() - this.openedAt < OPEN_GUARD_MS) return;
       const t = e.target as HTMLElement;
-      if (t.closest('#placeHome')) {
+      if (this.tips.handle(t)) {
+        this.key = '';
+        this.render();
+      } else if (t.closest('#placeCatch')) {
+        this.game.catchHorses(this.id);
+        this.key = '';
+        this.render();
+      } else if (t.closest('#placeHome')) {
         this.close();
         onHome();
       } else if (t.closest('#placeView') || t.closest('#placeLook')) {
@@ -60,6 +69,7 @@ export class PlacePanel {
   }
 
   open(id: string): void {
+    if (id !== this.id) this.tips.reset();
     this.id = id;
     this.openedAt = performance.now();
     this.key = '';
@@ -79,24 +89,34 @@ export class PlacePanel {
     const p = placeById(this.id);
     if (!p) return;
     const s = g.state;
+    const now = g.now();
     const raided = g.raidedUntil(p.id);
-    const key = [this.id, g.armyPower(), s.army.length, g.isLooted(p.id), g.isCarried(p.id), s.map.known.length, s.level, s.battle?.place, raided && Math.ceil((raided - g.now()) / 60000)].join();
+    const sec = (ms: number) => Math.ceil(ms / 1000);
+    const key = [
+      this.id, g.armyPower(), s.army.length, g.isLooted(p.id), g.isCarried(p.id), s.map.known.length, s.level, s.battle?.place, raided && Math.ceil((raided - now) / 60000),
+      // Nur ganze Zahlen: Das Fenster wird mit innerHTML neu gezeichnet, Knöpfe sollen stehen bleiben
+      this.tips.key, s.horses.length, g.stallCapacity(), Math.floor(s.res.food), s.map.catch?.place, g.catchPhase(now), sec(g.catchRemainingMs(now)), sec(Math.max(0, g.shyUntil(p.id, now) - now)),
+    ].join();
     if (key === this.key) return;
     this.key = key;
     byId('placeT').textContent = p.name;
     byId('placeKind').textContent = placeKindText(p);
-    const out: string[] = [`<p>${p.text}</p>`];
+    // Oben die Fakten, daneben der Info-Knopf für die Beschreibung
+    const lead = (facts: string[], more: string) =>
+      `<div class="lead"><div class="facts">${facts.join('')}</div>${this.tips.button('p', `Infos: ${p.name}`)}</div>` + this.tips.text('p', `<p>${p.text}</p>${more}`);
+    const out: string[] = [];
 
     if (p.kind === 'heimat') {
       const found = PLACES.length - 1;
       out.push(
-        `<div class="facts">` +
-          `<span>Soldaten</span><b>${s.army.length} · Kampfkraft ${g.armyPower()}</b>` +
-          `<span>Entdeckt</span><b>${s.map.known.length} von ${found} Orten</b>` +
-          `</div>`,
+        lead([`<span>Soldaten</span><b>${s.army.length} · Kampfkraft ${g.armyPower()}</b>`, `<span>Entdeckt</span><b>${s.map.known.length} von ${found} Orten</b>`], ''),
         `<button type="button" class="btn gold" id="placeHome">${icon('home', '#2B1D12')}Ins Dorf</button>`,
       );
       this.body.innerHTML = out.join('');
+      return;
+    }
+    if (isHerd(p)) {
+      this.body.innerHTML = this.herdHtml(p, lead);
       return;
     }
 
@@ -108,20 +128,19 @@ export class PlacePanel {
     if (isTarget(p)) {
       facts.push(`<span>Verteidiger</span><b>${defenseText(p)}</b>`);
       facts.push(`<span>Beute</span><b class="loot">${lootHtml(p.loot)}</b>`);
-      facts.push(`<span>Erfahrung</span><b>+${battleXp(p, true, 0).win} EP für den Sieg, dazu ${BATTLE.xpSlain} je besiegtem Verteidiger</b>`);
+      facts.push(`<span>Erfahrung</span><b>+${battleXp(p, true, 0).win} EP, +${BATTLE.xpSlain} je Verteidiger</b>`);
     }
-    out.push(`<div class="facts">${facts.join('')}</div>`);
-
     if (p.treasure) {
       const what = lootText(p.treasure);
-      out.push(
-        g.isLooted(p.id)
-          ? `<div class="stat">${icon('check', '#5E8F2F')} Dein Kundschafter hat ${what} mitgebracht. Hier ist nichts mehr zu holen.</div>`
-          : g.isCarried(p.id)
-            ? `<div class="stat">${icon('gold', '#B8861C')} Dein Kundschafter bringt ${what} nach Hause.</div>`
-            : `<div class="stat">${icon('gold', '#B8861C')} Hier liegt noch: ${what}. Führt der Weg deines Kundschafters hier vorbei, bringt er es mit.</div>`,
-      );
+      const where = g.isLooted(p.id) ? ' (geholt)' : g.isCarried(p.id) ? ' (kommt nach Hause)' : '';
+      facts.push(`<span>Schatz</span><b>${icon('gold', '#B8861C', undefined, 14)} ${what}${where}</b>`);
     }
+    const more = [
+      isTarget(p) ? 'Beim Angriff stellst du deine Truppen selbst rund um den Ort auf, dann kämpfen sie von selbst.' : '',
+      p.treasure && !g.isLooted(p.id) ? 'Führt der Weg deines Kundschafters hier vorbei, bringt er den Schatz mit.' : '',
+      !isTarget(p) ? `Ein Kundschafter braucht ${SCOUT.cost.food} Nahrung Proviant.` : '',
+    ].filter(Boolean);
+    out.push(lead(facts, more.map((m) => `<p>${m}</p>`).join('')));
 
     if (isTarget(p)) {
       const blocker = g.attackBlocker(p.id);
@@ -132,20 +151,52 @@ export class PlacePanel {
           ? `<button type="button" class="btn" disabled title="${blocker.long}">${icon('sword', '#D9C8A6')}${blocker.short}</button>`
           : `<button type="button" class="btn gold" id="placeAttack">${icon('sword', '#2B1D12')}Angreifen</button>`;
       const note = here
-        ? 'Deine Truppen kämpfen gerade hier. Schau zu, wie es steht.'
+        ? 'Deine Truppen kämpfen gerade hier.'
         : raided
-          ? `Geplündert: In ${formatDuration(Math.ceil((raided - g.now()) / 60000) * 60)} sind Verteidiger und Beute wieder da.`
+          ? `Geplündert: In ${formatDuration(Math.ceil((raided - now) / 60000) * 60)} sind Verteidiger und Beute wieder da.`
           : blocker && s.army.length && blocker.short !== 'Nicht möglich'
             ? blocker.long
-            : 'Beim Angriff stellst du deine Truppen selbst rund um den Ort auf, dann kämpfen sie von selbst.';
+            : '';
       out.push(
         chanceHtml(g, p),
         `<div class="two">` + `<button type="button" class="btn${here ? '' : ' gold'}" id="${here ? 'placeLook' : 'placeView'}">${icon('eye', '#2B1D12')}${viewLabel(p)}</button>` + attack + `</div>`,
-        `<p class="muted">${note}</p>`,
+        note ? `<p class="note">${note}</p>` : '',
       );
-    } else if (!p.treasure) {
-      out.push(`<p class="muted">Ein Kundschafter braucht ${SCOUT.cost.food} Nahrung Proviant.</p>`);
     }
     this.body.innerHTML = out.join('');
+  }
+
+  /** Wildpferde: Wie viele es gibt, ob sie scheu sind, und der Knopf zum Fangen */
+  private herdHtml(p: PlaceDef, lead: (facts: string[], more: string) => string): string {
+    const g = this.game;
+    const s = g.state;
+    const now = g.now();
+    const n = isHerd(p) ? p.herd : 0;
+    const facts = [
+      `<span>Herde</span><b>${icon('horse', '#5C4632', undefined, 14)} ${n} Wildpferde</b>`,
+      `<span>Reise</span><b>${formatDuration(g.catchTripMs(p.id) / 1000)} hin und zurück</b>`,
+      `<span>Dein Stall</span><b>${g.stall()?.done ? `${s.horses.length} von ${g.stallCapacity()} Pferden` : 'noch keiner'}</b>`,
+      `<span>Proviant</span><b>${HORSES.catchCost.food ?? 0} Nahrung</b>`,
+    ];
+    const more = `<p>Deine Pferdeknechte fangen so viele Pferde, wie die Herde hat und im Stall Platz ist. Danach ist die Herde ${formatDuration(HORSES.shyMs / 1000)} scheu.</p>`;
+    const out = [lead(facts, more)];
+    const trip = s.map.catch;
+    if (trip?.place === p.id) {
+      const phase = g.catchPhase(now);
+      const what = phase === 'out' ? 'sind unterwegs hierher' : phase === 'look' ? 'fangen gerade Pferde' : 'bringen die Pferde heim';
+      const total = g.catchTripMs(p.id);
+      const left = g.catchRemainingMs(now);
+      out.push(`<div class="stat">${icon('horse', '#5C4632')} Deine Pferdeknechte ${what} · noch ${formatClock(left)}</div><div class="pbar"><i style="width:${Math.round((total ? 1 - left / total : 0) * 100)}%"></i></div>`);
+    }
+    const shy = g.shyUntil(p.id, now);
+    if (shy) out.push(`<div class="stat">Die Herde ist scheu · noch ${formatClock(shy - now)}</div>`);
+    const bl = g.catchBlocker(p.id);
+    out.push(
+      bl
+        ? `<button type="button" class="btn" disabled title="${bl.long}">${icon('horse', '#D9C8A6')}${bl.short}</button>`
+        : `<button type="button" class="btn gold" id="placeCatch">${icon('horse', '#2B1D12')}Pferde fangen</button>`,
+    );
+    if (bl && (bl.short === 'Braucht einen Stall' || bl.short === 'Stall voll' || bl.short === 'Stall wird gebaut')) out.push(`<p class="note">${bl.long}</p>`);
+    return out.join('');
   }
 }

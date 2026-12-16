@@ -165,6 +165,8 @@ export interface ModelInfo {
   dummies?: Object3D[];
   /** Fahne, die im Wind flattert */
   flag?: Object3D;
+  /** Stall: Koppel, auf der die Pferde ohne Reiter stehen */
+  paddock?: Group;
 }
 
 /** Punkt am oberen Ende eines Schornsteins */
@@ -794,7 +796,55 @@ const MAKERS: Partial<Record<BuildingType, Maker>> = {
     if (level >= 2) g.add(pennant(level, 0.82, -0.82));
     return g;
   },
+  stall(info, level) {
+    const g = new Group();
+    // Boden: hinten fester Lehm, vorne die Koppel mit Gras
+    g.add(part(box(1.86, 0.04, 0.8), '#A08A6A', 0, 0.02, -0.52));
+    const grass = part(box(1.86, 0.03, 1.04), '#8DB256', 0, 0.015, 0.4);
+    grass.castShadow = false;
+    g.add(grass);
+    // Stallgebäude an der Rückseite: Holzwände, offene Boxen nach vorne, Satteldach
+    g.add(part(box(1.5, 0.42, 0.06), '#8B5E3C', 0, 0.21, -0.86));
+    for (const x of [-0.75, -0.25, 0.25, 0.75]) g.add(part(box(0.06, 0.42, 0.56), '#7A5233', x, 0.21, -0.6));
+    g.add(part(box(1.5, 0.06, 0.06), '#6B4A2F', 0, 0.42, -0.33));
+    const rf = part(roof(0.72, 0.3, 1.62), '#9C5B3A', 0, 0.44, -0.6);
+    rf.rotation.y = Math.PI / 2;
+    g.add(rf);
+    // Heu in den Boxen und ein Heuballen davor
+    for (const x of [-0.5, 0, 0.5]) g.add(part(box(0.3, 0.06, 0.2), '#D9B85B', x, 0.06, -0.74));
+    g.add(part(cyl(0.11, 0.11, 0.2, 8), '#D9B85B', -0.72, 0.11, -0.12).rotateZ(Math.PI / 2));
+    // Tränke
+    g.add(part(box(0.36, 0.1, 0.12), '#6B4A2F', 0.6, 0.06, -0.14));
+    g.add(part(box(0.32, 0.02, 0.08), '#5E8FBF', 0.6, 0.11, -0.14));
+    // Koppelzaun ringsum
+    const rail = '#8B5E3C';
+    for (const y of [0.12, 0.22]) {
+      g.add(part(box(1.8, 0.03, 0.03), rail, 0, y, 0.9));
+      for (const x of [-0.9, 0.9]) g.add(part(box(0.03, 0.03, 1.0), rail, x, y, 0.4));
+    }
+    for (const x of [-0.9, -0.45, 0.45, 0.9]) g.add(part(box(0.05, 0.27, 0.05), '#6B4A2F', x, 0.135, 0.9));
+    for (const z of [-0.1, 0.4]) for (const x of [-0.9, 0.9]) g.add(part(box(0.05, 0.27, 0.05), '#6B4A2F', x, 0.135, z));
+    const paddock = new Group();
+    g.add(paddock);
+    info.paddock = paddock;
+    if (level >= 2) {
+      // Größerer Stall: Sattelkammer an der Seite und ein Wimpel
+      g.add(part(box(0.3, 0.34, 0.4), '#D8C3A0', 0.98, 0.17, -0.62));
+      g.add(part(roof(0.46, 0.18, 0.44), '#9C5B3A', 0.98, 0.34, -0.62));
+      g.add(pennant(level, -0.84, -0.9));
+    }
+    return g;
+  },
 };
+
+/** Plätze der Pferde auf der Koppel des Stalls (Mitte des Stalls = 0, 0) */
+export const PADDOCK_SPOTS: [x: number, z: number, rot: number][] = [
+  [-0.5, 0.35, 0.6],
+  [0.15, 0.6, -0.9],
+  [0.55, 0.25, 2.4],
+  [-0.15, 0.05, -2.2],
+  [-0.6, 0.72, 1.6],
+];
 
 /** Platzhalter für Gebäude, die noch kein eigenes Modell haben */
 function makePlaceholder(type: BuildingType): Group {
@@ -811,7 +861,7 @@ export function makeBuilding(type: BuildingType, level = 1): { model: Group; inf
 }
 
 /** Höhe des Baugerüsts je Gebäude; beim Aufwerten etwas höher, weil das Gebäude wächst */
-const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0, kaserne: 1.15, uebungsplatz: 0.5, zunfthaus: 1.2, fischerhuette: 0.85 };
+const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0, kaserne: 1.15, uebungsplatz: 0.5, zunfthaus: 1.2, fischerhuette: 0.85, stall: 0.85 };
 const SCAFFOLD_UPGRADE_EXTRA: Partial<Record<BuildingType, number>> = { haus: 0.4, feld: 0.15 };
 const scaffoldMat = new LineBasicMaterial({ color: '#4A3524' });
 
@@ -1171,4 +1221,107 @@ export function aimArcher(m: ArcherModel, aim: number, pull: number, nocked: boo
   m.drawArm.rotation.z = -0.45 * aim;
   m.nock.visible = nocked;
   m.nock.position.y = BOW_R - 0.15 + 0.09 * pull;
+}
+
+/* ---------- Pferde und Reiter ---------- */
+
+/** Fellfarbe je Stufe: Wildpferd, Reitpferd, Schlachtross */
+const HORSE_COATS = ['#9A6E46', '#7A4A2A', '#3E2C22'];
+
+/** Teile eines Pferdes, die sich bewegen oder je nach Stufe zeigen */
+export interface HorseModel {
+  root: Group;
+  /** Beine, drehen sich an der Hüfte beim Laufen */
+  legs: Group[];
+  /** Hals mit Kopf, senkt sich beim Grasen */
+  neck: Group;
+  coat: MeshLambertMaterial;
+  /** Satteldecke (ab Reitpferd) */
+  blanket: Mesh;
+  /** Rote Schabracke und Stirnschutz (Schlachtross) */
+  barding: Group;
+}
+
+/** Ein Pferd mit Blick nach +z; Höhe des Rückens etwa 0.38 */
+export function makeHorse(level = 1): HorseModel {
+  const root = new Group();
+  const coat = new MeshLambertMaterial({ color: HORSE_COATS[0], flatShading: true });
+  const dark = '#2A1E16';
+  root.add(part(box(0.15, 0.15, 0.4), coat, 0, 0.3, 0));
+  const neck = new Group();
+  neck.position.set(0, 0.34, 0.16);
+  const n = part(box(0.08, 0.22, 0.1), coat, 0, 0.09, 0.03);
+  n.rotation.x = 0.55;
+  neck.add(n);
+  neck.add(part(box(0.075, 0.08, 0.17), coat, 0, 0.18, 0.12));
+  neck.add(part(box(0.025, 0.16, 0.06), dark, 0, 0.12, -0.01).rotateX(0.55));
+  neck.add(part(box(0.02, 0.04, 0.02), dark, 0.025, 0.24, 0.06), part(box(0.02, 0.04, 0.02), dark, -0.025, 0.24, 0.06));
+  root.add(neck);
+  const legs: Group[] = [];
+  for (const [x, z] of [[0.05, 0.15], [-0.05, 0.15], [0.05, -0.15], [-0.05, -0.15]]) {
+    const leg = new Group();
+    leg.position.set(x, 0.25, z);
+    leg.add(part(box(0.045, 0.23, 0.045), coat, 0, -0.115, 0));
+    leg.add(part(box(0.05, 0.03, 0.055), dark, 0, -0.235, 0.005));
+    root.add(leg);
+    legs.push(leg);
+  }
+  const tail = part(box(0.035, 0.2, 0.04), dark, 0, 0.24, -0.23);
+  tail.rotation.x = -0.35;
+  root.add(tail);
+  const blanket = part(box(0.17, 0.02, 0.15), '#3F6FB0', 0, 0.385, -0.02);
+  root.add(blanket);
+  const barding = new Group();
+  barding.add(part(box(0.165, 0.13, 0.42), '#8E2F2F', 0, 0.27, 0));
+  barding.add(part(box(0.168, 0.02, 0.43), '#E8C547', 0, 0.205, 0));
+  const chanfron = part(box(0.08, 0.06, 0.1), '#9AA0A6', 0, 0.2, 0.15);
+  neck.add(chanfron);
+  barding.userData.chanfron = chanfron;
+  root.add(barding);
+  const m = { root, legs, neck, coat, blanket, barding };
+  showHorseLevel(m, level);
+  return m;
+}
+
+/** Fell und Zaumzeug je Stufe */
+export function showHorseLevel(m: HorseModel, level: number): void {
+  m.coat.color.set(HORSE_COATS[Math.max(0, Math.min(HORSE_COATS.length - 1, level - 1))]);
+  m.blanket.visible = level >= 2;
+  m.barding.visible = level >= 3;
+  (m.barding.userData.chanfron as Object3D).visible = level >= 3;
+}
+
+/** Beine im Galopp (gait 0 = steht) */
+export function gallop(m: HorseModel, now: number, gait: number): void {
+  const t = now / 85;
+  m.legs.forEach((leg, i) => (leg.rotation.x = Math.sin(t + (i < 2 ? 0 : Math.PI) + (i % 2) * 0.6) * 0.6 * gait));
+}
+
+/** Reiter: ein Soldat auf seinem Pferd */
+export interface RiderModel extends SoldierModel {
+  horse: HorseModel;
+  /** Sitzt auf dem Pferd und wippt beim Reiten */
+  seat: Group;
+}
+
+/** Reiter: Soldat im blauen Waffenrock auf einem Pferd; Rang wie bei den Kriegern */
+export function makeRider(level = 1): RiderModel {
+  const root = new Group();
+  const horse = makeHorse(level);
+  root.add(horse.root);
+  const saddle = new Group();
+  saddle.position.set(0, 0.28, -0.03);
+  const seat = new Group();
+  saddle.add(seat);
+  const s = makeSoldier();
+  s.root.scale.setScalar(0.9);
+  // Blauer Waffenrock statt Rot
+  const tunic = mat('#2F4F7F');
+  s.body.traverse((o) => {
+    const mesh = o as Mesh;
+    if (mesh.isMesh && mesh.material === mat('#8E2F2F')) mesh.material = tunic;
+  });
+  seat.add(s.root);
+  root.add(saddle);
+  return { ...s, root, horse, seat };
 }

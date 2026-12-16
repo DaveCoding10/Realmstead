@@ -1,0 +1,127 @@
+/*
+ * Info-Knopf: Lange Erklärungen stehen nicht mehr in den Fenstern, sondern erst nach einem
+ * Tippen auf das kleine „i“. Dazu die Texte zu jedem Gebäude.
+ */
+import {
+  ARMY,
+  BAKERY,
+  FOOD,
+  GUILD,
+  HORSES,
+  HORSE_LEVELS,
+  JOB_RANKS,
+  PROMOTION,
+  TROOPS,
+  TROOP_ORDER,
+  WAGES,
+  WAGE_MINUTES,
+} from '../game/config';
+import type { BuildingType } from '../game/types';
+import { icon } from './icons';
+
+/** Merkt sich, welche Info-Texte gerade aufgeklappt sind */
+export class InfoTips {
+  private readonly open = new Set<string>();
+
+  /** Der kleine runde Knopf mit dem „i“ */
+  button(key: string, label: string): string {
+    const on = this.open.has(key);
+    return `<button type="button" class="ibtn${on ? ' on' : ''}" data-info="${key}" aria-expanded="${on}" aria-label="${label}" title="${label}">${icon('info', 'currentColor', undefined, 18)}</button>`;
+  }
+
+  /** Der Text zum Knopf; leer, solange er zugeklappt ist */
+  text(key: string, html: string): string {
+    return this.open.has(key) ? `<div class="more" role="note">${html}</div>` : '';
+  }
+
+  isOpen(key: string): boolean {
+    return this.open.has(key);
+  }
+
+  /** Tippen auf einen Info-Knopf klappt seinen Text auf oder zu; true, wenn es einer war */
+  handle(target: HTMLElement): boolean {
+    const k = target.closest<HTMLElement>('[data-info]')?.dataset.info;
+    if (!k) return false;
+    if (!this.open.delete(k)) this.open.add(k);
+    return true;
+  }
+
+  /** Alles zuklappen (beim Öffnen eines anderen Fensters) */
+  reset(): void {
+    this.open.clear();
+  }
+
+  /** Für den Schlüssel, an dem das Fenster erkennt, ob es neu zeichnen muss */
+  get key(): string {
+    return [...this.open].join('|');
+  }
+}
+
+const troopLine = () =>
+  TROOP_ORDER.map((k) => {
+    const t = TROOPS[k];
+    const from = t.minLevel > 1 ? ` (ab Kaserne Stufe ${t.minLevel})` : '';
+    return `<b>${t.name}${from}:</b> ${t.text}`;
+  }).join('<br>');
+
+/** Was ein Gebäude tut, ausführlich; steht hinter dem Info-Knopf */
+export function buildingInfo(type: BuildingType): string {
+  const lines = ((): string[] => {
+    switch (type) {
+      case 'haus':
+        return [
+          `Hier wohnen deine Bewohner. Sie arbeiten für dich und essen ${FOOD.perVillagerPerMin} Nahrung pro Minute.`,
+          `Fehlt Nahrung, ziehen sie fort. Sie kommen zurück, sobald ${FOOD.returnFood} Nahrung im Lager sind.`,
+        ];
+      case 'feld':
+        return ['Hier wächst Getreide. Ist es reif, tippe auf das Feld. Hast du Bauern, ernten sie von selbst.'];
+      case 'lager':
+        return ['Hier liegen Holz, Nahrung und Stein. Ist das Lager voll, geht nichts mehr hinein. Eine höhere Stufe schafft Platz.'];
+      case 'brunnen':
+        return ['Frisches Wasser: Alle Bewohner arbeiten schneller.'];
+      case 'saege':
+        return ['Jeder Hieb bringt mehr Holz. Hier arbeiten die Holzfäller, die du im Zunfthaus vergibst.'];
+      case 'muehle':
+        return ['Jede Ernte bringt mehr Nahrung. Hier arbeiten die Bauern, die du im Zunfthaus vergibst.'];
+      case 'steinbruch':
+        return ['Erst mit dem Steinbruch gibt es Stein: Tippe auf Felsen. Hier arbeiten die Steinhauer.'];
+      case 'fischerhuette':
+        return ['Fischer angeln am Wasser bei der Hütte. Jeder Fang bringt Nahrung.'];
+      case 'baeckerei':
+        return [
+          `Der Bäcker macht aus Getreide mehr Nahrung. Gebacken wird, sobald ${BAKERY.grain + BAKERY.reserve} Nahrung im Lager sind.`,
+          'Ist das Brot fertig, tippe auf die Bäckerei. Hast du einen Bäcker, holt er es von selbst.',
+        ];
+      case 'schmiede':
+        return ['Werkzeuge aus der Schmiede: Bewohner arbeiten und Baumeister bauen schneller.'];
+      case 'markt':
+        return [
+          'Tippe auf einen Preis, wähle die Menge mit den Pfeilen und bestätige. Gedrückt halten zählt schneller.',
+          'Ist das Lager voll, verkauft der Markt den Überschuss von selbst.',
+        ];
+      case 'zunfthaus':
+        return [
+          `Hier gibst du Helfern einen Beruf. Wer einen hat, arbeitet von selbst und macht nach jeder Arbeit eine Pause. Mindestens ${GUILD.minHelpers} Bewohner bleiben Helfer, die machen, was du antippst.`,
+          `<b>Lohn:</b> Alle ${WAGE_MINUTES} Minuten bekommt ein ${JOB_RANKS[0].name} ${WAGES.gold[0]} Gold, ein ${JOB_RANKS[1].name} ${WAGES.gold[1]} und ein ${JOB_RANKS[2].name} ${WAGES.gold[2]} Gold. Fehlt das Gold, wird nicht gearbeitet.`,
+          `<b>Aufsteigen:</b> Mit jeder Arbeit lernt man dazu. Ist genug gelernt, erscheint ein goldener Pfeil: Für ${PROMOTION.job[0]} Gold wird ein ${JOB_RANKS[0].name} ${JOB_RANKS[1].name}, für ${PROMOTION.job[1]} Gold ein ${JOB_RANKS[1].name} ${JOB_RANKS[2].name}. Die Arbeit geht dann schneller, der Lohn steigt.`,
+        ];
+      case 'kaserne':
+        return [
+          `Hier bildest du Helfer zu Soldaten aus. Soldaten essen mit, arbeiten aber nicht. Mindestens ${ARMY.minWorkers} Bewohner arbeiten immer weiter.`,
+          `<b>Befördern:</b> Auf dem Übungsplatz üben Soldaten von selbst. Ist genug geübt, erscheint ein goldener Pfeil: Für ${PROMOTION.troop[0]} und später ${PROMOTION.troop[1]} Gold steigt ein Soldat im Rang auf und kämpft besser.`,
+          troopLine(),
+          'Auf der Weltkarte greifst du mit deinen Soldaten fremde Orte an. Wer im Kampf fällt, kommt nicht zurück.',
+        ];
+      case 'uebungsplatz':
+        return ['Soldaten üben hier von selbst. Nach genug Übungen kannst du sie in der Kaserne gegen Gold befördern. Hungrige Soldaten üben nicht.'];
+      case 'stall': {
+        const [, reit, ross] = HORSE_LEVELS;
+        return [
+          `Hier wohnen deine Pferde. Wildpferde fängst du auf der Weltkarte. Jedes Pferd frisst ${HORSES.food} Nahrung pro Minute. Fehlt Nahrung, laufen Pferde davon.`,
+          `Jeder Reiter braucht ein Pferd. Ein besseres Pferd macht ihn stärker und schneller: ${reit.name} für ${reit.gold} Gold, ${ross.name} für ${ross.gold} Gold (ab Stall Stufe ${ross.stall}).`,
+        ];
+      }
+    }
+  })();
+  return lines.map((l) => `<p>${l}</p>`).join('');
+}
