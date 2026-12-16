@@ -2,7 +2,7 @@
  * Dorf-Übersicht: alle Bewohner, Soldaten und Pferde auf einen Blick. Wer aufsteigen kann,
  * steht ganz oben und lässt sich gleich hier befördern. „Zeigen“ führt zur Figur im Dorf.
  */
-import { HORSE_LEVELS, JOBS, JOB_ORDER, JOB_RANKS, TROOPS, VILLAGE_NAME, promoteGold, rankName, titleFor, type TroopKind } from '../game/config';
+import { HORSE_LEVELS, JOBS, JOB_ORDER, JOB_RANKS, TROOPS, VILLAGE_NAME, WEAPONS, promoteGold, rankName, titleFor, type TroopKind } from '../game/config';
 import type { Game } from '../game/game';
 import type { HorseData, PersonData, SoldierData } from '../game/types';
 import { byId, morph } from './dom';
@@ -170,7 +170,8 @@ export class Overview {
     const v = g.soldiers.find((w) => w.soldier === sol.id);
     const fight = g.inBattle(sol.id);
     const doing = fight ? 'im Kampf' : v ? (g.figureInfo(v.id)?.doing ?? '') : 'in der Kaserne';
-    const sub = [kind, sol.name ? rank : '', horse ? `auf ${horse.name}` : '', doing].filter(Boolean).join(' · ');
+    const weapon = sol.weapon ? `mit ${WEAPONS[sol.kind].single}` : '';
+    const sub = [kind, sol.name ? rank : '', weapon, horse ? `auf ${horse.name}` : '', doing].filter(Boolean).join(' · ');
     const bar = TROOPS[sol.kind].ranks[sol.rank + 1] ? miniBar(g.drillProgress(sol)) : '';
     const end = fight ? '' : this.showBtn(name, v?.id);
     return `<li${fight ? ' class="off"' : ''}>${ic}<span class="rn"><b>${name}</b><small>${sub}</small>${bar}</span>${end}</li>`;

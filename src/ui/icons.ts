@@ -6,6 +6,14 @@ const PATHS = {
   food: '<path d="M12 21V9"/><path d="M12 13c-3 0-5-2-5-5 3 0 5 2 5 5z"/><path d="M12 13c3 0 5-2 5-5-3 0-5 2-5 5z"/><path d="M12 8c-1.5-1-2-3-1-5 1.5 1 2 3 1 5z"/>',
   stone: '<path d="M4 18l3-9 6-4 7 6-2 7z"/>',
   gold: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/>',
+  // Eisenbarren mit Oberseite
+  iron: '<path d="M3 18h18l-3-7H6z"/><path d="M6 11l2-4h8l2 4"/>',
+  // Kohlebrocken mit Bruchkante
+  coal: '<path d="M5 18l-2-5 4-5 5 1 4-3 5 5-2 6-7 2z"/><path d="M9 13l3 1 2-3"/>',
+  // Spitzhacke
+  pick: '<path d="M3 9c5-5 13-5 18 0"/><path d="M12 6.5V21"/>',
+  // Amboss
+  anvil: '<path d="M3 8h15c0 3-2 5-5 5h-1v3h3v3H7v-3h3v-3H8c-3 0-5-2-5-5z"/><path d="M18 8l3-2"/>',
   people: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-7 8-7s8 3 8 7"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   check: '<path d="M5 12l5 5 9-10"/>',
@@ -58,6 +66,10 @@ export function buildingIcon(type: BuildingType): string {
   if (type === 'schmiede') {
     // Amboss mit Funken
     return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M4 11h17c0 3-2 5-5 5h-1v3h3v4H9v-4h3v-3H9c-3 0-5-2-5-5z" fill="#6E6E76" stroke="#3B3B40" stroke-width="1.5" stroke-linejoin="round"/><path d="M20 4l-1 3M24 6l-3 2M16 5l1 2" stroke="#F0A23B" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  }
+  if (type === 'mine') {
+    // Stolleneingang mit Holzrahmen im Fels, davor ein Erzwagen
+    return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M1 25L4 8l6-5 8 1 6 5 3 16z" fill="#8E897F" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 25V13h12v12z" fill="#1E1A17"/><path d="M8 25V12M20 25V12M6.5 12h15" stroke="#7A5532" stroke-width="2.4" stroke-linecap="round"/><path d="M12 25l1-5h7l1 5z" fill="#5B5B62" stroke="#2F2F33" stroke-width="1.2" stroke-linejoin="round"/><circle cx="15" cy="19.5" r="1.3" fill="#B87A4A"/><circle cx="18" cy="19.5" r="1.3" fill="#2B2B2E"/><circle cx="14" cy="25" r="1.3" fill="#3B3B40"/><circle cx="19" cy="25" r="1.3" fill="#3B3B40"/></svg>';
   }
   if (type === 'steinbruch') {
     // Steinbrocken

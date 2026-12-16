@@ -33,6 +33,8 @@ von oben auf das Dorf.
     (eine Arbeit dauert 7 Sekunden) und fängt Wildpferde auf der Weltkarte.
   - **Kundschafter** (Späherturm, 1 Platz): erkundet die Weltkarte, aber nur, wenn du ihn
     losschickst. Er geht nie von selbst los; zu Hause wartet er auf die nächste Reise.
+  - **Bergmann / Bergfrau** (Mine, ab Level 12): geht in den Stollen und holt Eisen und Kohle.
+  - **Schmied / Schmiedin** (Schmiede, ab Level 12, 1 Platz, Stufe 2: 2): schmiedet bestellte Waffen.
 
   Jede Arbeitsstätte hat 2 Plätze (Stufe 2: 3). Leute mit Beruf arbeiten von selbst, ganz
   gemächlich: Nach jeder Arbeit machen sie eine Pause (Lehrling 20 Sekunden). Ist das Lager
@@ -133,6 +135,26 @@ von oben auf das Dorf.
   Kundschafter. Auf Stufe 2 (200 Holz, 140 Stein, 30 Gold) bekommt der Turm einen Steinsockel,
   und der Kundschafter sieht am Ziel 1 Feld weiter. Solange er unterwegs ist, lässt sich der
   Turm nicht abreißen. Dazu gibt es die Aufgabe „Baue einen Späherturm“.
+- **Bergwand und Mine** (ab Level 12, nur einmal, 300 Holz, 250 Stein, 80 Gold): Am oberen Rand
+  des Dorfes steht eine Bergwand mit Felsen, Tannen und einem Wasserfall dort, wo der Fluss
+  herunterkommt. Die Mine steht nur in der obersten Reihe direkt an der Wand (und wie alle Gebäude
+  an einem Weg); drehen lässt sie sich nicht, ihr Stollen führt immer in den Berg. Beim Bauen
+  leuchten die freien Felder der obersten Reihe, und die Kamera schaut dorthin. **Bergleute**
+  (Filzhut mit Grubenlampe, Spitzhacke) gehen von selbst in den Stollen, verschwinden darin und
+  kommen nach 12 Sekunden mit 2 Erz wieder (Stufe 2: 3). Sie holen das knappere Erz, so dass
+  etwa doppelt so viel Eisen wie Kohle im Lager liegt. **Eisen** und **Kohle** liegen im Lager
+  (gleiche Obergrenze wie Holz) und stehen in der Kopfleiste, sobald es eine Mine gibt. Der Markt
+  handelt sie nicht. Mine Stufe 2 ab Level 13 (400 Holz, 350 Stein, 120 Gold, 40 Eisen).
+- **Waffen schmieden** (ab Level 12): Im Fenster der Schmiede bestellt man Waffen:
+  **Eisenschwert** für Krieger (4 Eisen, 2 Kohle), **Eisenpfeile** für Bogenschützen (3 Eisen,
+  2 Kohle, 10 Holz) und **Eisenlanze** für Reiter (5 Eisen, 2 Kohle, 10 Holz). Bezahlt wird
+  sofort, höchstens 5 Bestellungen warten. Ein **Schmied** (Lederschürze, Hammer, Funken am
+  Amboss) schmiedet eine Waffe in 30 Sekunden. Die fertige Waffe bekommt der Soldat dieser Art
+  ohne Eisenwaffe mit dem höchsten Rang: +1 Kampfkraft und 35 % mehr Schaden im Kampf. Man sieht
+  sie an der Figur (helle Klinge mit goldenem Griff, helle Pfeilspitzen, helle Lanzenspitze). Gibt
+  es keinen solchen Soldaten, kommt die Waffe ins **Waffenlager**, und der nächste neue Soldat
+  nimmt sie mit. Wird ein Soldat entlassen, kommt seine Waffe zurück ins Waffenlager. Bestellungen,
+  die noch niemand angefangen hat, lassen sich abbestellen; man bekommt alles zurück.
 - **Dorf-Übersicht:** Tippe oben auf die Zahl der Bewohner (oder im Menü auf „Dorf-Übersicht“).
   Das Fenster zeigt alle Bewohner mit Beruf, Stufe und was sie gerade tun, dazu alle Soldaten und
   Pferde. Wer aufsteigen kann, steht ganz oben unter „Bereit zum Aufstieg“ und lässt sich gleich
@@ -244,7 +266,7 @@ von oben auf das Dorf.
   die Taste R) dreht ein Gebäude um eine Vierteldrehung. Die Tür zeigt dann in eine andere
   Richtung, und die Bewohner stehen vor der neuen Tür.
 - **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
-- **Level und Aufgaben:** 70 Aufgaben führen bis Level 10 und weiter über die Weltkarte. Erfahrung gibt es vor allem für
+- **Level und Aufgaben:** 77 Aufgaben führen bis Level 12 und weiter zur Mine und zu den Waffen (Level 13 ab 8200 EP). Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
 
 Ziel ist eine App für iPhone (und Android). Bis dahin läuft das Spiel im Browser.
@@ -391,7 +413,9 @@ der Lohn reicht). Pferde stehen in `state.horses`, die Reise der Pferdeknechte i
 scheue Herden in `map.shy`. Seit Version 0.0.16 wird die Stufe im Beruf (`people[].ranks`) und
 der Rang der Soldaten (`army[].rank`) gespeichert, weil man beides mit Gold kauft. Ältere Stände
 (ohne `promo: 1`) bekommen beim Laden die Stufe und den Rang, die sie nach ihrer Erfahrung schon
-hatten.
+hatten. Seit Version 0.0.18 gibt es `res.iron` und `res.coal`, die Bestellungen der Schmiede
+(`state.forge`), das Waffenlager (`state.armory`) und die Eisenwaffe eines Soldaten
+(`army[].weapon`). Ältere Stände bekommen leere Werte dazu.
 
 Gespeichert wird nur die Nummer der aktuellen Aufgabe. Wer neue Aufgaben mitten in die Liste
 einfügt, trägt sie in `QUEST_INSERTS` (`config.ts`) ein, damit alte Spielstände weiter auf die
@@ -417,6 +441,9 @@ richtige Aufgabe zeigen.
 - [x] Lohn in Gold für Berufe, Erfahrung für Siege, Zäune
 - [x] Baumenü mit Reitern, Aufgaben-Hinweis, roten Kosten und „Zeigen“ für vorhandene Gebäude
 - [x] Stall, Wildpferde fangen, Reiter; Aufstieg und Beförderung gegen Gold; Info-Knopf; Zäune verschieben
+- [x] Späherturm und Kundschafter mit Pferd, Zäune antippen, Dorf-Übersicht
+- [x] Bergwand und Mine, Eisen und Kohle, Bergleute und Schmiede, Eisenwaffen für Soldaten
+- [ ] Weitere Erze tief im Berg (zum Beispiel Silber und Gold)
 - [ ] Befehle im Kampf und weitere Truppenarten
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen
 - [ ] Tag und Nacht, Geräusche und Musik

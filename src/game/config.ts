@@ -4,7 +4,7 @@
  * ohne den Rest des Codes anzufassen.
  */
 import { formatDuration } from './format';
-import type { BuildingType, Cost, GameState, ResKey, Resources, TradeKey } from './types';
+import type { BuildingType, Cost, GameState, OreKey, ResKey, Resources, TradeKey } from './types';
 
 /** Größe der Karte in Feldern (quadratisch) */
 export const MAP_SIZE = 28;
@@ -15,7 +15,7 @@ export const SAVE_KEY = 'realmstead-save-v1';
 export const LEGACY_SAVE_KEY = 'eichenau-prototyp-v1';
 export const VILLAGE_NAME = 'Eichenau';
 
-export const START_RESOURCES: Resources = { wood: 30, food: 20, stone: 0, gold: 0 };
+export const START_RESOURCES: Resources = { wood: 30, food: 20, stone: 0, gold: 0, iron: 0, coal: 0 };
 
 export const START_LAYOUT: {
   buildings: { type: BuildingType; x: number; z: number; ripeInSec?: number }[];
@@ -31,7 +31,7 @@ export const START_LAYOUT: {
 };
 
 /** Erfahrung, ab der ein Level erreicht ist (Index 1 = Level 2, Index 2 = Level 3 …) */
-export const XP_LEVELS = [0, 60, 170, 350, 600, 950, 1400, 2000, 2800, 3800, 5000];
+export const XP_LEVELS = [0, 60, 170, 350, 600, 950, 1400, 2000, 2800, 3800, 5000, 6500, 8200];
 
 /** Zeiten in Millisekunden, Laufgeschwindigkeit in Feldern pro Sekunde */
 export const TIMING = {
@@ -213,8 +213,8 @@ export const rankName = (kind: TroopKind, rank: number): RankDef => TROOPS[kind]
 /* ---------- Berufe ---------- */
 
 /** Berufe: Wer einen hat, arbeitet von selbst. Vergeben werden sie im Zunfthaus. */
-export type JobKind = 'holzfaeller' | 'bauer' | 'steinhauer' | 'fischer' | 'baecker' | 'pferdeknecht' | 'kundschafter';
-export const JOB_ORDER: JobKind[] = ['holzfaeller', 'bauer', 'steinhauer', 'fischer', 'baecker', 'pferdeknecht', 'kundschafter'];
+export type JobKind = 'holzfaeller' | 'bauer' | 'steinhauer' | 'fischer' | 'baecker' | 'pferdeknecht' | 'kundschafter' | 'bergmann' | 'schmied';
+export const JOB_ORDER: JobKind[] = ['holzfaeller', 'bauer', 'steinhauer', 'fischer', 'baecker', 'bergmann', 'schmied', 'pferdeknecht', 'kundschafter'];
 
 export interface JobDef {
   name: string;
@@ -233,6 +233,8 @@ export interface JobDef {
   exp: number;
   /** Wie eine Arbeit heißt, wenn es nicht „Arbeit“ ist (Einzahl, Mehrzahl) */
   unit?: [string, string];
+  /** Den Beruf gibt es erst ab diesem Level (sonst ab der Arbeitsstätte) */
+  level?: number;
 }
 
 export const JOBS: Record<JobKind, JobDef> = {
@@ -270,6 +272,16 @@ export const JOBS: Record<JobKind, JobDef> = {
     name: 'Kundschafter', female: 'Kundschafterin', plural: 'Kundschafter', work: 'spaeherturm', slots: [1, 1], exp: 10, unit: ['Reise', 'Reisen'],
     at: { in: 'im Späherturm', a: 'einen Späherturm', the: 'den Späherturm' },
     text: 'Erkundet die Weltkarte, wenn du ihn losschickst. Mit einem freien Pferd aus dem Stall reitet er und ist schneller.',
+  },
+  bergmann: {
+    name: 'Bergmann', female: 'Bergfrau', plural: 'Bergleute', work: 'mine', slots: [2, 3], exp: 1,
+    at: { in: 'in der Mine', a: 'eine Mine', the: 'die Mine' },
+    text: 'Holt von selbst Eisen und Kohle aus dem Stollen der Mine.',
+  },
+  schmied: {
+    name: 'Schmied', female: 'Schmiedin', plural: 'Schmiede', work: 'schmiede', slots: [1, 2], exp: 3, unit: ['Waffe', 'Waffen'], level: 12,
+    at: { in: 'in der Schmiede', a: 'eine Schmiede', the: 'die Schmiede' },
+    text: 'Schmiedet aus Eisen und Kohle die Waffen, die du in der Schmiede bestellst.',
   },
 };
 
@@ -374,6 +386,66 @@ export const FISHING = {
   /** So weit (in Feldern) von der Hütte entfernt angeln sie höchstens */
   reach: 6,
 };
+
+/**
+ * Mine an der Bergwand: Bergleute gehen in den Stollen und holen Eisen und Kohle.
+ * Sie holen von selbst das Erz, das gerade knapper ist: Auf 2 Eisen kommt etwa 1 Kohle.
+ */
+export const MINE = {
+  /** So lange ist ein Bergmann im Stollen (Lehrling, ohne Brunnen und Werkzeug) */
+  digMs: 12000,
+  /** Erz je Gang in den Stollen, nach Stufe der Mine */
+  ore: [2, 3],
+  /** So viel Eisen soll auf 1 Kohle kommen (Waffen brauchen mehr Eisen als Kohle) */
+  ironPerCoal: 2,
+  /** Erfahrung für den Spieler je Gang */
+  xpDig: 2,
+};
+
+/** Die Schmiede schmiedet bestellte Waffen; arbeiten kann nur ein Schmied (Beruf) */
+export const FORGE = {
+  /** So lange schmiedet ein Schmied an einer Waffe (Lehrling, ohne Brunnen und Werkzeug) */
+  forgeMs: 30000,
+  /** So viele Waffen lassen sich höchstens zugleich bestellen */
+  queue: 5,
+  /** Erfahrung für den Spieler je fertiger Waffe */
+  xp: 6,
+};
+
+/** Eine Eisenwaffe für eine Truppenart */
+export interface WeaponDef {
+  /** Kurzer Name für Knöpfe */
+  name: string;
+  /** Nach einer Zahl: „1 Eisenschwert“, „1 Köcher Eisenpfeile“ */
+  single: string;
+  /** Nach einer Zahl über 1: „3 Eisenschwerter“ */
+  plural: string;
+  /** Mit Artikel im Akkusativ: „schmiedet eine Eisenlanze“ */
+  a: string;
+  cost: Cost;
+  /** So viel Kampfkraft gibt sie ihrem Soldaten dazu */
+  power: number;
+  /** Faktor auf den Schaden im Kampf */
+  dmg: number;
+  text: string;
+}
+/** Eisenwaffen aus der Schmiede: Jeder Soldat kann eine tragen, passend zu seiner Truppenart */
+export const WEAPONS: Record<TroopKind, WeaponDef> = {
+  krieger: {
+    name: 'Eisenschwert', single: 'Eisenschwert', plural: 'Eisenschwerter', a: 'ein Eisenschwert',
+    cost: { iron: 4, coal: 2 }, power: 1, dmg: 1.35, text: 'für Krieger',
+  },
+  bogner: {
+    name: 'Eisenpfeile', single: 'Köcher Eisenpfeile', plural: 'Köcher Eisenpfeile', a: 'einen Köcher Eisenpfeile',
+    cost: { iron: 3, coal: 2, wood: 10 }, power: 1, dmg: 1.35, text: 'für Bogenschützen',
+  },
+  reiter: {
+    name: 'Eisenlanze', single: 'Eisenlanze', plural: 'Eisenlanzen', a: 'eine Eisenlanze',
+    cost: { iron: 5, coal: 2, wood: 10 }, power: 1, dmg: 1.35, text: 'für Reiter',
+  },
+};
+/** „1 Eisenschwert“, „3 Eisenschwerter“, „2 Köcher Eisenpfeile“ */
+export const weaponCount = (k: TroopKind, n: number): string => `${n} ${n === 1 ? WEAPONS[k].single : WEAPONS[k].plural}`;
 
 /** Zunfthaus und Berufe */
 export const GUILD = {
@@ -823,7 +895,7 @@ export const EFFECTS = {
   houseVillagers: [2, 3, 4],
   /** Faktor auf die Wachstumszeit eines Feldes */
   fieldGrow: [1, 0.75, 0.55],
-  /** Platz für Holz, Nahrung und Stein */
+  /** Platz für Holz, Nahrung und Stein (Eisen und Kohle bekommen ebenso viel) */
   storage: [150, 300, 500, 800, 1200],
   /** Sägewerk: Faktor auf Holz pro Hieb */
   sawWood: [1.6, 2],
@@ -904,7 +976,9 @@ export function nextLimitLevel(type: BuildingType, level: number): number | null
 /** Abreißen: Anteil der Kosten, den man zurückbekommt (eine Baustelle gibt alles zurück) */
 export const DEMOLISH = { refund: 0.5 };
 
-export const RES_NAMES: Record<ResKey, string> = { wood: 'Holz', food: 'Nahrung', stone: 'Stein', gold: 'Gold' };
+export const RES_NAMES: Record<ResKey, string> = { wood: 'Holz', food: 'Nahrung', stone: 'Stein', gold: 'Gold', iron: 'Eisen', coal: 'Kohle' };
+/** Erze aus der Mine, in dieser Reihenfolge */
+export const ORE_KEYS: OreKey[] = ['iron', 'coal'];
 
 export interface UpgradeDef {
   cost: Cost;
@@ -941,6 +1015,8 @@ export interface BuildingDef {
   requires?: BuildingType;
   /** Muss mit einer Seite direkt am Wasser stehen (Fischerhütte) */
   shore?: boolean;
+  /** Steht mit der Rückseite direkt an der Bergwand am oberen Kartenrand und lässt sich nicht drehen (Mine) */
+  cliff?: boolean;
   comingSoon?: boolean;
 }
 
@@ -1035,10 +1111,15 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     plural: 'Spähertürme',
     upgrades: [{ cost: { wood: 200, stone: 140, gold: 30 }, time: 6 * MIN, level: 10, xp: 50 }],
   },
+  mine: {
+    name: 'Mine', w: 2, h: 2, cost: { wood: 300, stone: 250, gold: 80 }, time: 8 * MIN, level: 12, xp: 70, labelHeight: 1.35, maxCount: 1, cliff: true,
+    plural: 'Minen',
+    upgrades: [{ cost: { wood: 400, stone: 350, gold: 120, iron: 40 }, time: 15 * MIN, level: 13, xp: 90 }],
+  },
 };
 
 /** Reihenfolge im Baumenü */
-export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'zunfthaus', 'fischerhuette', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz', 'stall', 'spaeherturm'];
+export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'mine', 'zunfthaus', 'fischerhuette', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz', 'stall', 'spaeherturm'];
 
 /** Ein Eintrag im Baumenü: ein Gebäude oder der Zaun */
 export type BuildEntry = BuildingType | 'zaun';
@@ -1055,8 +1136,8 @@ export interface BuildCategory {
 export const BUILD_CATEGORIES: BuildCategory[] = [
   { id: 'wohnen', name: 'Wohnen', text: 'Platz für deine Bewohner und alles, was das Dorf schöner macht.', entries: ['haus', 'brunnen', 'zaun'] },
   { id: 'nahrung', name: 'Nahrung', text: 'Felder, Mühle, Fischer und Bäcker machen dein Dorf satt.', entries: ['feld', 'muehle', 'fischerhuette', 'baeckerei'] },
-  { id: 'rohstoffe', name: 'Rohstoffe', text: 'Mehr Holz und Stein und ein Lager, in das alles hineinpasst.', entries: ['lager', 'saege', 'steinbruch'] },
-  { id: 'handwerk', name: 'Handwerk', text: 'Berufe, Handel mit Gold und bessere Werkzeuge.', entries: ['zunfthaus', 'markt', 'schmiede'] },
+  { id: 'rohstoffe', name: 'Rohstoffe', text: 'Mehr Holz und Stein, Eisen und Kohle aus dem Berg und ein Lager, in das alles hineinpasst.', entries: ['lager', 'saege', 'steinbruch', 'mine'] },
+  { id: 'handwerk', name: 'Handwerk', text: 'Berufe, Handel mit Gold, Werkzeuge und Waffen.', entries: ['zunfthaus', 'markt', 'schmiede'] },
   { id: 'militaer', name: 'Militär', text: 'Soldaten, Pferde und Kundschafter für die Weltkarte.', entries: ['kaserne', 'uebungsplatz', 'stall', 'spaeherturm'] },
 ];
 
@@ -1074,7 +1155,7 @@ export function effectText(type: BuildingType, level: number): string {
     case 'feld':
       return `Getreide wächst in ${formatDuration((TIMING.growMs * atLevel(EFFECTS.fieldGrow, level)) / 1000)}`;
     case 'lager':
-      return `Platz für je ${atLevel(EFFECTS.storage, level)} Holz, Nahrung und Stein`;
+      return `Platz für je ${atLevel(EFFECTS.storage, level)} Holz, Nahrung, Stein, Eisen und Kohle`;
     case 'brunnen':
       return `Bewohner arbeiten ${pct(atLevel(EFFECTS.wellWork, level))} % schneller`;
     case 'saege':
@@ -1096,7 +1177,9 @@ export function effectText(type: BuildingType, level: number): string {
     case 'baeckerei':
       return `Backt aus ${BAKERY.grain} Nahrung in ${formatDuration(atLevel(BAKERY.bakeMs, level) / 1000)} Brot für ${atLevel(BAKERY.bread, level)} Nahrung`;
     case 'schmiede':
-      return `Werkzeuge: Bewohner arbeiten und Baumeister bauen ${pct(atLevel(EFFECTS.smithTools, level))} % schneller`;
+      return `Werkzeuge: Bewohner arbeiten und Baumeister bauen ${pct(atLevel(EFFECTS.smithTools, level))} % schneller · ${atLevel(JOBS.schmied.slots, level) === 1 ? 'Platz für 1 Schmied, der Waffen schmiedet' : `Platz für ${atLevel(JOBS.schmied.slots, level)} Schmiede, die Waffen schmieden`}`;
+    case 'mine':
+      return `Platz für ${atLevel(JOBS.bergmann.slots, level)} Bergleute · ${atLevel(MINE.ore, level)} Eisen oder Kohle je Gang in den Stollen`;
     case 'kaserne':
       return `Platz für ${atLevel(ARMY.capacity, level)} Soldaten · Ausbildung dauert ${formatDuration(atLevel(ARMY.trainMs, level) / 1000)}`;
     case 'uebungsplatz':
@@ -1116,6 +1199,7 @@ export const EXTRA_UNLOCKS: Record<number, string[]> = {
   3: ['Zweiter Baumeister: 2 Bauten gleichzeitig'],
   7: ['Dritter Baumeister: 3 Bauten gleichzeitig'],
   10: ['Die Weltkarte: Schicke Kundschafter aus und entdecke fremde Völker'],
+  12: ['Eisen und Kohle: Die Mine steht oben an der Bergwand', 'Waffen: Ein Schmied schmiedet Eisenwaffen für deine Soldaten'],
 };
 
 /* ---------- Hilfen, um den Spielstand für Aufgaben auszuwerten ---------- */
@@ -1130,9 +1214,9 @@ export function bestLevel(s: GameState, type: BuildingType): number {
   return s.buildings.reduce((m, b) => (b.type === type && b.done ? Math.max(m, b.level) : m), 0);
 }
 
-/** Kampfkraft eines Soldaten: sein Rang, bei Reitern dazu die Stufe seines Pferdes */
-export function troopPowerOf(kind: TroopKind, rank: number, horse = 1): number {
-  const base = rankName(kind, rank).power;
+/** Kampfkraft eines Soldaten: sein Rang, bei Reitern dazu die Stufe seines Pferdes, dazu seine Eisenwaffe */
+export function troopPowerOf(kind: TroopKind, rank: number, horse = 1, weapon = false): number {
+  const base = rankName(kind, rank).power + (weapon ? WEAPONS[kind].power : 0);
   return kind === 'reiter' ? base + (HORSE_LEVELS[Math.max(0, Math.min(horse, HORSE_LEVELS.length) - 1)]?.power ?? 0) : base;
 }
 
@@ -1141,14 +1225,14 @@ export function horseLevelOf(s: GameState, soldier: number): number {
   return s.horses.find((h) => h.rider === soldier)?.level ?? 1;
 }
 
-/** Kampfkraft aller Soldaten zusammen (jeder Rang zählt anders, Reiter mit ihrem Pferd) */
+/** Kampfkraft aller Soldaten zusammen (jeder Rang zählt anders, Reiter mit ihrem Pferd, dazu Eisenwaffen) */
 export function armyPower(s: GameState): number {
-  return s.army.reduce((n, sol) => n + troopPowerOf(sol.kind, sol.rank, horseLevelOf(s, sol.id)), 0);
+  return s.army.reduce((n, sol) => n + troopPowerOf(sol.kind, sol.rank, horseLevelOf(s, sol.id), !!sol.weapon), 0);
 }
 
 /** Kampfkraft einer Gruppe von Soldaten mit Rang (zum Beispiel der aufgestellten) */
-export function troopPower(list: { kind?: TroopKind; rank: number; horse?: number }[]): number {
-  return list.reduce((n, t) => n + troopPowerOf(t.kind ?? 'krieger', t.rank, t.horse), 0);
+export function troopPower(list: { kind?: TroopKind; rank: number; horse?: number; weapon?: boolean }[]): number {
+  return list.reduce((n, t) => n + troopPowerOf(t.kind ?? 'krieger', t.rank, t.horse, !!t.weapon), 0);
 }
 
 /** Soldaten ab einem Rang */
@@ -1337,6 +1421,33 @@ export const QUESTS: QuestDef[] = [
   },
   { title: 'Bilde einen Reiter aus', tip: 'Tippe auf die Kaserne und dann auf „Reiter“. Er bekommt ein freies Pferd aus dem Stall.', goal: 1, xp: 60, progress: (s) => s.stats.riders },
   { title: 'Verbessere ein Pferd', tip: 'Tippe auf den Stall. Ein besseres Pferd macht seinen Reiter stärker und schneller.', goal: 1, xp: 50, progress: (s) => s.stats.horseUps },
+  // Version 0.0.18: Mine, Bergleute, Schmied und Eisenwaffen
+  reachLevel(11, 60, 'Kämpfe, Aufgaben und Bauten geben Erfahrung. Mit Level 12 kannst du oben an der Bergwand eine Mine bauen.'),
+  reachLevel(12, 80, 'Gewinne Kämpfe auf der Weltkarte und baue weiter. Mit Level 12 kannst du oben an der Bergwand eine Mine bauen.'),
+  {
+    title: 'Baue eine Mine',
+    tip: 'Die Mine steht oben an der Bergwand. Lege zuerst einen Weg bis an den oberen Rand deines Dorfes.',
+    goal: 1,
+    xp: 60,
+    progress: (s) => builtCount(s, 'mine'),
+    build: 'mine',
+  },
+  { title: 'Hole 20 Eisen aus dem Berg', tip: 'Mache im Zunfthaus Helfer zu Bergleuten. Sie holen von selbst Eisen und Kohle aus dem Stollen.', goal: 20, xp: 50, progress: (s) => s.stats.iron },
+  {
+    title: 'Lass eine Waffe schmieden',
+    tip: 'Mache im Zunfthaus einen Helfer zum Schmied. Tippe dann auf die Schmiede und bestelle ein Eisenschwert.',
+    goal: 1,
+    xp: 50,
+    progress: (s) => s.stats.forged,
+  },
+  {
+    title: 'Rüste 4 Soldaten mit Eisenwaffen aus',
+    tip: 'Jede fertige Waffe bekommt ein Soldat ohne Waffe. Mit Eisenwaffe kämpft er stärker, und deine Kampfkraft steigt.',
+    goal: 4,
+    xp: 80,
+    progress: (s) => s.army.filter((a) => a.weapon).length,
+  },
+  { title: 'Werte die Mine auf Stufe 2 auf', tip: 'Ab Level 13: Ein tieferer Stollen bringt mehr Erz je Gang und Platz für einen dritten Bergmann.', goal: 2, xp: 100, progress: (s) => bestLevel(s, 'mine') },
 ];
 
 /** Beste Siegchance (in Prozent) gegen einen entdeckten Ort */

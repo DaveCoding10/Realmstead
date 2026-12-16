@@ -9,6 +9,7 @@ import {
   BUILD_CATEGORIES,
   FENCE,
   FOOD,
+  FORGE,
   GUILD,
   HORSES,
   HORSE_LEVELS,
@@ -17,10 +18,12 @@ import {
   categoryOf,
   JOB_ORDER,
   JOB_RANKS,
+  ORE_KEYS,
   RES_NAMES,
   TRADE_GOODS,
   TROOPS,
   TROOP_ORDER,
+  WEAPONS,
   effectText,
   limitFor,
   maxLevelOf,
@@ -28,6 +31,7 @@ import {
   promoteGold,
   rankName,
   titleFor,
+  weaponCount,
   type BuildCategoryId,
   type BuildEntry,
   type JobKind,
@@ -387,6 +391,12 @@ export class InfoPanel {
         this.render();
       } else if (target.closest('#dismissBtn')) {
         this.dismiss();
+      } else if (target.closest('[data-order]')) {
+        this.game.orderWeapon(target.closest<HTMLElement>('[data-order]')?.dataset.order as TroopKind);
+        this.render();
+      } else if (target.closest('#cancelOrder')) {
+        this.game.cancelWeapon();
+        this.render();
       } else if (target.closest('[data-job]')) {
         this.game.assignJob(target.closest<HTMLElement>('[data-job]')?.dataset.job as JobKind);
         this.render();
@@ -697,7 +707,8 @@ export class InfoPanel {
     const rank = titleFor(rankName(sol.kind, sol.rank).name, sol.f);
     const name = sol.name ?? rank;
     const horse = g.horseOf(sol.id);
-    const sub = [sol.name ? rank : TROOPS[sol.kind].name, horse ? `auf ${horse.name}` : ''].filter(Boolean).join(' · ');
+    const weapon = sol.weapon ? `mit ${WEAPONS[sol.kind].single}` : '';
+    const sub = [sol.name ? rank : TROOPS[sol.kind].name, weapon, horse ? `auf ${horse.name}` : ''].filter(Boolean).join(' · ');
     const ready = g.soldierReady(sol);
     let end = '';
     if (g.inBattle(sol.id)) end = '<em class="tag">im Kampf</em>';
@@ -775,7 +786,8 @@ export class InfoPanel {
       const holders = g.jobHolders(k);
       const bl = g.jobBlocker(k);
       const tip = `job-${k}`;
-      const need = g.workplaceOf(k) ? '' : `<small class="why">${bl?.short ?? ''}</small>`;
+      const locked = !g.workplaceOf(k) || (def.level ?? 0) > s.level;
+      const need = locked ? `<small class="why">${bl?.short ?? ''}</small>` : '';
       return (
         `<div class="jrow">` +
         `<div class="jr-h"><i class="jd ${k}"></i><span class="jn"><b>${def.name}</b>${need}</span>` +
@@ -806,6 +818,76 @@ export class InfoPanel {
       `<div class="ppl">${holders.map((p) => this.personChip(p, k)).join('')}</div>` +
       (unpaid ? '<p class="note warn">Es fehlt Gold für den Lohn.</p>' : '')
     );
+  }
+
+  /** Schmiede: Waffen aus Eisen und Kohle bestellen; ein Schmied schmiedet sie der Reihe nach */
+  private forgeHtml(): string {
+    const g = this.game;
+    const b = g.getBuilding(this.id);
+    if (!b) return '';
+    const s = g.state;
+    const lvl = BUILDINGS.mine.level;
+    if (s.level < lvl) return `<p class="note">Ab Level ${lvl} schmiedet hier ein Schmied Waffen aus Eisen und Kohle.</p>`;
+    const now = g.now();
+    const armed = s.army.filter((a) => a.weapon).length;
+    const out: string[] = [
+      `<div class="sum">${kv('iron', s.res.iron, 'Eisen')}${kv('coal', s.res.coal, 'Kohle')}${s.army.length ? kv('sword', `${armed}/${s.army.length}`, 'mit Eisenwaffe') : ''}</div>`,
+    ];
+    // Wer am Amboss steht; der am weitesten ist, schmiedet die erste Bestellung
+    const active = g.forging(now).sort((a, c) => c.progress - a.progress);
+    active.forEach(({ v, progress }, i) => {
+      const k = s.forge[i];
+      const p = g.personOf(v);
+      if (!k || !v.task) return;
+      const left = g.workDurationMs(v.task, v) * (1 - progress);
+      out.push(`<div class="stat">${icon('anvil', INK)} ${p?.name ?? 'Der Schmied'} schmiedet ${WEAPONS[k].a} · noch ${formatClock(left)}</div>${progressBar(progress)}`);
+    });
+    if (s.forge.length) {
+      const counts = TROOP_ORDER.map((k) => [k, s.forge.filter((f) => f === k).length] as const).filter(([, n]) => n > 0);
+      const list = counts.map(([k, n]) => weaponCount(k, n)).join(', ');
+      out.push(
+        `<div class="sh"><b>Bestellt</b><small>${s.forge.length} von ${FORGE.queue}</small></div>` +
+          `<div class="orders"><span>${list}</span>` +
+          (g.openOrders() ? `<button type="button" class="btn quiet" id="cancelOrder">${icon('close', '#2B1D12', undefined, 16)}Abbestellen</button>` : '') +
+          `</div>`,
+      );
+    }
+    const buttons = TROOP_ORDER.map((k) => {
+      const w = WEAPONS[k];
+      const bl = g.orderBlocker(k);
+      const sub = bl && !bl.short.startsWith('Fehlt') ? `<small class="why">${bl.short}</small>` : `<span class="cost">${costIcons(s.res, w.cost)}</span>`;
+      return (
+        `<button type="button" class="tb" data-order="${k}" ${bl ? `disabled title="${bl.long}"` : ''} aria-label="${w.name} ${w.text} bestellen">` +
+        `${icon(TROOP_ICONS[k], 'currentColor', undefined, 22)}<b>${w.name}</b><small class="for">${w.text}</small>${sub}</button>`
+      );
+    }).join('');
+    const ms = g.workDurationMs({ type: 'forge', building: b.id });
+    out.push(`<div class="sh"><b>Waffen bestellen</b><small>${icon('clock', INK, 'Dauer', 14)}${formatDuration(ms / 1000)}</small></div><div class="tbs">${buttons}</div>`);
+    // Wer noch eine bekommt und was schon im Waffenlager liegt
+    const need = TROOP_ORDER.map((k) => [k, g.unarmed(k).length] as const)
+      .filter(([, n]) => n > 0)
+      .map(([k, n]) => `${n} ${n === 1 ? TROOPS[k].name : TROOPS[k].plural}`);
+    const stored = TROOP_ORDER.filter((k) => g.armoryCount(k) > 0).map((k) => weaponCount(k, g.armoryCount(k)));
+    const notes: string[] = [];
+    if (need.length) notes.push(`Noch ohne Eisenwaffe: ${need.join(', ')}.`);
+    else if (s.army.length) notes.push('Alle Soldaten haben eine Eisenwaffe.');
+    if (stored.length) notes.push(`Im Waffenlager: ${stored.join(', ')}. Neue Soldaten nehmen sie mit.`);
+    else if (!s.army.length) notes.push('Fertige Waffen kommen ins Waffenlager, bis du Soldaten ausbildest.');
+    if (notes.length) out.push(`<p class="note">${notes.join(' ')}</p>`);
+    return out.join('');
+  }
+
+  /** Mine: Eisen und Kohle im Lager, wer im Stollen ist und was als Nächstes kommt */
+  private mineHtml(): string {
+    const g = this.game;
+    const s = g.state;
+    const out = [
+      `<div class="sum">${ORE_KEYS.map((k) => kv(k, `${s.res[k]}/${g.capacity(k)}`, RES_NAMES[k], g.isFull(k) ? 'warn' : '')).join('')}${kv('pick', g.diggers().length, 'im Stollen')}</div>`,
+    ];
+    const next = g.nextOre();
+    if (!next) out.push('<p class="note warn">Das Lager ist voll: Die Bergleute warten. Lass in der Schmiede Waffen schmieden oder werte das Lager auf.</p>');
+    else if (g.jobHolders('bergmann').length) out.push(`<p class="note">Als Nächstes holen die Bergleute ${RES_NAMES[next]}.</p>`);
+    return out.join('');
   }
 
   /** Übungsplatz: wer gerade übt */
@@ -932,7 +1014,7 @@ export class InfoPanel {
     const d = BUILDINGS[b.type];
     const s = g.state;
     const sec = (ms: number) => Math.ceil(ms / 1000);
-    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), JSON.stringify(s.army), JSON.stringify(s.horses), b.training?.horse, s.map.catch?.start, g.catchPhase(now), sec(g.catchRemainingMs(now)), s.map.scout?.start, g.scoutPhase(now), sec(g.scoutRemainingMs(now)), g.villagers.length, g.leavers.length, this.armedRelease, this.tips.key, s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : '', JSON.stringify(s.people), g.learnFactor(), g.unpaidWorkers(now).length].join();
+    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), JSON.stringify(s.army), JSON.stringify(s.horses), b.training?.horse, s.map.catch?.start, g.catchPhase(now), sec(g.catchRemainingMs(now)), s.map.scout?.start, g.scoutPhase(now), sec(g.scoutRemainingMs(now)), g.villagers.length, g.leavers.length, this.armedRelease, this.tips.key, s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : '', JSON.stringify(s.people), g.learnFactor(), g.unpaidWorkers(now).length, s.res.iron, s.res.coal, s.forge.join('.'), JSON.stringify(s.armory), g.forging(now).map((f) => sec(g.workDurationMs(f.v.task!, f.v) * (1 - f.progress))).join('.'), g.forgingCount(), g.diggers().length].join();
     if (key === this.key) return;
     this.key = key;
 
@@ -984,8 +1066,12 @@ export class InfoPanel {
     if (b.type === 'uebungsplatz' && b.done) parts.push(this.yardHtml());
     if (b.type === 'stall' && b.done) parts.push(this.stallHtml());
     if (b.type === 'spaeherturm' && b.done) parts.push(this.towerHtml());
+    if (b.type === 'schmiede' && b.done) parts.push(this.forgeHtml());
+    if (b.type === 'mine' && b.done) parts.push(this.mineHtml());
     if (b.type === 'lager') {
-      parts.push(`<div class="sum">${(['wood', 'food', 'stone'] as ResKey[]).map((k) => kv(k, `${s.res[k]}/${g.capacity(k)}`, RES_NAMES[k])).join('')}</div>`);
+      // Eisen und Kohle erst, wenn es eine Mine gibt
+      const ore = g.mine() || s.res.iron > 0 || s.res.coal > 0 ? ORE_KEYS : [];
+      parts.push(`<div class="sum">${(['wood', 'food', 'stone', ...ore] as ResKey[]).map((k) => kv(k, `${s.res[k]}/${g.capacity(k)}`, RES_NAMES[k])).join('')}</div>`);
     }
 
     const next = g.nextUpgrade(b);
@@ -999,9 +1085,11 @@ export class InfoPanel {
     } else {
       parts.push(`<p class="muted">${d.upgrades.length ? 'Höchste Stufe erreicht.' : 'Dieses Gebäude lässt sich nicht aufwerten.'}</p>`);
     }
+    // Die Mine lehnt an der Bergwand: verschieben ja, drehen nein
     parts.push(
       `<div class="row2"><button type="button" class="btn" id="infoMove">${icon('move', '#2B1D12')}Verschieben</button>` +
-        `<button type="button" class="btn" id="rotBtn">${icon('rotate', '#2B1D12')}Drehen</button></div>`,
+        (d.cliff ? '' : `<button type="button" class="btn" id="rotBtn">${icon('rotate', '#2B1D12')}Drehen</button>`) +
+        `</div>`,
     );
     parts.push(this.demolishHtml());
     // Gleiche Knöpfe bleiben stehen: So geht kein Tippen verloren, und der Tastatur-Fokus bleibt

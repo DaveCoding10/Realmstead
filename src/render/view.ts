@@ -25,6 +25,7 @@ import {
 import { BUILDINGS, YIELD } from '../game/config';
 import type { Game } from '../game/game';
 import type { BuildingData, BuildingType, GameEvent, Villager } from '../game/types';
+import { mulberry32 } from '../game/rng';
 import { footprintCenter, tileCenter } from '../game/world';
 import {
   COLORS,
@@ -45,6 +46,7 @@ import {
   makeJetty,
   makeVillager,
   makeWaterTile,
+  makeCliff,
   ROD_TILT,
   mat,
   part,
@@ -183,6 +185,8 @@ export class GameView {
   private readonly chips: Chip[] = [];
   private readonly chipMat = mat(COLORS.chip);
   private readonly sparkMat = mat('#E8C547');
+  /** Funken vom Amboss: leuchten ohne Licht */
+  private readonly forgeSparkMat = new MeshBasicMaterial({ color: '#FFB347' });
   /** Pferde ohne Reiter auf der Koppel des Stalls */
   private paddock: HorseModel[] = [];
   private readonly tmp = new Vector3();
@@ -234,9 +238,14 @@ export class GameView {
     });
   }
 
-  /** Landschaft, die sich nie ändert: Wasser, Felsen, Bäume */
+  /** Landschaft, die sich nie ändert: Wasser, Felsen, Bäume und die Bergwand oben am Dorfrand */
   private buildStatic(): void {
     const { world } = this.game;
+    // Wo der Fluss oben ins Dorf kommt, stürzt er als Wasserfall von der Bergwand
+    const top: number[] = [];
+    for (let x = 0; x < world.size; x++) if (world.tiles[x][0].water) top.push(x);
+    const falls = top.length ? [(top[0] + top[top.length - 1] + 1) / 2 - world.size / 2] : [];
+    this.scene.add(makeCliff(-world.size / 2, falls, mulberry32(world.seed + 7)));
     for (let x = 0; x < world.size; x++) {
       for (let z = 0; z < world.size; z++) {
         if (!world.tiles[x][z].water) continue;
@@ -618,19 +627,19 @@ export class GameView {
     if (this.walkers.has(v.id)) return;
     if (v.role === 'soldier' && v.troop === 'reiter') {
       const rider = makeRider(v.horse ?? 1);
-      showRank(rider, v.rank ?? 0);
+      showRank(rider, v.rank ?? 0, v.weapon);
       this.dynamic.add(rider.root);
       this.walkers.set(v.id, { root: rider.root, body: rider.seat, arm: rider.arm, plank: null, lastPhase: 0, soldier: rider, rider });
     } else if (v.role === 'soldier' && v.troop === 'bogner') {
       const archer = makeArcher();
-      showArcherRank(archer, v.rank ?? 0);
+      showArcherRank(archer, v.rank ?? 0, v.weapon);
       const arrow = makeFlyingArrow();
       arrow.visible = false;
       this.dynamic.add(archer.root, arrow);
       this.walkers.set(v.id, { root: archer.root, body: archer.body, arm: archer.arm, plank: null, lastPhase: 0, archer, arrow });
     } else if (v.role === 'soldier') {
       const soldier = makeSoldier();
-      showRank(soldier, v.rank ?? 0);
+      showRank(soldier, v.rank ?? 0, v.weapon);
       this.dynamic.add(soldier.root);
       this.walkers.set(v.id, { root: soldier.root, body: soldier.body, arm: soldier.arm, plank: null, lastPhase: 0, soldier });
     } else if (v.role === 'builder') {
@@ -648,7 +657,8 @@ export class GameView {
     } else {
       const { root, body, arm } = makeVillager(v.id, { job: v.job, rank: v.jobRank, f: this.game.personOf(v)?.f });
       this.dynamic.add(root);
-      const chipMat = v.job === 'steinhauer' ? mat(COLORS.rock) : v.job === 'bauer' ? mat(COLORS.cropGold) : undefined;
+      // Späne beim Arbeiten: Steinsplitter, Körner oder (beim Schmied) Funken vom Amboss
+      const chipMat = v.job === 'steinhauer' ? mat(COLORS.rock) : v.job === 'bauer' ? mat(COLORS.cropGold) : v.job === 'schmied' ? this.forgeSparkMat : undefined;
       this.walkers.set(v.id, { root, body, arm, plank: null, lastPhase: 0, chipMat, line: arm?.getObjectByName('line') ?? null });
       // Gleich an die richtige Stelle, damit die neue Kleidung nicht kurz in der Mitte erscheint
       root.position.set(v.pos.x, 0, v.pos.z);
@@ -667,8 +677,8 @@ export class GameView {
       this.addWalker(v);
       return;
     }
-    if (view.soldier) showRank(view.soldier, v.rank ?? 0);
-    if (view.archer) showArcherRank(view.archer, v.rank ?? 0);
+    if (view.soldier) showRank(view.soldier, v.rank ?? 0, v.weapon);
+    if (view.archer) showArcherRank(view.archer, v.rank ?? 0, v.weapon);
     if (view.rider) showHorseLevel(view.rider.horse, v.horse ?? 1);
     if (!v.ready) this.sparkle(v);
   }

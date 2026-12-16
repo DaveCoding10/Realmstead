@@ -108,6 +108,8 @@ export interface RigOptions {
   maxZoom: number;
   /** So weit darf der Blickpunkt von der Mitte weg (in jede Richtung) */
   panLimit: number;
+  /** So viel weiter darf er nach Norden (zur Bergwand am oberen Rand) */
+  panNorth?: number;
 }
 
 /** Kamera, die schräg von oben auf einen Punkt schaut; verschieben und zoomen */
@@ -159,7 +161,7 @@ export class CameraRig {
   lookAt(x: number, z: number): void {
     const lim = this.opts.panLimit;
     this.target.x = Math.max(-lim, Math.min(lim, x));
-    this.target.z = Math.max(-lim, Math.min(lim, z));
+    this.target.z = Math.max(-lim - (this.opts.panNorth ?? 0), Math.min(lim, z));
     this.apply();
   }
 

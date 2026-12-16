@@ -10,7 +10,7 @@ import './styles.css';
 
 import { BUILDINGS, FENCE, HOME_PLACE, SCOUT, SITE, VILLAGE_NAME, WORLD_MAP, footprint, placeById } from './game/config';
 import { formatClock, formatDuration } from './game/format';
-import { Game, PATH_RULE } from './game/game';
+import { Game, PATH_RULE, cliffTurn } from './game/game';
 import type { BattleData, BuildingType, Cost, MapNews } from './game/types';
 import { createWorld, footprintCenter, worldToTile } from './game/world';
 import { Controls } from './input/controls';
@@ -93,7 +93,8 @@ function start(): void {
   const game = new Game(world);
   const canvas = byId<HTMLCanvasElement>('c');
   const { renderer, scene, camera, grid } = createScene(canvas, world);
-  const rig = new CameraRig(camera, canvas, world.size, CAMERA_START);
+  // Nach oben darf man etwas weiter schauen: Dort stehen die Bergwand und die Mine
+  const rig = new CameraRig(camera, canvas, world.size, CAMERA_START, { panNorth: 2.5 });
   const view = new GameView(game, scene);
   const labels = new LabelLayer(byId('labels'), camera);
   const toast = new Toast(byId('toast'));
@@ -258,10 +259,16 @@ function start(): void {
   /** Hinweis, wenn eine Regel (Weg, Ufer) den Platz verbietet; null bei „kein Platz“ oder wenn es passt */
   const ruleText = (name: string, why: string | null): string | null =>
     !why || why === 'Hier ist kein Platz.' ? null : why === PATH_RULE ? `${name}: ${PATH_RULE}` : why;
-  const moveText = (name: string): string =>
-    `${name} verschieben: Tippe auf einen freien Platz direkt an einem Weg oder ziehe es dorthin. Tippe dann auf das Gebäude, um es abzustellen.`;
+  /** Wo das Gebäude stehen darf: an der Bergwand (Mine) oder irgendwo an einem Weg */
+  const whereText = (type: BuildingType): string =>
+    BUILDINGS[type].cliff ? 'in der obersten Reihe an der Bergwand, direkt an einem Weg' : 'direkt an einem Weg';
+  const moveText = (type: BuildingType): string =>
+    `${BUILDINGS[type].name} verschieben: Tippe auf einen freien Platz ${whereText(type)} oder ziehe es dorthin. Tippe dann auf das Gebäude, um es abzustellen.`;
   const placeText = (type: BuildingType): string =>
-    `${BUILDINGS[type].name} platzieren: Tippe auf einen freien Platz direkt an einem Weg oder ziehe die Vorschau. Tippe noch einmal darauf, um zu bauen.`;
+    `${BUILDINGS[type].name} platzieren: Tippe auf einen freien Platz ${whereText(type)} oder ziehe die Vorschau. Tippe noch einmal darauf, um zu bauen.`;
+  /** Bauhilfe: Felder, auf denen das Gebäude stehen kann (own = Felder des angehobenen Gebäudes zählen mit) */
+  const hintCells = (type: BuildingType, own = 0): { x: number; z: number }[] =>
+    BUILDINGS[type].cliff ? game.cliffCells(own) : game.pathSideCells(own);
 
   const startPlace = (type: BuildingType): void => {
     endMode();
@@ -283,12 +290,25 @@ function start(): void {
         }
       }
     }
+    // Die Mine gehört an die Bergwand: Gibt es dort noch keinen Platz, steht die Vorschau trotzdem oben
+    // (am liebsten dort, wo nur noch ein Weg fehlt; die Leiste sagt dann, was zu tun ist)
+    if (!best && d.cliff) {
+      const tx = rig.target.x + world.size / 2;
+      const xs = [...Array(world.size - d.w + 1).keys()].sort((a, c) => Math.abs(a - tx) - Math.abs(c - tx));
+      const x = xs.find((i) => game.placeBlocker(type, i, 0) === PATH_RULE) ?? game.cliffCells()[0]?.x ?? world.size / 2;
+      best = [Math.min(world.size - d.w, x), 0];
+    }
     mode = { kind: 'place', type, x: 0, z: 0, rot: 0, valid: false };
     view.showGhost(type);
-    view.showBuildHints(game.pathSideCells());
-    modeBar.show(placeText(type), 'Hier bauen', true, true);
+    view.showBuildHints(hintCells(type));
+    modeBar.show(placeText(type), 'Hier bauen', true, !d.cliff);
     grid.visible = true;
     movePlace(best ? best[0] : world.size / 2, best ? best[1] : world.size / 2);
+    // Die oberste Reihe liegt oft außerhalb des Bildes: Blick zur Vorschau
+    if (d.cliff && best) {
+      const c = footprintCenter(best[0], best[1], d.w, d.h, world.size);
+      rig.lookAt(c.x, c.z + 1.5);
+    }
   };
 
   const confirmPlace = (): void => {
@@ -298,6 +318,10 @@ function start(): void {
   /** Bauvorschau drehen (Knopf „Drehen“ oder Taste R) */
   const rotatePlace = (): void => {
     if (mode?.kind !== 'place') return;
+    if (BUILDINGS[mode.type].cliff) {
+      toast.show(cliffTurn(mode.type));
+      return;
+    }
     mode.rot = (mode.rot + 1) % 4;
     view.turnGhost(mode.rot);
     movePlace(mode.x, mode.z);
@@ -395,14 +419,9 @@ function start(): void {
     selPath(null);
     view.setHover(null);
     view.showGhost(b.type, b.level, b.rot);
-    view.showBuildHints(game.pathSideCells(id));
+    view.showBuildHints(hintCells(b.type, id));
     view.setBuildingHidden(id, true);
-    modeBar.show(
-      moveText(BUILDINGS[b.type].name),
-      'Hier abstellen',
-      true,
-      true,
-    );
+    modeBar.show(moveText(b.type), 'Hier abstellen', true, !BUILDINGS[b.type].cliff);
     moveHeld(b.x, b.z);
     return true;
   };
@@ -417,8 +436,8 @@ function start(): void {
     h.valid = !why;
     view.moveGhost(h.w, h.h, h.x, h.z, h.valid);
     modeBar.setOkEnabled(h.valid);
-    const name = BUILDINGS[game.getBuilding(h.id)?.type ?? 'haus'].name;
-    modeBar.setText(ruleText(name, why) ?? moveText(name));
+    const type = game.getBuilding(h.id)?.type ?? 'haus';
+    modeBar.setText(ruleText(BUILDINGS[type].name, why) ?? moveText(type));
   };
 
   /** Liegt ein Bildschirmpunkt auf dem angehobenen Gebäude? margin = Felder Spielraum rundherum */
@@ -479,6 +498,10 @@ function start(): void {
     const h = mode.held;
     const b = game.getBuilding(h.id);
     if (!b) return;
+    if (BUILDINGS[b.type].cliff) {
+      toast.show(cliffTurn(b.type));
+      return;
+    }
     h.rot = (h.rot + 1) % 4;
     const d = footprint(b.type, h.rot);
     [h.w, h.h] = [d.w, d.h];

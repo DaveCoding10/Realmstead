@@ -45,6 +45,12 @@ import {
   STORAGE_BASE,
   TIMING,
   TROOPS,
+  TROOP_ORDER,
+  FORGE,
+  MINE,
+  WEAPONS,
+  weaponCount,
+  ORE_KEYS,
   WAGES,
   WAGE_MINUTES,
   WORLD_MAP,
@@ -89,6 +95,7 @@ import type {
   Identity,
   MapNews,
   MapState,
+  OreKey,
   PersonData,
   ResKey,
   RockState,
@@ -152,6 +159,10 @@ const FULL_TOAST_MS = 15000;
 export const PATH_RULE = 'Gebäude stehen nur direkt an einem Weg. Lege zuerst einen Weg an.';
 /** Hinweis, wenn ein Gebäude am Wasser stehen muss (Fischerhütte) */
 export const shoreRule = (type: BuildingType): string => `Die ${BUILDINGS[type].name} steht direkt am Wasser. Suche einen Platz am Ufer.`;
+/** Hinweis, wenn ein Gebäude an der Bergwand stehen muss (Mine) */
+export const cliffRule = (type: BuildingType): string => `Die ${BUILDINGS[type].name} steht direkt an der Bergwand am oberen Rand deines Dorfes.`;
+/** Hinweis, wenn man ein Gebäude an der Bergwand drehen will */
+export const cliffTurn = (type: BuildingType): string => `Die ${BUILDINGS[type].name} lässt sich nicht drehen: Ihr Stollen führt immer in die Bergwand.`;
 
 function defaultStorage(): KeyValueStore | null {
   try {
@@ -178,12 +189,14 @@ function emptyState(): GameState {
     gates: [],
     trees: {},
     rocks: {},
-    stats: { chop: 0, harvest: 0, mine: 0, path: 0, fence: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, fish: 0, wages: 0, horses: 0, riders: 0, horseUps: 0, ranked: 0, built: {} },
+    stats: { chop: 0, harvest: 0, mine: 0, path: 0, fence: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, fish: 0, wages: 0, horses: 0, riders: 0, horseUps: 0, ranked: 0, iron: 0, coal: 0, forged: 0, built: {} },
     map: { opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null, catch: null, shy: {}, news: [] },
     battle: null,
     quest: 0,
     qv: QUEST_VERSION,
     surplus: {},
+    forge: [],
+    armory: {},
   };
 }
 
@@ -235,7 +248,7 @@ export function normalizeState(o: any): GameState | null {
             const drills = isNum(a.drills) ? Math.max(0, Math.floor(a.drills)) : 0;
             const top = TROOPS[kind].ranks.length - 1;
             const rank = legacy ? Math.min(rankOf(drills), top) : isNum(a.rank) ? Math.max(0, Math.min(top, Math.floor(a.rank))) : 0;
-            return { id: a.id, house: a.house ?? 0, drills, rank, kind, ...(normalizeIdentity(a, legacy) ?? {}) };
+            return { id: a.id, house: a.house ?? 0, drills, rank, kind, ...(a.weapon ? { weapon: true } : {}), ...(normalizeIdentity(a, legacy) ?? {}) };
           })
       : [],
     // Vor Version 0.0.12 hatten Bewohner keine Namen: Sie bekommen beim Laden welche (siehe syncPeople)
@@ -243,6 +256,9 @@ export function normalizeState(o: any): GameState | null {
     map: normalizeMap(o.map),
     battle: null,
     promo: 1,
+    // Waffen gibt es seit Version 0.0.18
+    forge: Array.isArray(o.forge) ? o.forge.filter((k: unknown) => k === 'krieger' || k === 'bogner' || k === 'reiter').slice(0, FORGE.queue) : [],
+    armory: normalizeArmory(o.armory),
   };
   // Ohne Kaserne gibt es keine Soldaten: Sie sind wieder Bewohner ihrer Häuser
   if (!s.buildings.some((b) => b.type === 'kaserne')) s.army = [];
@@ -318,9 +334,27 @@ function normalizeHorses(list: unknown, army: SoldierData[]): HorseData[] {
   });
 }
 
-/** Reiter ohne Pferd kämpfen wieder zu Fuß; ein Reiter in Ausbildung braucht ein freies Pferd */
+/** Fertige Waffen in der Waffenkammer aus einem geladenen Spielstand */
+function normalizeArmory(o: unknown): Partial<Record<TroopKind, number>> {
+  const out: Partial<Record<TroopKind, number>> = {};
+  if (!o || typeof o !== 'object') return out;
+  for (const k of TROOP_ORDER) {
+    const n = (o as Record<string, unknown>)[k];
+    if (isNum(n) && n >= 1) out[k] = Math.floor(n);
+  }
+  return out;
+}
+
+/** Reiter ohne Pferd kämpfen wieder zu Fuß (seine Lanze kommt in die Waffenkammer); ein Reiter in Ausbildung braucht ein freies Pferd */
 function normalizeRiders(s: GameState): void {
-  for (const sol of s.army) if (sol.kind === 'reiter' && !s.horses.some((h) => h.rider === sol.id)) sol.kind = 'krieger';
+  for (const sol of s.army) {
+    if (sol.kind !== 'reiter' || s.horses.some((h) => h.rider === sol.id)) continue;
+    sol.kind = 'krieger';
+    if (sol.weapon) {
+      delete sol.weapon;
+      s.armory.reiter = (s.armory.reiter ?? 0) + 1;
+    }
+  }
   for (const b of s.buildings) {
     const t = b.training;
     if (!t || t.horse === undefined) continue;
@@ -351,7 +385,7 @@ function normalizeBattle(o: any, army: SoldierData[]): BattleData | null {
   const ids = new Set(army.map((a) => a.id));
   const troops: TroopData[] = o.troops
     .filter((t: any) => t && ids.has(t.soldier) && isNum(t.x) && isNum(t.z) && isNum(t.rank))
-    .map((t: TroopData) => ({ soldier: t.soldier, kind: troopKind(t.kind), rank: t.rank, ...(isNum(t.horse) ? { horse: t.horse } : {}), x: t.x, z: t.z }));
+    .map((t: TroopData) => ({ soldier: t.soldier, kind: troopKind(t.kind), rank: t.rank, ...(isNum(t.horse) ? { horse: t.horse } : {}), ...(t.weapon ? { weapon: true } : {}), x: t.x, z: t.z }));
   if (!troops.length) return null;
   const fallen = Array.isArray(o.fallen) ? o.fallen.filter((id: unknown) => troops.some((t) => t.soldier === id)) : [];
   return { place: o.place, seed: o.seed, start: o.start, dur: Math.max(0, o.dur), troops, won: !!o.won, fallen, slain: isNum(o.slain) ? o.slain : 0 };
@@ -629,10 +663,25 @@ export class Game {
     }
     return out;
   }
+  /**
+   * Liegt diese Reihe direkt an der Bergwand? Die Bergwand begrenzt das Dorf oben (Norden):
+   * Wer in der obersten Reihe steht, lehnt mit der Rückseite am Fels.
+   */
+  atCliff(z: number): boolean {
+    return z === 0;
+  }
+  /** Freie Felder direkt an der Bergwand (für die Hinweise beim Bauen der Mine) */
+  cliffCells(own = 0): { x: number; z: number }[] {
+    const out: { x: number; z: number }[] = [];
+    for (let x = 0; x < this.size; x++) if (this.tileFree(x, 0) || (own && this.bid[x][0] === own)) out.push({ x, z: 0 });
+    return out;
+  }
   /** Warum das Gebäude hier nicht stehen kann, oder null, wenn es passt */
   placeBlocker(type: BuildingType, x: number, z: number, rot = 0): string | null {
     if (!this.fits(type, x, z, rot)) return 'Hier ist kein Platz.';
     if (BUILDINGS[type].shore && !this.touchesWater(type, x, z, rot)) return shoreRule(type);
+    if (BUILDINGS[type].cliff && rot !== 0) return cliffTurn(type);
+    if (BUILDINGS[type].cliff && !this.atCliff(z)) return cliffRule(type);
     if (!this.touchesPath(type, x, z, rot)) return PATH_RULE;
     return null;
   }
@@ -654,6 +703,8 @@ export class Game {
       }
     }
     if (BUILDINGS[b.type].shore && !this.touchesWater(b.type, x, z, r)) return shoreRule(b.type);
+    if (BUILDINGS[b.type].cliff && r !== 0) return cliffTurn(b.type);
+    if (BUILDINGS[b.type].cliff && !this.atCliff(z)) return cliffRule(b.type);
     if (!this.touchesPath(b.type, x, z, r)) return PATH_RULE;
     return null;
   }
@@ -790,6 +841,9 @@ export class Game {
     }
     if (b.type === 'stall' && this.state.map.catch) {
       return { short: 'Pferdeknechte unterwegs', long: 'Deine Pferdeknechte bringen gleich Pferde. Warte, bis sie zurück sind.' };
+    }
+    if (b.type === 'schmiede' && this.state.forge.length) {
+      return { short: 'Waffen bestellt', long: 'In der Schmiede sind noch Waffen bestellt. Warte, bis sie fertig sind, oder bestelle sie ab.' };
     }
     if (b.type === 'spaeherturm' && this.state.map.scout?.who !== undefined) {
       return { short: 'Kundschafter unterwegs', long: 'Dein Kundschafter ist auf der Weltkarte unterwegs. Warte, bis er zurück ist.' };
@@ -1235,6 +1289,8 @@ export class Game {
     else if (t?.type === 'mine') doing = there ? 'haut Stein' : 'geht zum Felsen';
     else if (t?.type === 'fish') doing = there ? 'angelt' : 'geht angeln';
     else if (t?.type === 'groom') doing = there ? 'striegelt die Pferde' : 'geht zum Stall';
+    else if (t?.type === 'dig') doing = there ? 'arbeitet im Stollen' : 'geht zur Mine';
+    else if (t?.type === 'forge') doing = there ? 'schmiedet eine Waffe' : 'geht zur Schmiede';
     else if (v.mount !== undefined) doing = 'bringt das Pferd in den Stall';
     else if (t?.type === 'harvest') {
       const bakery = site(t.building)?.type === 'baeckerei';
@@ -1244,6 +1300,8 @@ export class Game {
     else if (v.entering) doing = 'geht nach Hause';
     else if (k && now < (v.restUntil ?? 0)) doing = 'macht eine Pause';
     else if (k === 'kundschafter') doing = 'wartet auf die nächste Reise';
+    else if (k === 'schmied' && !this.state.forge.length) doing = 'wartet auf eine Bestellung';
+    else if (k === 'bergmann' && !this.nextOre()) doing = 'wartet: Das Lager ist voll';
     else if (k) doing = 'sucht Arbeit';
     else doing = v.route.length ? 'spaziert durchs Dorf' : 'wartet auf deinen Auftrag';
     const name = p?.name ?? 'Bewohner';
@@ -1264,6 +1322,9 @@ export class Game {
   jobBlocker(k: JobKind): Blocker | null {
     const def = JOBS[k];
     if (!this.guildHall()) return { short: 'Kein Zunfthaus', long: 'Baue zuerst ein Zunfthaus. Dort vergibst du Berufe.' };
+    if (def.level && this.state.level < def.level) {
+      return { short: `Ab Level ${def.level}`, long: `${def.plural} gibt es ab Level ${def.level}. Dann schmieden sie Waffen aus Eisen und Kohle.` };
+    }
     if (!this.workplaceOf(k)) return { short: `Braucht ${BUILDINGS[def.work].name}`, long: `${def.plural} arbeiten ${def.at.in}. Baue zuerst ${def.at.a}.` };
     const slots = this.jobSlots(k);
     if (this.jobHolders(k).length >= slots) {
@@ -1430,6 +1491,64 @@ export class Game {
     return this.resourceBlocker({ gold });
   }
 
+  /* ---------------- Abfragen: Mine und Schmiede ---------------- */
+
+  /** Die Mine, wenn es eine gibt (auch im Bau) */
+  mine(): BuildingData | undefined {
+    return this.state.buildings.find((b) => b.type === 'mine');
+  }
+  /**
+   * Welches Erz der nächste Bergmann holt: das knappere, gemessen am Bedarf
+   * (MINE.ironPerCoal Eisen auf 1 Kohle). Ist für beide kein Platz mehr, null.
+   */
+  nextOre(): OreKey | null {
+    const room = ORE_KEYS.filter((k) => !this.isFull(k));
+    if (room.length < 2) return room[0] ?? null;
+    return this.state.res.coal * MINE.ironPerCoal < this.state.res.iron ? 'coal' : 'iron';
+  }
+  /** Eingang des Stollens: hinten in der Mine, wo sie an der Bergwand lehnt */
+  minePortal(b: BuildingData): Vec2 {
+    const c = this.centerOf(b);
+    const { h } = this.dims(b);
+    return { x: c.x, z: c.z - h / 2 + 0.45 };
+  }
+  /** Bergleute, die gerade im Stollen sind */
+  diggers(): Villager[] {
+    return this.villagers.filter((v) => v.task?.type === 'dig' && v.inside);
+  }
+  /** Schmiede, die gerade an einer Waffe arbeiten (oder auf dem Weg dorthin sind) */
+  forgingCount(): number {
+    return this.villagers.filter((v) => v.task?.type === 'forge').length;
+  }
+  /** Der Schmied, der gerade am Amboss die erste bestellte Waffe schmiedet, mit Fortschritt (0 bis 1) */
+  forging(now = this.now()): { v: Villager; progress: number }[] {
+    return this.villagers.filter((v) => v.task?.type === 'forge' && !v.route.length).map((v) => ({ v, progress: this.workProgress(v, now) }));
+  }
+  /** Fertige Waffen in der Waffenkammer, die auf einen Soldaten warten */
+  armoryCount(k: TroopKind): number {
+    return this.state.armory[k] ?? 0;
+  }
+  /** Soldaten dieser Art ohne Eisenwaffe */
+  unarmed(k: TroopKind): SoldierData[] {
+    return this.state.army.filter((a) => a.kind === k && !a.weapon);
+  }
+  /** Warum gerade keine Waffe bestellt werden kann, oder null */
+  orderBlocker(k: TroopKind): Blocker | null {
+    const smithy = this.state.buildings.find((b) => b.type === 'schmiede' && b.done);
+    if (!smithy) return { short: 'Braucht Schmiede', long: 'Baue zuerst eine Schmiede.' };
+    if (this.state.level < BUILDINGS.mine.level) {
+      return { short: `Ab Level ${BUILDINGS.mine.level}`, long: `Waffen gibt es ab Level ${BUILDINGS.mine.level}: Dann holen Bergleute Eisen und Kohle aus der Mine.` };
+    }
+    if (this.state.forge.length >= FORGE.queue) {
+      return { short: 'Genug bestellt', long: `Es sind schon ${FORGE.queue} Waffen bestellt. Warte, bis der Schmied eine fertig hat.` };
+    }
+    return this.resourceBlocker(WEAPONS[k].cost);
+  }
+  /** Bestellte Waffen, die noch niemand angefangen hat (nur diese lassen sich abbestellen) */
+  openOrders(): number {
+    return Math.max(0, this.state.forge.length - this.forgingCount());
+  }
+
   /* ---------------- Abfragen: Bewohner, Erfahrung ---------------- */
 
   /** Dauer einer Arbeit; wer im Beruf aufgestiegen ist, braucht etwas weniger */
@@ -1438,7 +1557,20 @@ export class Game {
       const b = this.getBuilding(task.building);
       return atLevel(ARMY.drillMs, b?.level ?? 1);
     }
-    const base = task.type === 'chop' ? TIMING.chopMs : task.type === 'mine' ? TIMING.mineMs : task.type === 'fish' ? FISHING.fishMs : task.type === 'groom' ? HORSES.groomMs : TIMING.harvestMs;
+    const base =
+      task.type === 'chop'
+        ? TIMING.chopMs
+        : task.type === 'mine'
+          ? TIMING.mineMs
+          : task.type === 'fish'
+            ? FISHING.fishMs
+            : task.type === 'groom'
+              ? HORSES.groomMs
+              : task.type === 'dig'
+                ? MINE.digMs
+                : task.type === 'forge'
+                  ? FORGE.forgeMs
+                  : TIMING.harvestMs;
     const skill = v?.job ? (JOB_RANKS[v.jobRank ?? 0]?.work ?? 1) : 1;
     return base * skill * this.bonus('brunnen', EFFECTS.wellWork) * this.toolFactor() * (this.isHungry() ? FOOD.hungerWork : 1);
   }
@@ -1724,7 +1856,8 @@ export class Game {
       const sol = this.state.army.find((a) => a.id === p.soldier);
       if (!sol || troops.some((t) => t.soldier === sol.id) || !canDeploy(layout, p.x, p.z, cells)) return this.toast('So kannst du deine Truppen nicht aufstellen.');
       const horse = sol.kind === 'reiter' ? { horse: this.horseOf(sol.id)?.level ?? 1 } : {};
-      troops.push({ soldier: sol.id, kind: sol.kind, rank: sol.rank, ...horse, x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 });
+      const weapon = sol.weapon ? { weapon: true } : {};
+      troops.push({ soldier: sol.id, kind: sol.kind, rank: sol.rank, ...horse, ...weapon, x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 });
     }
     const seed = Math.floor(this.random() * 2 ** 31);
     const result = new BattleSim(layout, troops, seed).run();
@@ -2029,6 +2162,61 @@ export class Game {
   }
 
   /**
+   * Schmiede: Eine Waffe bestellen. Eisen und Kohle werden gleich bezahlt; ein Schmied
+   * schmiedet die Bestellungen der Reihe nach.
+   */
+  orderWeapon(k: TroopKind): boolean {
+    const blocker = this.orderBlocker(k);
+    if (blocker) return this.toast(blocker.long);
+    this.pay(WEAPONS[k].cost);
+    this.state.forge.push(k);
+    const smiths = this.villagers.filter((v) => v.job === 'schmied').length;
+    this.toast(`${WEAPONS[k].name} bestellt.${smiths ? '' : ' Mache im Zunfthaus einen Helfer zum Schmied, sonst schmiedet sie niemand.'}`);
+    this.save();
+    return true;
+  }
+
+  /** Die letzte Bestellung zurücknehmen, die noch niemand angefangen hat; Eisen und Kohle kommen zurück */
+  cancelWeapon(): boolean {
+    if (!this.openOrders()) return this.toast('Es ist keine Waffe bestellt, die noch wartet.');
+    const k = this.state.forge.pop() as TroopKind;
+    const cost = WEAPONS[k].cost;
+    for (const key of Object.keys(cost) as ResKey[]) this.state.res[key] = Math.min(this.capacity(key), this.state.res[key] + (cost[key] ?? 0));
+    this.toast(`${WEAPONS[k].name} abbestellt. Du bekommst ${costText(cost)} zurück.`);
+    this.save();
+    return true;
+  }
+
+  /** Eine Waffe ist fertig: Ein Soldat ohne Waffe bekommt sie (der beste zuerst), sonst kommt sie in die Waffenkammer */
+  private finishWeapon(k: TroopKind, smithy: BuildingData): void {
+    const at = this.labelAnchor(smithy);
+    this.state.stats.forged++;
+    this.emit({ type: 'float', text: `+${weaponCount(k, 1)}`, at });
+    this.gainXP(FORGE.xp, at, 380);
+    const sol = this.unarmed(k).sort((a, c) => c.rank - a.rank || c.drills - a.drills)[0];
+    if (sol) this.arm(sol);
+    else this.state.armory[k] = this.armoryCount(k) + 1;
+  }
+
+  /** Ein Soldat nimmt eine Eisenwaffe; die Figur im Dorf zeigt sie */
+  private arm(sol: SoldierData): void {
+    sol.weapon = true;
+    const v = this.soldiers.find((w) => w.soldier === sol.id);
+    if (v) {
+      v.weapon = true;
+      // Neue Ausrüstung mit ein paar goldenen Funken
+      this.emit({ type: 'villagerChanged', villager: v, promoted: true });
+    }
+  }
+
+  /** Ein Soldat legt seine Waffe in die Waffenkammer zurück (wenn er entlassen wird) */
+  private disarm(sol: SoldierData): void {
+    if (!sol.weapon) return;
+    delete sol.weapon;
+    this.state.armory[sol.kind] = this.armoryCount(sol.kind) + 1;
+  }
+
+  /**
    * Kaserne: Ein freier Bewohner geht zur Kaserne und wird dort zum Soldaten ausgebildet.
    * Die Ausbildung läuft über Zeitpunkte, also auch bei geschlossener App weiter.
    */
@@ -2091,6 +2279,8 @@ export class Game {
     const name = sol.name ? `${rank} ${sol.name}` : rank;
     const er = sol.f ? 'Sie' : 'Er';
     this.state.army.splice(this.state.army.indexOf(sol), 1);
+    // Seine Waffe bleibt in der Waffenkammer
+    this.disarm(sol);
     // Sein Pferd bleibt im Stall
     const horse = this.horseOf(sol.id);
     if (horse) {
@@ -2405,6 +2595,7 @@ export class Game {
   rotateBuilding(id: number): boolean {
     const b = this.getBuilding(id);
     if (!b) return false;
+    if (BUILDINGS[b.type].cliff) return this.toast(cliffTurn(b.type));
     const rot = (b.rot + 1) % 4;
     const tries: [number, number][] = [[0, 0], [0, -1], [-1, 0], [1, -1], [-1, 1], [0, 1], [1, 0], [-1, -1], [1, 1]];
     let offPath = false;
@@ -2618,6 +2809,11 @@ export class Game {
       else kind = 'krieger';
     }
     const sol: SoldierData = { id, house: this.getBuilding(house) ? house : 0, drills: 0, rank: 0, kind, ...who };
+    // Liegt in der Waffenkammer eine passende Eisenwaffe, nimmt er sie mit
+    if (this.armoryCount(kind) > 0) {
+      sol.weapon = true;
+      this.state.armory[kind] = this.armoryCount(kind) - 1;
+    }
     this.state.army.push(sol);
     this.state.stats.recruited++;
     if (kind === 'bogner') this.state.stats.archers++;
@@ -2692,12 +2888,20 @@ export class Game {
 
   /** Ein Reiter ohne Pferd kämpft als Krieger weiter; sein Rang bleibt */
   private dismount(sol: SoldierData): void {
+    // Seine Lanze kommt in die Waffenkammer; zu Fuß braucht er ein Schwert
+    this.disarm(sol);
     sol.kind = 'krieger';
     sol.rank = Math.min(sol.rank, TROOPS.krieger.ranks.length - 1);
+    if (this.armoryCount('krieger') > 0) {
+      this.state.armory.krieger = this.armoryCount('krieger') - 1;
+      sol.weapon = true;
+    }
     const v = this.soldiers.find((w) => w.soldier === sol.id);
     if (!v) return;
     v.troop = 'krieger';
     delete v.horse;
+    if (sol.weapon) v.weapon = true;
+    else delete v.weapon;
     if (v.task?.type === 'drill') v.task = { ...v.task, bow: undefined };
     this.emit({ type: 'soldierPromoted', villager: v });
   }
@@ -3035,6 +3239,16 @@ export class Game {
       const grooming = this.villagers.filter((w) => w.task?.type === 'groom').length;
       if (grooming >= this.homeHorses().length) return null;
       tasks = [{ type: 'groom', building: work.id }];
+    } else if (k === 'bergmann') {
+      // Die Mine muss fertig sein; ist für beide Erze kein Platz mehr im Lager, ruht die Arbeit
+      if (!work.done) return null;
+      const ore = this.nextOre();
+      if (!ore) return null;
+      tasks = [{ type: 'dig', building: work.id, ore }];
+    } else if (k === 'schmied') {
+      // Jeder Schmied schmiedet eine eigene bestellte Waffe
+      if (!work.done || this.state.forge.length <= this.forgingCount()) return null;
+      tasks = [{ type: 'forge', building: work.id }];
     } else {
       if (this.isFull('food') && !this.marketLevel()) return null;
       const now = this.now();
@@ -3114,6 +3328,7 @@ export class Game {
     v.rank = sol.rank;
     v.troop = sol.kind;
     v.ready = this.soldierReady(sol);
+    if (sol.weapon) v.weapon = true;
     const horse = this.horseOf(sol.id);
     if (horse) v.horse = horse.level;
     this.soldiers.push(v);
@@ -3240,6 +3455,12 @@ export class Game {
       const spot = this.drillSpot(b, task.spot, task.bow);
       return { goals: [this.cellOf(spot.pos)], face: spot.face };
     }
+    if (task.type === 'dig' || task.type === 'forge') {
+      // Vor dem Eingang der Mine (dann hinein in den Stollen) oder vor der Schmiede am Amboss
+      const d = this.dims(b);
+      const doors = Array.from({ length: d.w }, (_, i) => this.doorCell(b, i)).filter((c): c is Cell => !!c);
+      return { goals: doors.length ? doors : this.ring(b.x, b.z, d.w, d.h), face: this.centerOf(b) };
+    }
     if (task.type === 'groom') {
       // Vor dem Stall an der Koppel, Blick auf die Pferde
       const { w } = this.dims(b);
@@ -3279,6 +3500,14 @@ export class Game {
     if (task.type === 'drill') {
       const b = this.getBuilding(task.building);
       return b ? { route: this.routeFrom(r.cells, this.drillSpot(b, task.spot, task.bow).pos), cost: r.cost, face: target.face } : null;
+    }
+    if (task.type === 'dig') {
+      // Vom Feld vor der Mine geradeaus in den Stollen; dort verschwindet er (siehe updateWalker)
+      const b = this.getBuilding(task.building);
+      if (!b) return null;
+      const route = this.routeFrom(r.cells, this.workSpot(last, target.face));
+      route.push(this.minePortal(b));
+      return { route, cost: r.cost, face: { x: target.face.x, z: target.face.z - 5 } };
     }
     return { route: this.routeFrom(r.cells, this.workSpot(last, target.face)), cost: r.cost, face: target.face };
   }
@@ -3505,9 +3734,11 @@ export class Game {
     return this.gridOf(v).walkable(x, z);
   }
 
+  /** Darf diese Figur auf diesen Punkt? Bergleute dürfen zusätzlich in den Stollen ihrer Mine */
   private passableAt(v: Villager, p: Vec2): boolean {
     const c = this.cellOf(p);
-    return this.passable(v, c.x, c.z);
+    if (this.passable(v, c.x, c.z)) return true;
+    return v.task?.type === 'dig' && this.bid[c.x][c.z] === v.task.building;
   }
 
   /** Liegt auf dem restlichen Weg ein Feld, das nicht mehr begehbar ist? */
@@ -3548,6 +3779,14 @@ export class Game {
       v.face = null;
       this.goHome(v, now);
     }
+    // Aus dem Stollen zurück (fertig, Beruf weg, Mine abgerissen): wieder vor der Mine stehen
+    if (v.exit && v.task?.type !== 'dig') {
+      v.pos = v.exit;
+      v.exit = undefined;
+      v.inside = false;
+      // Der Weg galt noch ab dem Stollen: neu planen
+      if (v.route.length) this.reroute(v, now);
+    }
     // Wer losgeht, kommt aus dem Haus
     if (v.inside && v.route.length) v.inside = false;
     if (v.route.length) {
@@ -3561,12 +3800,15 @@ export class Game {
       if (dist <= step) {
         v.pos = { x: target.x, z: target.z };
         v.route.shift();
+        // Letzter Schritt eines Bergmanns führt in den Stollen: Hier vor der Mine kommt er wieder heraus
+        if (v.route.length === 1 && v.task?.type === 'dig') v.exit = { x: v.pos.x, z: v.pos.z };
         if (v.route.length) {
-          const next = this.cellOf(v.route[0]);
-          if (!this.passable(v, next.x, next.z)) this.reroute(v, now);
+          if (!this.passableAt(v, v.route[0])) this.reroute(v, now);
         } else if (v.task) {
           v.workStart = now;
           if (v.face) v.heading = Math.atan2(v.face.x - v.pos.x, v.face.z - v.pos.z);
+          // Bergleute arbeiten drinnen im Stollen
+          if (v.task.type === 'dig') v.inside = true;
         } else if (v.mount !== undefined && !v.leaving) {
           // Zurück von der Reise: am Stall absteigen
           this.unmount(v, now);
@@ -3588,6 +3830,11 @@ export class Game {
         const task = v.task;
         v.task = null;
         v.face = null;
+        if (task.type === 'dig') {
+          v.inside = false;
+          if (v.exit) v.pos = v.exit;
+          v.exit = undefined;
+        }
         if (task.type === 'drill') this.finishDrill(v, now);
         else if (this.complete(task, now) && v.job) this.practice(v, now);
         this.goHome(v, now);
@@ -3662,9 +3909,11 @@ export class Game {
    * Rohstoff einlagern, so weit Platz ist. Steht ein Markt, verkauft er den Rest gegen Gold;
    * was noch kein ganzes Gold ergibt, merkt er sich für das nächste Mal.
    */
-  private store(k: TradeKey, n: number): { stored: number; sold: number; gold: number } {
+  private store(k: Exclude<ResKey, 'gold'>, n: number): { stored: number; sold: number; gold: number } {
     const stored = Math.max(0, Math.min(n, this.capacity(k) - this.state.res[k]));
     this.state.res[k] += stored;
+    // Eisen und Kohle handelt der Markt nicht
+    if (k === 'iron' || k === 'coal') return { stored, sold: 0, gold: 0 };
     const sold = this.marketLevel() ? n - stored : 0;
     if (sold <= 0) return { stored, sold: 0, gold: 0 };
     const rate = this.rate(k, 'sell');
@@ -3761,6 +4010,25 @@ export class Game {
       this.emit({ type: 'fishCaught', x: task.x, z: task.z });
       this.showGain('food', r, at);
       this.gainXP(YIELD.xpHarvest, at, 380);
+    } else if (task.type === 'dig') {
+      // Ohne Mine (abgerissen) gibt es nichts; ist das Erz inzwischen voll, nimmt er das andere
+      const b = this.getBuilding(task.building);
+      if (!b || b.type !== 'mine' || !b.done) return false;
+      const ore = this.isFull(task.ore) ? this.nextOre() : task.ore;
+      const at = this.labelAnchor(b);
+      if (!ore) {
+        this.storageFull(task.ore, at);
+        return false;
+      }
+      const n = Math.min(atLevel(MINE.ore, b.level), this.capacity(ore) - this.state.res[ore]);
+      this.state.res[ore] += n;
+      this.state.stats[ore] += n;
+      this.emit({ type: 'float', text: `+${n} ${RES_NAMES[ore]}`, at });
+      this.gainXP(MINE.xpDig, at, 380);
+    } else if (task.type === 'forge') {
+      const b = this.getBuilding(task.building);
+      if (!b || b.type !== 'schmiede' || !b.done || !this.state.forge.length) return false;
+      this.finishWeapon(this.state.forge.shift() as TroopKind, b);
     } else if (task.type === 'groom') {
       // Pflegen bringt keine Rohstoffe, nur Erfahrung; ohne Stall oder Pferde gibt es nichts zu tun
       const b = this.getBuilding(task.building);
