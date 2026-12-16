@@ -9,8 +9,10 @@ import { byId } from './dom';
 import { icon } from './icons';
 
 const RES_ORDER: ResKey[] = ['wood', 'food', 'stone', 'gold'];
-/** Alle Rohstoffe mit Anzeige; Eisen und Kohle stehen in einer eigenen Gruppe */
-const ALL_RES: ResKey[] = [...RES_ORDER, ...ORE_KEYS];
+/** Weitere Waren in einer eigenen Gruppe: Eisen und Kohle aus der Mine, Felle vom Jäger */
+const EXTRA_RES: ResKey[] = [...ORE_KEYS, 'furs'];
+/** Alle Rohstoffe mit Anzeige */
+const ALL_RES: ResKey[] = [...RES_ORDER, ...EXTRA_RES];
 
 const pill = (k: ResKey) =>
   `<div class="pill" id="p-${k}" title="${RES_NAMES[k]}">${icon(k, undefined, RES_NAMES[k])}<span id="v-${k}">0</span><small class="cap" id="c-${k}"></small><small class="nm">${RES_NAMES[k]}</small></div>`;
@@ -22,8 +24,8 @@ export class Hud {
   private readonly reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   constructor(private readonly game: Game) {
-    // Eisen und Kohle erst, wenn es eine Mine gibt
-    byId('ore').innerHTML = ORE_KEYS.map(pill).join('');
+    // Eisen und Kohle erst, wenn es eine Mine gibt, Felle erst mit einer Jägerhütte
+    byId('ore').innerHTML = EXTRA_RES.map(pill).join('');
     byId('res').innerHTML =
       RES_ORDER.map(pill).join('') +
       // Tippen öffnet die Dorf-Übersicht; der goldene Punkt zeigt, dass jemand aufsteigen kann
@@ -47,11 +49,14 @@ export class Hud {
     const wages = this.game.wageTotal();
     const ready = this.game.readyWorkers().length + this.game.readySoldiers().length;
     const ore = !!this.game.mine() || s.res.iron > 0 || s.res.coal > 0;
-    const key = [s.res.wood, s.res.food, s.res.stone, s.res.gold, s.res.iron, s.res.coal, ore, free, total, jobs, s.xp, s.level, this.game.capacity('wood'), hungry, unpaid, wages, ready].join();
+    const furs = s.buildings.some((b) => b.type === 'jaegerhuette') || s.res.furs > 0;
+    const key = [s.res.wood, s.res.food, s.res.stone, s.res.gold, s.res.iron, s.res.coal, s.res.furs, ore, furs, free, total, jobs, s.xp, s.level, this.game.capacity('wood'), hungry, unpaid, wages, ready].join();
     if (key !== this.key) {
       this.key = key;
-      byId('ore').hidden = !ore;
-      byId('hud').classList.toggle('ore-on', ore);
+      byId('ore').hidden = !ore && !furs;
+      for (const k of ORE_KEYS) byId(`p-${k}`).hidden = !ore;
+      byId('p-furs').hidden = !furs;
+      byId('hud').classList.toggle('ore-on', ore || furs);
       for (const k of ALL_RES) {
         const el = byId(`v-${k}`);
         const prev = this.shown[k];

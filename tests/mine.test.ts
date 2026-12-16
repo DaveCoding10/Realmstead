@@ -155,7 +155,7 @@ describe('Level 12 und 13', () => {
       'Rüste 4 Soldaten mit Eisenwaffen aus',
       'Werte die Mine auf Stufe 2 auf',
     ]);
-    expect(QUEST_VERSION).toBe(7);
+    expect(QUEST_VERSION).toBe(8);
     expect(QUESTS.find((q) => q.title === 'Baue eine Mine')?.build).toBe('mine');
   });
 });
@@ -172,7 +172,7 @@ describe('Bergwand und Mine', () => {
     expect(JOB_ORDER).toContain('bergmann');
     expect(JOB_ORDER).toContain('schmied');
     expect(effectText('mine', 1)).toBe(`Platz für 2 Bergleute · ${MINE.ore[0]} Eisen oder Kohle je Gang in den Stollen`);
-    expect(effectText('lager', 1)).toBe(`Platz für je ${EFFECTS.storage[0]} Holz, Nahrung, Stein, Eisen und Kohle`);
+    expect(effectText('lager', 1)).toBe(`Platz für je ${EFFECTS.storage[0]} Holz, Nahrung, Stein, Eisen, Kohle und Felle`);
   });
 
   it('steht nur in der obersten Reihe, nie gedreht und wie alle Gebäude an einem Weg', () => {

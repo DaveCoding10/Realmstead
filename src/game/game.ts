@@ -18,6 +18,7 @@ import {
   EXTRA_UNLOCKS,
   FENCE,
   FISHING,
+  HUNTING,
   FOOD,
   GUILD,
   HOME_PLACE,
@@ -61,6 +62,8 @@ import {
   XP_LEVELS,
   workUnit,
   YIELD,
+  isTradeKey,
+  resName,
   armyPower,
   atLevel,
   isHerd,
@@ -163,6 +166,8 @@ export interface FigureInfo {
 
 /** Abstand, in dem Bewohner vor ihrem Ziel stehen bleiben */
 const WORK_STANDOFF = 0.3;
+/** Arbeit, bei der die Figur verschwindet: Bergleute im Stollen, Jäger draußen im Wald */
+const goesAway = (t: Task | null): boolean => t?.type === 'dig' || t?.type === 'hunt';
 /** Höchstens so oft erscheint der Hinweis „Lager voll“ */
 const FULL_TOAST_MS = 15000;
 /** Hinweis, wenn ein Gebäude nicht an einem Weg stehen würde */
@@ -199,8 +204,8 @@ function emptyState(): GameState {
     gates: [],
     trees: {},
     rocks: {},
-    stats: { chop: 0, harvest: 0, mine: 0, path: 0, fence: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, fish: 0, wages: 0, horses: 0, riders: 0, horseUps: 0, ranked: 0, iron: 0, coal: 0, forged: 0, spoils: 0, repelled: 0, raided: 0, robbers: 0, built: {} },
-    map: { opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null, catch: null, shy: {}, news: [], spoils: {} },
+    stats: { chop: 0, harvest: 0, mine: 0, path: 0, fence: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, fish: 0, wages: 0, horses: 0, riders: 0, horseUps: 0, ranked: 0, iron: 0, coal: 0, forged: 0, hunts: 0, furs: 0, spoils: 0, repelled: 0, raided: 0, robbers: 0, built: {} },
+    map: { opened: false, seen: [], known: [], looted: [], viewed: [], conquered: [], scout: null, catch: null, shy: {}, news: [], spoils: {} },
     battle: null,
     quest: 0,
     qv: QUEST_VERSION,
@@ -480,7 +485,10 @@ function normalizeMap(o: any): MapState {
     known: ids(m.known),
     looted: ids(m.looted),
     viewed: ids(m.viewed),
-    raided: Object.fromEntries(Object.entries(m.raided && typeof m.raided === 'object' ? m.raided : {}).filter(([id, t]) => isTarget(placeById(id)) && isNum(t))) as Record<string, number>,
+    // Bis Version 0.0.19 waren besiegte Orte nur eine halbe Stunde geplündert („raided“); jetzt bleiben sie besiegt
+    conquered: [
+      ...new Set([...ids(m.conquered), ...ids(Object.entries(m.raided && typeof m.raided === 'object' ? m.raided : {}).filter(([, t]) => isNum(t)).map(([id]) => id))]),
+    ].filter((id) => isTarget(placeById(id))),
     scout,
     catch: trip,
     shy: Object.fromEntries(Object.entries(m.shy && typeof m.shy === 'object' ? m.shy : {}).filter(([id, t]) => isHerd(placeById(id)) && isNum(t))) as Record<string, number>,
@@ -551,6 +559,8 @@ export class Game {
   private readonly listeners = new Set<(e: GameEvent) => void>();
   private readonly busyTrees = new Set<number>();
   private readonly busyFields = new Set<number>();
+  /** Randfelder am Waldrand (die Bäume der Karte stehen fest, deshalb nur einmal gesucht) */
+  private forestCells: Cell[] | null = null;
   /** Wasserfelder, an denen gerade ein Fischer angelt (x * Größe + z) */
   private readonly busyWater = new Set<number>();
   private readonly busyRocks = new Set<number>();
@@ -809,7 +819,13 @@ export class Game {
   }
   /** Wie viel einer Ware man für 1 Gold hergibt (sell) oder bekommt (buy) */
   rate(k: TradeKey, side: 'sell' | 'buy'): number {
-    return atLevel(MARKET[side][k], Math.max(1, this.marketLevel()));
+    const values = MARKET[side][k];
+    // Felle kauft man nicht: Für 1 Gold gibt es keine
+    return values ? atLevel(values, Math.max(1, this.marketLevel())) : Infinity;
+  }
+  /** Lässt sich diese Ware am Markt kaufen? (Felle nicht, die bringt nur der Jäger) */
+  buyable(k: TradeKey): boolean {
+    return !!MARKET.buy[k];
   }
   /** Lässt sich so oft (je 1 Gold) verkaufen? */
   canSell(k: TradeKey, lots = 1): boolean {
@@ -817,7 +833,7 @@ export class Game {
   }
   /** Lässt sich so oft (je 1 Gold) kaufen, und passt die Ware ins Lager? */
   canBuy(k: TradeKey, lots = 1): boolean {
-    return this.marketLevel() > 0 && lots > 0 && this.state.res.gold >= lots && this.state.res[k] + lots * this.rate(k, 'buy') <= this.capacity(k);
+    return this.buyable(k) && this.marketLevel() > 0 && lots > 0 && this.state.res.gold >= lots && this.state.res[k] + lots * this.rate(k, 'buy') <= this.capacity(k);
   }
   /** So oft lässt sich gerade höchstens verkaufen (je 1 Gold) */
   maxSell(k: TradeKey): number {
@@ -825,7 +841,7 @@ export class Game {
   }
   /** So oft lässt sich gerade höchstens kaufen: so viel Gold da ist und ins Lager passt */
   maxBuy(k: TradeKey): number {
-    if (!this.marketLevel()) return 0;
+    if (!this.marketLevel() || !this.buyable(k)) return 0;
     const room = Math.floor(Math.max(0, this.capacity(k) - this.state.res[k]) / this.rate(k, 'buy'));
     return Math.max(0, Math.min(this.state.res.gold, room));
   }
@@ -1389,6 +1405,8 @@ export class Game {
     else if (t?.type === 'chop') doing = there ? 'hackt Holz' : 'geht Holz hacken';
     else if (t?.type === 'mine') doing = there ? 'haut Stein' : 'geht zum Felsen';
     else if (t?.type === 'fish') doing = there ? 'angelt' : 'geht angeln';
+    else if (t?.type === 'hunt') doing = there ? 'jagt draußen im Wald' : 'geht auf die Jagd';
+    else if (t?.type === 'haul') doing = there ? 'lädt Fleisch und Felle ab' : 'bringt Fleisch und Felle heim';
     else if (t?.type === 'groom') doing = there ? 'striegelt die Pferde' : 'geht zum Stall';
     else if (t?.type === 'dig') doing = there ? 'arbeitet im Stollen' : 'geht zur Mine';
     else if (t?.type === 'forge') doing = there ? 'schmiedet eine Waffe' : 'geht zur Schmiede';
@@ -1403,6 +1421,7 @@ export class Game {
     else if (k === 'kundschafter') doing = 'wartet auf die nächste Reise';
     else if (k === 'schmied' && !this.state.forge.length) doing = 'wartet auf eine Bestellung';
     else if (k === 'bergmann' && !this.nextOre()) doing = 'wartet: Das Lager ist voll';
+    else if (k === 'jaeger' && this.isFull('food') && this.isFull('furs') && !this.marketLevel()) doing = 'wartet: Das Lager ist voll';
     else if (k) doing = 'sucht Arbeit';
     else doing = v.route.length ? 'spaziert durchs Dorf' : 'wartet auf deinen Auftrag';
     const name = p?.name ?? 'Bewohner';
@@ -1665,6 +1684,10 @@ export class Game {
           ? TIMING.mineMs
           : task.type === 'fish'
             ? FISHING.fishMs
+            : task.type === 'hunt'
+              ? HUNTING.huntMs
+              : task.type === 'haul'
+                ? HUNTING.unloadMs
             : task.type === 'groom'
               ? HORSES.groomMs
               : task.type === 'dig'
@@ -1742,10 +1765,9 @@ export class Game {
   canViewSite(id: string): boolean {
     return this.mapUnlocked() && this.isKnown(id) && isTarget(placeById(id));
   }
-  /** Bis zu diesem Zeitpunkt ist ein Ort nach einem Sieg geplündert; 0 = nicht geplündert */
-  raidedUntil(id: string, now = this.now()): number {
-    const t = this.state.map.raided[id] ?? 0;
-    return t > now ? t : 0;
+  /** Hat man diesen Ort schon besiegt? Dann bleibt er besiegt und lässt sich nicht mehr angreifen. */
+  isConquered(id: string): boolean {
+    return this.state.map.conquered.includes(id);
   }
   /** Millisekunden, bis der laufende Kampf entschieden ist */
   battleRemainingMs(now = this.now()): number {
@@ -1756,6 +1778,7 @@ export class Game {
   attackBlocker(id: string): Blocker | null {
     const p = placeById(id);
     if (!this.canViewSite(id) || !isTarget(p)) return { short: 'Nicht möglich', long: 'Diesen Ort kannst du nicht angreifen.' };
+    if (this.isConquered(id)) return { short: 'Besiegt', long: `${p.name} hast du schon besiegt. Dort wehrt sich niemand mehr.` };
     const b = this.state.battle;
     if (b) {
       const where = placeById(b.place)?.name ?? 'einen Ort';
@@ -1767,8 +1790,6 @@ export class Game {
         ? { short: 'Räuber kommen', long: 'Räuber sind im Anmarsch: Deine Soldaten bleiben zur Verteidigung im Dorf.' }
         : { short: 'Überfall', long: 'Räuber sind im Dorf: Deine Soldaten verteidigen es gerade.' };
     }
-    const until = this.raidedUntil(id);
-    if (until) return { short: 'Geplündert', long: `${p.name} ist geplündert. In ${formatDuration((until - this.now()) / 1000)} sind Verteidiger und Beute wieder da.` };
     if (!this.state.army.length) return { short: 'Keine Soldaten', long: 'Du hast noch keine Soldaten. Bilde in der Kaserne welche aus.' };
     return null;
   }
@@ -2000,7 +2021,6 @@ export class Game {
     if (!b) return false;
     this.state.battle = null;
     const p = placeById(b.place);
-    const now = this.now();
     let riderless = 0;
     for (const id of b.fallen) {
       const sol = this.state.army.find((a) => a.id === id);
@@ -2031,7 +2051,7 @@ export class Game {
       }
       this.dropSpoils(p.id, loot);
       if (Object.keys(loot).length && !this.state.map.news.includes('spoils')) this.state.map.news.push('spoils');
-      this.state.map.raided[p.id] = now + BATTLE.recoverMs;
+      if (!this.isConquered(p.id)) this.state.map.conquered.push(p.id);
       this.state.stats.wins++;
       if (p.kind === 'volk') this.state.stats.jarls++;
     } else this.state.stats.losses++;
@@ -2095,33 +2115,40 @@ export class Game {
   }
 
   /**
-   * Einen Haufen Beute einsammeln. Gold passt immer, Vorräte nur so viel, wie im Lager Platz ist;
-   * der Rest bleibt liegen. Gibt zurück, wie viel eingesammelt wurde.
+   * Einen Haufen Beute einsammeln: Er ist danach immer ganz weg. Gold passt immer; von den Vorräten
+   * kommt ins Lager, was hineinpasst, den Rest verkaufen deine Leute gleich zum Marktpreis (auch ohne Markt).
+   * Gibt zurück, wie viel vom Haufen genommen wurde.
    */
   collectSpoil(id: string, i: number): number {
     const list = this.state.map.spoils[id];
     const pile = list?.[i];
     if (!list || !pile) return 0;
     const k = pile.k;
-    let take = pile.n;
-    if (k === 'gold') this.earnGold(take);
+    const n = pile.n;
+    let r = { stored: n, sold: 0, gold: 0 };
+    if (k === 'gold') this.earnGold(n);
     else {
-      take = Math.min(take, Math.max(0, Math.floor(this.capacity(k) - this.state.res[k])));
-      if (take <= 0) {
+      r = this.store(k, n, true);
+      // Was sich nicht verkaufen lässt (Eisen, Kohle), bleibt liegen, bis wieder Platz ist
+      if (r.stored + r.sold <= 0) {
         this.toast(`Dein Lager ist voll (${RES_NAMES[k]}). Die Beute bleibt hier liegen, bis wieder Platz ist.`);
         return 0;
       }
-      this.state.res[k] += take;
     }
-    pile.n -= take;
+    pile.n -= r.stored + r.sold;
     if (pile.n <= 0) list.splice(i, 1);
     if (!list.length) delete this.state.map.spoils[id];
     this.state.stats.spoils++;
-    this.emit({ type: 'spoilCollected', place: id, k, n: take, x: pile.x, z: pile.z, left: pile.n });
-    if (pile.n > 0) this.toast(`Lager voll: ${take} ${RES_NAMES[k]} eingesammelt, ${pile.n} bleiben liegen, bis wieder Platz ist.`);
-    else if (!list.length) this.toast(`Die ganze Beute von ${placeById(id)?.name ?? 'diesem Ort'} ist eingesammelt.`);
+    this.emit({ type: 'spoilCollected', place: id, k, n: r.stored, x: pile.x, z: pile.z, left: Math.max(0, pile.n), ...(r.sold ? { sold: r.sold, gold: r.gold } : {}) });
+    const name = RES_NAMES[k];
+    const all = !list.length ? ` Die ganze Beute von ${placeById(id)?.name ?? 'diesem Ort'} ist eingesammelt.` : '';
+    if (r.sold) {
+      const into = r.stored ? `${r.stored} ${name} ins Lager, ` : '';
+      this.toast(`Lager voll: ${into}${r.sold} ${name} verkauft${r.gold ? ` (+${r.gold} Gold)` : ''}.${all}`);
+    } else if (pile.n > 0) this.toast(`Lager voll: ${r.stored} ${name} eingesammelt, ${pile.n} bleiben liegen, bis wieder Platz ist.`);
+    else if (all) this.toast(all.trim());
     this.save();
-    return take;
+    return r.stored + r.sold;
   }
 
   /** Kundschafter zu einem Punkt der Weltkarte schicken */
@@ -2319,7 +2346,7 @@ export class Game {
     const goods = lots * this.rate(k, 'sell');
     this.state.res[k] -= goods;
     this.earnGold(lots);
-    this.toast(`Verkauft: ${goods} ${RES_NAMES[k]} für ${lots} Gold.`);
+    this.toast(`Verkauft: ${goods} ${resName(k, goods)} für ${lots} Gold.`);
     this.save();
     return true;
   }
@@ -2327,6 +2354,7 @@ export class Game {
   /** Am Markt kaufen: Jedes Los kostet 1 Gold */
   buy(k: TradeKey, lots = 1): boolean {
     if (!this.marketLevel()) return this.toast('Baue zuerst einen Markt.');
+    if (!this.buyable(k)) return this.toast(`${RES_NAMES[k]} kann man am Markt nicht kaufen.`);
     if (lots <= 0 || this.state.res.gold < lots) return this.toast('Dafür hast du nicht genug Gold.');
     if (!this.canBuy(k, lots)) return this.toast(`Dafür ist im Lager kein Platz mehr (${RES_NAMES[k]}).`);
     const goods = lots * this.rate(k, 'buy');
@@ -3720,6 +3748,11 @@ export class Game {
         .filter((w) => !this.busyWater.has(w.x * this.size + w.z))
         .slice(0, 4)
         .map((w) => ({ type: 'fish', x: w.x, z: w.z }));
+    } else if (k === 'jaeger') {
+      // Die Hütte muss fertig sein; ist für Fleisch und Felle kein Platz und kein Markt da, ruht die Jagd
+      if (!work.done || (this.isFull('food') && this.isFull('furs') && !this.marketLevel())) return null;
+      const c = this.huntingGround(v);
+      tasks = c ? [{ type: 'hunt', x: c.x, z: c.z }] : [];
     } else if (k === 'kundschafter') {
       // Der Kundschafter zieht nie von selbst los: Du schickst ihn auf der Weltkarte
       return null;
@@ -3767,6 +3800,37 @@ export class Game {
       }
     }
     return spots.sort((a, b) => a.d - b.d).map(({ x, z }) => ({ x, z }));
+  }
+
+  /** Begehbare Felder am Kartenrand, hinter denen Wald ist: Dort stehen viele Bäume in der Nähe */
+  forestEdge(): Cell[] {
+    if (!this.forestCells) {
+      const r = HUNTING.forestReach;
+      this.forestCells = [];
+      for (let i = 0; i < this.size; i++) {
+        for (const [x, z] of [[i, 0], [i, this.size - 1], [0, i], [this.size - 1, i]]) {
+          const near = this.world.trees.filter((t) => Math.hypot(t.x - x, t.z - z) <= r).length;
+          if (near >= HUNTING.forestTrees && !this.forestCells.some((c) => c.x === x && c.z === z)) this.forestCells.push({ x, z });
+        }
+      }
+    }
+    return this.forestCells.filter((c) => this.walkable(c.x, c.z));
+  }
+
+  /**
+   * Das Randfeld am Waldrand, das ein Jäger von seinem Platz aus am schnellsten erreicht. Bäume
+   * und der Fluss versperren manche; gibt es keinen erreichbaren Waldrand, geht er irgendwo am Rand hinaus.
+   */
+  huntingGround(v: Villager): Cell | null {
+    const grid = this.gridOf(v);
+    const from = this.cellOf(v.pos);
+    // Jeder Jäger nimmt ein eigenes Randfeld, damit sie nicht in einer Reihe hintereinander hinausgehen
+    const taken = new Set(this.villagers.filter((w) => w !== v && w.task?.type === 'hunt').map((w) => (w.task?.type === 'hunt' ? w.task.x * this.size + w.task.z : -1)));
+    const all = this.forestEdge();
+    const free = all.filter((c) => !taken.has(c.x * this.size + c.z));
+    const forest = free.length ? free : all;
+    const r = (forest.length ? findPath(grid, from, forest) : null) ?? findPath(grid, from, this.edgeCells());
+    return r ? r.cells[r.cells.length - 1] : null;
   }
 
   /** Eine Arbeit im Beruf ist geschafft: Erfahrung, vielleicht die nächste Stufe, dann eine Pause */
@@ -3937,6 +4001,10 @@ export class Game {
       const ground = goals.filter((c) => !this.fence[c.x][c.z]);
       return { goals: ground.length ? ground : goals, face: tileCenter(task.x, task.z, this.size) };
     }
+    if (task.type === 'hunt') {
+      // Am Randfeld hinaus in den Wald, Blick nach draußen
+      return { goals: [{ x: task.x, z: task.z }], face: this.beyondEdge({ x: task.x, z: task.z }) };
+    }
     const b = this.getBuilding(task.building);
     if (!b) return null;
     if (task.type === 'drill') {
@@ -3950,8 +4018,8 @@ export class Game {
       const doors = Array.from({ length: d.w }, (_, i) => this.doorCell(b, i)).filter((c): c is Cell => !!c);
       return { goals: doors.length ? doors : this.ring(b.x, b.z, d.w, d.h), face: this.centerOf(b) };
     }
-    if (task.type === 'groom') {
-      // Vor dem Stall an der Koppel, Blick auf die Pferde
+    if (task.type === 'groom' || task.type === 'haul') {
+      // Vor dem Stall an der Koppel, Blick auf die Pferde; der Jäger lädt vor seiner Hütte ab
       const { w } = this.dims(b);
       const doors = Array.from({ length: w }, (_, i) => this.doorCell(b, i)).filter((c): c is Cell => !!c);
       const d = this.dims(b);
@@ -3997,6 +4065,12 @@ export class Game {
       const route = this.routeFrom(r.cells, this.workSpot(last, target.face));
       route.push(this.minePortal(b));
       return { route, cost: r.cost, face: { x: target.face.x, z: target.face.z - 5 } };
+    }
+    if (task.type === 'hunt') {
+      // Bis zum Randfeld, dann hinaus in den Wald; dort verschwindet er (siehe updateWalker)
+      const route = this.routeFrom(r.cells, tileCenter(last.x, last.z, this.size));
+      route.push(target.face);
+      return { route, cost: r.cost, face: target.face };
     }
     return { route: this.routeFrom(r.cells, this.workSpot(last, target.face)), cost: r.cost, face: target.face };
   }
@@ -4088,6 +4162,19 @@ export class Game {
     }
     if (!best) return this.toast('Dorthin führt kein Weg. Vielleicht stehen Bäume oder Wasser im Weg.');
     this.startTask(best.v, task, best.plan);
+    return true;
+  }
+
+  /** Ein Jäger ist aus dem Wald zurück und trägt die Beute zur Hütte (auch wenn er den Beruf inzwischen los ist); false ohne Hütte */
+  private haulHome(v: Villager, now: number): boolean {
+    const hut = this.workplaceOf('jaeger');
+    if (!hut) return false;
+    const haul: Task = { type: 'haul', building: hut.id };
+    const plan = this.taskRoute(v, haul);
+    if (!plan) return false;
+    this.startTask(v, haul, plan);
+    v.workStart = now;
+    v.walking = v.route.length > 0;
     return true;
   }
 
@@ -4269,8 +4356,8 @@ export class Game {
       v.face = null;
       this.goHome(v, now);
     }
-    // Aus dem Stollen zurück (fertig, Beruf weg, Mine abgerissen): wieder vor der Mine stehen
-    if (v.exit && v.task?.type !== 'dig') {
+    // Aus dem Stollen oder dem Wald zurück (fertig, Beruf weg, Mine abgerissen): wieder vor der Mine oder am Waldrand stehen
+    if (v.exit && !goesAway(v.task)) {
       v.pos = v.exit;
       v.exit = undefined;
       v.inside = false;
@@ -4290,15 +4377,15 @@ export class Game {
       if (dist <= step) {
         v.pos = { x: target.x, z: target.z };
         v.route.shift();
-        // Letzter Schritt eines Bergmanns führt in den Stollen: Hier vor der Mine kommt er wieder heraus
-        if (v.route.length === 1 && v.task?.type === 'dig') v.exit = { x: v.pos.x, z: v.pos.z };
+        // Letzter Schritt eines Bergmanns führt in den Stollen, der eines Jägers in den Wald: Hier kommt er wieder heraus
+        if (v.route.length === 1 && goesAway(v.task)) v.exit = { x: v.pos.x, z: v.pos.z };
         if (v.route.length) {
           if (!this.passableAt(v, v.route[0])) this.reroute(v, now);
         } else if (v.task) {
           v.workStart = now;
           if (v.face) v.heading = Math.atan2(v.face.x - v.pos.x, v.face.z - v.pos.z);
-          // Bergleute arbeiten drinnen im Stollen
-          if (v.task.type === 'dig') v.inside = true;
+          // Bergleute arbeiten drinnen im Stollen, Jäger draußen im Wald
+          if (goesAway(v.task)) v.inside = true;
         } else if (v.mount !== undefined && !v.leaving) {
           // Zurück von der Reise: am Stall absteigen
           this.unmount(v, now);
@@ -4320,11 +4407,13 @@ export class Game {
         const task = v.task;
         v.task = null;
         v.face = null;
-        if (task.type === 'dig') {
+        if (goesAway(task)) {
           v.inside = false;
           if (v.exit) v.pos = v.exit;
           v.exit = undefined;
         }
+        // Zurück von der Jagd: Er trägt die Beute zur Hütte, erst dort zählt sie
+        if (task.type === 'hunt' && this.haulHome(v, now)) return;
         if (task.type === 'drill') this.finishDrill(v, now);
         else if (this.complete(task, now) && v.job) this.practice(v, now);
         this.goHome(v, now);
@@ -4396,15 +4485,16 @@ export class Game {
   }
 
   /**
-   * Rohstoff einlagern, so weit Platz ist. Steht ein Markt, verkauft er den Rest gegen Gold;
-   * was noch kein ganzes Gold ergibt, merkt er sich für das nächste Mal.
+   * Rohstoff einlagern, so weit Platz ist. Steht ein Markt (oder ist sell gesetzt, wie bei Beute),
+   * wird der Rest gegen Gold verkauft; was noch kein ganzes Gold ergibt, merkt er sich für das nächste Mal.
    */
-  private store(k: Exclude<ResKey, 'gold'>, n: number): { stored: number; sold: number; gold: number } {
-    const stored = Math.max(0, Math.min(n, this.capacity(k) - this.state.res[k]));
+  private store(k: Exclude<ResKey, 'gold'>, n: number, sell = false): { stored: number; sold: number; gold: number } {
+    const room = this.capacity(k) - this.state.res[k];
+    const stored = Math.max(0, Math.min(n, sell ? Math.floor(room) : room));
     this.state.res[k] += stored;
     // Eisen und Kohle handelt der Markt nicht
-    if (k === 'iron' || k === 'coal') return { stored, sold: 0, gold: 0 };
-    const sold = this.marketLevel() ? n - stored : 0;
+    if (!isTradeKey(k)) return { stored, sold: 0, gold: 0 };
+    const sold = this.marketLevel() || sell ? n - stored : 0;
     if (sold <= 0) return { stored, sold: 0, gold: 0 };
     const rate = this.rate(k, 'sell');
     const total = (this.state.surplus[k] ?? 0) + sold;
@@ -4421,7 +4511,7 @@ export class Game {
 
   /** Zeigt über der Arbeitsstelle, was eingelagert und was verkauft wurde */
   private showGain(k: TradeKey, r: { stored: number; sold: number; gold: number }, at: Vec3): void {
-    if (r.stored) this.emit({ type: 'float', text: `+${r.stored} ${RES_NAMES[k]}`, at });
+    if (r.stored) this.emit({ type: 'float', text: `+${r.stored} ${resName(k, r.stored)}`, at });
     if (!r.sold) return;
     this.emit({ type: 'float', text: r.gold ? `+${r.gold} Gold` : `${r.sold} ${RES_NAMES[k]} verkauft`, at, delay: r.stored ? 200 : 0 });
     const now = this.now();
@@ -4499,6 +4589,25 @@ export class Game {
       this.state.stats.fish++;
       this.emit({ type: 'fishCaught', x: task.x, z: task.z });
       this.showGain('food', r, at);
+      this.gainXP(YIELD.xpHarvest, at, 380);
+    } else if (task.type === 'hunt') {
+      // Die Jagd selbst bringt noch nichts: Erst an der Hütte wird abgeladen (haul)
+      return false;
+    } else if (task.type === 'haul') {
+      // Ohne Jägerhütte (abgerissen) verdirbt die Beute
+      const hut = this.getBuilding(task.building);
+      if (!hut || hut.type !== 'jaegerhuette' || !hut.done) return false;
+      const at = this.labelAnchor(hut);
+      const meat = this.store('food', atLevel(HUNTING.meat, hut.level));
+      const furs = this.store('furs', atLevel(HUNTING.furs, hut.level));
+      if (!meat.stored && !meat.sold && !furs.stored && !furs.sold) {
+        this.storageFull('food', at);
+        return false;
+      }
+      this.state.stats.hunts++;
+      this.state.stats.furs += furs.stored + furs.sold;
+      this.showGain('food', meat, at);
+      this.showGain('furs', furs, { ...at, y: at.y + 0.35 });
       this.gainXP(YIELD.xpHarvest, at, 380);
     } else if (task.type === 'dig') {
       // Ohne Mine (abgerissen) gibt es nichts; ist das Erz inzwischen voll, nimmt er das andere

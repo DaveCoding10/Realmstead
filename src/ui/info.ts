@@ -11,6 +11,7 @@ import {
   GUILD,
   HORSES,
   HORSE_LEVELS,
+  HUNTING,
   JOB_RANKS,
   MINE,
   PROMOTION,
@@ -86,7 +87,7 @@ export function buildingInfo(type: BuildingType): string {
       case 'feld':
         return ['Hier wächst Getreide. Ist es reif, tippe auf das Feld. Hast du Bauern, ernten sie von selbst.'];
       case 'lager':
-        return ['Hier liegen Holz, Nahrung und Stein, später auch Eisen und Kohle. Ist das Lager voll, geht nichts mehr hinein. Eine höhere Stufe schafft Platz.'];
+        return ['Hier liegen Holz, Nahrung und Stein, später auch Eisen, Kohle und Felle. Ist das Lager voll, geht nichts mehr hinein. Eine höhere Stufe schafft Platz.'];
       case 'brunnen':
         return ['Frisches Wasser: Alle Bewohner arbeiten schneller.'];
       case 'saege':
@@ -97,6 +98,11 @@ export function buildingInfo(type: BuildingType): string {
         return ['Erst mit dem Steinbruch gibt es Stein: Tippe auf Felsen. Hier arbeiten die Steinhauer.'];
       case 'fischerhuette':
         return ['Fischer angeln am Wasser bei der Hütte. Jeder Fang bringt Nahrung.'];
+      case 'jaegerhuette':
+        return [
+          `Jäger aus dem Zunfthaus ziehen von selbst am Waldrand hinaus. Nach etwa ${Math.round(HUNTING.huntMs / 1000)} Sekunden kommen sie mit einem Reh zurück und laden es an der Hütte ab: ${HUNTING.meat[0]} Nahrung und ${HUNTING.furs[0]} Fell, auf Stufe 2 ${HUNTING.meat[1]} Nahrung und ${HUNTING.furs[1]} Felle.`,
+          'Felle verkaufst du am Markt, jedes für 1 Gold. Ist das Lager voll, verkauft der Markt sie von selbst.',
+        ];
       case 'baeckerei':
         return [
           `Der Bäcker macht aus Getreide mehr Nahrung. Gebacken wird, sobald ${BAKERY.grain + BAKERY.reserve} Nahrung im Lager sind.`,

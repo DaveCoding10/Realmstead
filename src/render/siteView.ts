@@ -8,6 +8,8 @@
  * - Aufstellen: Eine helle Fläche zeigt, wo eigene Truppen stehen dürfen, dort stehen sie.
  * - Kampf: Eine eigene Simulation mit demselben Startwert wie im Spiel spielt den Kampf ab.
  *   Danach ist der Ort verwüstet und wird beim nächsten Ansehen neu aufgebaut.
+ * - Besiegt: Niemand lebt mehr dort. Die Verteidiger liegen am Boden, Rauch steigt auf,
+ *   die Fahne von Eichenau weht, und die Vorräte des Ortes sind fort.
  */
 import {
   CanvasTexture,
@@ -35,10 +37,10 @@ import { mulberry32 } from '../game/rng';
 import { createSite, type SiteLayout, type SiteThing, type SiteUnit } from '../game/sites';
 import type { BattleData, ResKey, SpoilPile, Vec3 } from '../game/types';
 import { COLORS, aimArcher, box, cone, cyl, dustMaterial, gallop, ico, makeRock, makeTree, part, smokeGeometry } from './models';
-import { TOWER_TOP, makeDefender, makeGate, makeSiteBuilding, makeSpoil, makeTroop, makeWallPiece, type SiteAnim, type SiteFigure } from './siteModels';
+import { TOWER_TOP, makeConquestBanner, makeDefender, makeGate, makeSiteBuilding, makeSpoil, makeTroop, makeWallPiece, type SiteAnim, type SiteFigure } from './siteModels';
 
 /** Was unter dem Finger liegt */
-export type SitePick = { kind: 'building'; thing: SiteThing } | { kind: 'unit'; unit: Exclude<DefenderKind, 'turm'> };
+export type SitePick = { kind: 'building'; thing: SiteThing } | { kind: 'unit'; unit: Exclude<DefenderKind, 'turm'>; fallen?: boolean };
 
 /** Eine eigene Truppe beim Aufstellen */
 export interface PlacedTroop {
@@ -77,7 +79,7 @@ const hitMat = new MeshBasicMaterial();
 /** Unsichtbarer Trefferkörper um einen Haufen Beute: groß genug für einen Finger */
 const spoilHitGeo = new CylinderGeometry(0.42, 0.42, 0.7, 8);
 /** Farbe der Splitter, wenn ein Haufen eingesammelt wird */
-const SPOIL_FX: Record<ResKey, string> = { gold: '#E8C547', wood: '#8A5E3A', food: '#C98E46', stone: '#9A948A', iron: '#6E747C', coal: '#2E2B29' };
+const SPOIL_FX: Record<ResKey, string> = { gold: '#E8C547', wood: '#8A5E3A', food: '#C98E46', stone: '#9A948A', iron: '#6E747C', coal: '#2E2B29', furs: '#A0703F' };
 
 /* ---------- Lebensbalken ---------- */
 const BAR_W = 0.44;
@@ -161,7 +163,16 @@ interface SiteEntry {
   ground: CanvasTexture;
   /** Helle Fläche zum Aufstellen, erst bei Bedarf gemalt */
   overlay: Mesh | null;
+  /** Besiegter Ort: niemand lebt mehr dort */
+  conquered: boolean;
+  /** Rauchsäulen über einem besiegten Ort (je Säule einige Wölkchen) */
+  smoke: { x: number; z: number; y: number; puffs: Mesh[] }[];
 }
+
+/** Wölkchen über einem besiegten Ort: so viele je Säule und so lange steigt eines auf (Sekunden) */
+const SMOKE_PUFFS = 6;
+const SMOKE_RISE_S = 5.5;
+const smokePuffGeo = ico(0.13);
 
 /** Eine Figur im Kampf */
 interface FighterView {
@@ -243,14 +254,24 @@ export class SiteView {
     s.add(this.spoilGroup);
   }
 
-  /** Den Plan eines Ortes zeigen; null, wenn man ihn nicht ansehen kann */
-  show(id: string): SiteLayout | null {
+  /** Den Plan eines Ortes zeigen; null, wenn man ihn nicht ansehen kann. Besiegt: ohne Lebende. */
+  show(id: string, conquered = false): SiteLayout | null {
     if (this.fight && this.fight.data.place !== id) this.endFight();
     let entry = this.sites.get(id);
+    // Inzwischen besiegt (oder ein alter Stand): neu aufbauen, außer der Kampf läuft hier noch
+    if (entry && entry.conquered !== conquered && this.fight?.data.place !== id) {
+      if (this.current === entry) {
+        this.scene.remove(entry.group);
+        this.current = null;
+      }
+      this.sites.delete(id);
+      entry.ground.dispose();
+      entry = undefined;
+    }
     if (!entry) {
       const layout = createSite(id);
       if (!layout) return null;
-      entry = this.build(layout);
+      entry = this.build(layout, conquered);
       this.sites.set(id, entry);
     }
     if (this.current && this.current !== entry) this.scene.remove(this.current.group);
@@ -269,7 +290,7 @@ export class SiteView {
     return { x: x - SITE.size / 2, z: z - SITE.size / 2 };
   }
 
-  private build(L: SiteLayout): SiteEntry {
+  private build(L: SiteLayout, conquered = false): SiteEntry {
     const group = new Group();
     const anim: SiteAnim = { flags: [], fires: [], glints: [] };
     const pickables: Object3D[] = [];
@@ -301,13 +322,15 @@ export class SiteView {
     let loot: Vec3 | null = null;
     const towers: Object3D[] = [];
     for (const b of L.buildings) {
+      // Die Beutehaufen der Räuber hat man nach dem Sieg mitgenommen
+      if (conquered && b.kind === 'beute') continue;
       const m = makeSiteBuilding(b.kind, L.id, stone, level, anim, b.kind === 'zelt' ? tents++ : 0);
       const p = this.world(b.x + b.w / 2, b.z + b.h / 2);
       m.position.set(p.x, 0, p.z);
       tag(m, { kind: 'building', thing: b.kind });
       group.add(m);
       if (b.kind === 'turm') towers.push(m);
-      if (b.kind === 'lager' || (b.kind === 'beute' && !loot)) loot = { x: p.x, y: b.kind === 'lager' ? 1.35 : 0.95, z: p.z };
+      if (!conquered && (b.kind === 'lager' || (b.kind === 'beute' && !loot))) loot = { x: p.x, y: b.kind === 'lager' ? 1.35 : 0.95, z: p.z };
     }
 
     // Palisade und Mauer: Jedes Stück läuft in die Richtung seiner Nachbarn
@@ -351,6 +374,10 @@ export class SiteView {
 
     const units: UnitEntry[] = [];
     let leader: UnitEntry | null = null;
+    if (conquered) {
+      const smoke = this.ruins(L, group, anim, tag);
+      return { layout: L, group, anim, units, pickables, leader, loot: null, walls, towers, ground: groundTex, overlay: null, conquered, smoke };
+    }
     L.units.forEach((u, i) => {
       const fig = makeDefender(u.kind, L.id);
       const y = u.onTower ? TOWER_TOP[stone ? 'stein' : 'holz'] : 0;
@@ -367,7 +394,56 @@ export class SiteView {
       units.push(e);
       if (u.kind === 'jarl' || u.kind === 'hauptmann') leader = e;
     });
-    return { layout: L, group, anim, units, pickables, leader, loot, walls, towers, ground: groundTex, overlay: null };
+    return { layout: L, group, anim, units, pickables, leader, loot, walls, towers, ground: groundTex, overlay: null, conquered, smoke: [] };
+  }
+
+  /**
+   * Besiegter Ort: Die Verteidiger liegen, wo sie standen (wer auf einem Turm stand, liegt davor),
+   * über einigen Häusern steigt Rauch auf, und dort, wo der Anführer stand, weht die eigene Fahne.
+   */
+  private ruins(L: SiteLayout, group: Group, anim: SiteAnim, tag: (o: Object3D, pick: SitePick) => void): SiteEntry['smoke'] {
+    const rnd = mulberry32(SITE.seed + L.units.length * 7 + L.buildings.length);
+    let flagAt: { x: number; z: number } | null = null;
+    for (const u of L.units) {
+      const fig = makeDefender(u.kind, L.id);
+      const animal = u.kind === 'wolf' || u.kind === 'baer';
+      // Vom Turm gestürzt: ein Stück vor dem Turm
+      const off = u.onTower ? 0.75 : 0;
+      const p = this.world(u.x + off * Math.sin(u.rot), u.z + off * Math.cos(u.rot));
+      fig.root.position.set(p.x, 0, p.z);
+      fig.root.rotation.y = u.rot + (rnd() - 0.5) * 1.6;
+      fig.body.rotation.set(animal ? 0 : -1.45, 0, animal ? 1.5 : 0);
+      if (fig.bow) aimArcher(fig.bow, 0, 0, false);
+      const hit = new Mesh(hitGeo, hitMat);
+      hit.visible = false;
+      hit.position.y = 0.2;
+      fig.root.add(hit);
+      tag(fig.root, { kind: 'unit', unit: u.kind, fallen: true });
+      group.add(fig.root);
+      if (u.kind === 'jarl' || u.kind === 'hauptmann') flagAt = { x: u.x + 0.7, z: u.z + 0.5 };
+    }
+    // Ohne Anführer (Tiere): mitten im Ort
+    if (!flagAt) flagAt = { x: (L.core.x0 + L.core.x1 + 1) / 2 + 0.6, z: (L.core.z0 + L.core.z1 + 1) / 2 + 0.6 };
+    const fp = this.world(flagAt.x, flagAt.z);
+    const flag = makeConquestBanner(anim);
+    flag.position.set(fp.x, 0, fp.z);
+    flag.rotation.y = -0.6;
+    group.add(flag);
+    // Rauch über bis zu drei Häusern, Zelten oder dem Langhaus
+    const smoke: SiteEntry['smoke'] = [];
+    const burnt = L.buildings.filter((b) => b.kind === 'haus' || b.kind === 'halle' || b.kind === 'zelt' || b.kind === 'lager' || b.kind === 'burg' || b.kind === 'hoehle');
+    for (let i = 0; i < burnt.length && smoke.length < 3; i += Math.max(1, Math.floor(burnt.length / 3))) {
+      const b = burnt[i];
+      const c = this.world(b.x + b.w / 2, b.z + b.h / 2);
+      const puffs: Mesh[] = [];
+      for (let k = 0; k < SMOKE_PUFFS; k++) {
+        const m = new Mesh(smokePuffGeo, new MeshLambertMaterial({ color: '#6E6862', flatShading: true, transparent: true, opacity: 0.5, depthWrite: false }));
+        group.add(m);
+        puffs.push(m);
+      }
+      smoke.push({ x: c.x, z: c.z, y: b.kind === 'hoehle' ? 0.9 : b.kind === 'halle' || b.kind === 'burg' ? 1.5 : 1.0, puffs });
+    }
+    return smoke;
   }
 
   /** Boden: Wiese, festgetretene Erde im Dorf, Wege */
@@ -916,6 +992,15 @@ export class SiteView {
     });
     if (this.fight) this.advance(now);
     else for (const u of e.units) this.animateUnit(u, t);
+    // Über einem besiegten Ort steigt langsam Rauch auf
+    e.smoke.forEach((s, j) => {
+      s.puffs.forEach((m, k) => {
+        const a = (t / SMOKE_RISE_S + k / SMOKE_PUFFS + j * 0.37) % 1;
+        m.position.set(s.x + Math.sin(a * 3 + j + k) * 0.12 + a * 0.35, s.y + a * 1.8, s.z + Math.cos(a * 2 + k) * 0.08);
+        m.scale.setScalar(0.7 + a * 2.4);
+        (m.material as MeshLambertMaterial).opacity = 0.55 * Math.min(1, a * 5) * (1 - a);
+      });
+    });
     // Aufgestellte Truppen warten ungeduldig
     if (this.deploying) {
       for (const [id, { fig }] of this.troopFigs) fig.body.position.y = Math.abs(Math.sin(t * 2.4 + id)) * 0.012;

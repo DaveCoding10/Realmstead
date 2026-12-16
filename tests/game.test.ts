@@ -517,7 +517,7 @@ describe('Markt', () => {
     expect(g.sell('wood')).toBe(false);
     expect(toasts().at(-1)).toContain('nicht genug Holz');
     expect(g.buy('stone')).toBe(true);
-    expect(g.state.res.stone).toBe(MARKET.buy.stone[0]);
+    expect(g.state.res.stone).toBe(MARKET.buy.stone![0]);
     expect(g.state.res.gold).toBe(1);
     // Gekauftes zählt nicht als verdientes Gold
     expect(g.state.stats.gold).toBe(2);
@@ -551,7 +551,7 @@ describe('Markt', () => {
     // Kaufen: begrenzt durch Gold …
     expect(g.maxBuy('food')).toBe(5);
     // … und durch den Platz im Lager
-    const buy = MARKET.buy.food[0];
+    const buy = MARKET.buy.food![0];
     g.state.res.food = g.capacity('food') - 2 * buy - 1;
     expect(g.maxBuy('food')).toBe(2);
     expect(g.sell('wood', g.maxSell('wood') + 1)).toBe(false);
@@ -563,14 +563,20 @@ describe('Markt', () => {
   it('eine höhere Stufe hat bessere Kurse', () => {
     const g = newGame();
     const m = withMarket(g);
-    const first = TRADE_GOODS.map((k) => g.rate(k, 'sell'));
+    // Felle kosten auf jeder Stufe 1 Fell je Gold, billiger geht es nicht
+    const goods = TRADE_GOODS.filter((k) => k !== 'furs');
+    const first = goods.map((k) => g.rate(k, 'sell'));
     m.level = 3;
-    TRADE_GOODS.forEach((k, i) => expect(g.rate(k, 'sell')).toBeLessThan(first[i]));
+    goods.forEach((k, i) => expect(g.rate(k, 'sell')).toBeLessThan(first[i]));
+    expect(g.rate('furs', 'sell')).toBe(1);
   });
 
   it('durch Hin- und Hertauschen lässt sich kein Gold vermehren', () => {
     for (const k of TRADE_GOODS) {
-      MARKET.sell[k].forEach((sell, i) => expect(MARKET.buy[k][i], `${k} Stufe ${i + 1}`).toBeLessThan(sell));
+      // Felle kann man nicht kaufen
+      const buy = MARKET.buy[k];
+      if (k === 'furs') expect(buy).toBeUndefined();
+      else MARKET.sell[k].forEach((sell, i) => expect(buy?.[i], `${k} Stufe ${i + 1}`).toBeLessThan(sell));
     }
   });
 
@@ -2504,13 +2510,14 @@ describe('Weltkarte', () => {
     delete old.stats.scouts;
     storage.setItem(SAVE_KEY, JSON.stringify(old));
     const a = newGame();
-    expect(a.state.map).toEqual({ opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null, catch: null, shy: {}, news: [], spoils: {} });
+    expect(a.state.map).toEqual({ opened: false, seen: [], known: [], looted: [], viewed: [], conquered: [], scout: null, catch: null, shy: {}, news: [], spoils: {} });
     expect(a.state.stats.scouts).toBe(0);
 
     old.map = { opened: 1, seen: [[0, 0, 5, 5, 2], [1, 2], 'x', [0, 0, 0, 0, NaN]], known: ['wolfsbau', 'gibtsnicht', 'eichenau', 'wolfsbau'], looted: [3], viewed: ['wolfsbau', 7, 'wolfsbau'], raided: { wolfsbau: 123, gibtsnicht: 5, hohlweg: 'x', ruine: 9 }, scout: { x: 1 } };
     storage.setItem(SAVE_KEY, JSON.stringify(old));
     const b = newGame();
-    expect(b.state.map).toEqual({ opened: true, seen: [[0, 0, 5, 5, 2]], known: ['wolfsbau'], looted: [], viewed: ['wolfsbau'], raided: { wolfsbau: 123 }, scout: null, catch: null, shy: {}, news: [], spoils: {} });
+    // Was früher eine Weile geplündert war, ist jetzt für immer besiegt
+    expect(b.state.map).toEqual({ opened: true, seen: [[0, 0, 5, 5, 2]], known: ['wolfsbau'], looted: [], viewed: ['wolfsbau'], conquered: ['wolfsbau'], scout: null, catch: null, shy: {}, news: [], spoils: {} });
   });
 
   it('neue Aufgaben nach „Erreiche Level 10“, auch für Spielstände, die schon alles erfüllt hatten', () => {
@@ -2772,9 +2779,10 @@ describe('Kampf und Bogenschützen', () => {
     expect(g.state.xp).toBeGreaterThanOrEqual(xp + gained);
     expect(g.state.stats.wins).toBe(1);
     expect(g.state.stats.jarls).toBe(0);
-    expect(g.raidedUntil('wolfsbau')).toBe(clock + BATTLE.recoverMs);
-    const until = g.raidedUntil('wolfsbau');
-    expect(g.attackBlocker('wolfsbau')?.short).toBe('Geplündert');
+    // Der Ort bleibt für immer besiegt
+    expect(g.isConquered('wolfsbau')).toBe(true);
+    expect(g.state.map.conquered).toEqual(['wolfsbau']);
+    expect(g.attackBlocker('wolfsbau')?.short).toBe('Besiegt');
     expect(g.soldiers).toHaveLength(6 - b.fallen.length);
     expect(g.state.army).toHaveLength(6 - b.fallen.length);
     const ended = events.find((e) => e.type === 'battleEnded');
@@ -2783,10 +2791,13 @@ describe('Kampf und Bogenschützen', () => {
     expect(toasts().some((t) => t.startsWith(`Sieg bei Wolfsbau! +${gained} EP. Die Beute (60 Nahrung und 10 Gold) liegt dort bereit`))).toBe(true);
     // Die Erfahrung steigt über der Kaserne auf
     expect(events.some((e) => e.type === 'float' && e.text === `+${gained} EP` && e.at.x === g.labelAnchor(k).x)).toBe(true);
-    // Nach einer Weile sind Wölfe und Beute wieder da
-    clock = until;
-    expect(g.attackBlocker('wolfsbau')).toBeNull();
-    expect(clock - start).toBeGreaterThanOrEqual(b.dur + BATTLE.recoverMs);
+    // Auch viel später kommen keine Wölfe zurück, und angreifen lässt er sich nicht mehr
+    clock += 24 * 3600_000;
+    run(g, 0.5);
+    expect(g.attackBlocker('wolfsbau')?.long).toBe('Wolfsbau hast du schon besiegt. Dort wehrt sich niemand mehr.');
+    expect(g.attack('wolfsbau', [{ soldier: g.state.army[0].id, x: b.troops[0].x, z: b.troops[0].z }])).toBe(false);
+    expect(g.state.battle).toBeNull();
+    expect(clock - start).toBeGreaterThan(b.dur);
   });
 
   it('Erfahrung: ein Dorf bringt doppelt so viel wie ein Lager, besiegte Verteidiger zählen auch bei einer Niederlage', () => {
@@ -2844,7 +2855,7 @@ describe('Kampf und Bogenschützen', () => {
     expect(g.state.stats.fallen).toBe(1);
     expect(g.state.stats.losses).toBe(1);
     expect(g.state.res.gold).toBe(gold);
-    expect(g.raidedUntil('hohlweg')).toBe(0);
+    expect(g.isConquered('hohlweg')).toBe(false);
     expect(toasts().at(-1)).toBe('Niederlage bei Räuberlager am Hohlweg. Keiner deiner Soldaten hat überlebt.');
     // Nach einer Weile zieht jemand Neues ein
     g.state.res.food = 200;

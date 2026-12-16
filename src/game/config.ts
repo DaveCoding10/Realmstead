@@ -15,7 +15,7 @@ export const SAVE_KEY = 'realmstead-save-v1';
 export const LEGACY_SAVE_KEY = 'eichenau-prototyp-v1';
 export const VILLAGE_NAME = 'Eichenau';
 
-export const START_RESOURCES: Resources = { wood: 30, food: 20, stone: 0, gold: 0, iron: 0, coal: 0 };
+export const START_RESOURCES: Resources = { wood: 30, food: 20, stone: 0, gold: 0, iron: 0, coal: 0, furs: 0 };
 
 export const START_LAYOUT: {
   buildings: { type: BuildingType; x: number; z: number; ripeInSec?: number }[];
@@ -213,8 +213,8 @@ export const rankName = (kind: TroopKind, rank: number): RankDef => TROOPS[kind]
 /* ---------- Berufe ---------- */
 
 /** Berufe: Wer einen hat, arbeitet von selbst. Vergeben werden sie im Zunfthaus. */
-export type JobKind = 'holzfaeller' | 'bauer' | 'steinhauer' | 'fischer' | 'baecker' | 'pferdeknecht' | 'kundschafter' | 'bergmann' | 'schmied';
-export const JOB_ORDER: JobKind[] = ['holzfaeller', 'bauer', 'steinhauer', 'fischer', 'baecker', 'bergmann', 'schmied', 'pferdeknecht', 'kundschafter'];
+export type JobKind = 'holzfaeller' | 'bauer' | 'steinhauer' | 'fischer' | 'jaeger' | 'baecker' | 'pferdeknecht' | 'kundschafter' | 'bergmann' | 'schmied';
+export const JOB_ORDER: JobKind[] = ['holzfaeller', 'bauer', 'steinhauer', 'fischer', 'jaeger', 'baecker', 'bergmann', 'schmied', 'pferdeknecht', 'kundschafter'];
 
 export interface JobDef {
   name: string;
@@ -257,6 +257,11 @@ export const JOBS: Record<JobKind, JobDef> = {
     name: 'Fischer', female: 'Fischerin', plural: 'Fischer', work: 'fischerhuette', slots: [2, 3], exp: 1,
     at: { in: 'in der Fischerhütte', a: 'eine Fischerhütte', the: 'die Fischerhütte' },
     text: 'Angelt von selbst am Wasser bei der Fischerhütte. Jeder Fang bringt Nahrung.',
+  },
+  jaeger: {
+    name: 'Jäger', female: 'Jägerin', plural: 'Jäger', work: 'jaegerhuette', slots: [2, 3], exp: 3, unit: ['Jagd', 'Jagden'],
+    at: { in: 'in der Jägerhütte', a: 'eine Jägerhütte', the: 'die Jägerhütte' },
+    text: 'Zieht von selbst hinaus in den Wald und kommt nach einer Weile mit Fleisch und Fellen zurück.',
   },
   baecker: {
     name: 'Bäcker', female: 'Bäckerin', plural: 'Bäcker', work: 'baeckerei', slots: [1, 1], exp: 3,
@@ -385,6 +390,26 @@ export const FISHING = {
   catch: [4, 6],
   /** So weit (in Feldern) von der Hütte entfernt angeln sie höchstens */
   reach: 6,
+};
+
+/**
+ * Jäger ziehen am Waldrand aus dem Dorf hinaus, jagen draußen eine Weile und tragen
+ * Fleisch (Nahrung) und Felle zur Jägerhütte. Eine Jagd dauert länger als ein Fang am Fluss,
+ * bringt dafür aber viel auf einmal.
+ */
+export const HUNTING = {
+  /** So lange ist ein Jäger draußen im Wald (Lehrling, ohne Brunnen und Werkzeug) */
+  huntMs: 40000,
+  /** So lange lädt er die Beute an der Hütte ab */
+  unloadMs: 1500,
+  /** Nahrung je Jagd, nach Stufe der Jägerhütte */
+  meat: [12, 18],
+  /** Felle je Jagd, nach Stufe der Jägerhütte */
+  furs: [1, 2],
+  /** Ein Feld am Kartenrand ist Waldrand, wenn so viele Bäume in der Nähe stehen … */
+  forestTrees: 3,
+  /** … und zwar höchstens so weit entfernt (in Feldern) */
+  forestReach: 3.5,
 };
 
 /**
@@ -609,8 +634,6 @@ export const MAX_DIFFICULTY = DIFFICULTY_NAMES.length;
  */
 export const BATTLE = {
   steepness: 3,
-  /** Nach einem Sieg ist ein Ort so lange geplündert, dann sind Verteidiger und Beute wieder da */
-  recoverMs: 30 * 60 * 1000,
   /** Erfahrung für einen Sieg je Schwierigkeit 1 … 5 */
   xpWin: [30, 50, 80, 120, 180],
   /** Ein Dorf samt Jarl zu besiegen bringt so viel mal mehr Erfahrung als ein Räuberlager oder eine Höhle */
@@ -1007,14 +1030,16 @@ export const EFFECTS = {
  * Beim Kaufen bekommt man für 1 Gold weniger, als man beim Verkaufen dafür hergibt,
  * sonst ließe sich Gold durch Hin- und Hertauschen vermehren.
  */
-export const MARKET: { sell: Record<TradeKey, number[]>; buy: Record<TradeKey, number[]> } = {
+export const MARKET: { sell: Record<TradeKey, number[]>; buy: Partial<Record<TradeKey, number[]>> } = {
   /** So viel gibt man für 1 Gold her */
-  sell: { wood: [10, 8, 6], food: [10, 8, 6], stone: [5, 4, 3] },
-  /** So viel bekommt man für 1 Gold */
+  sell: { wood: [10, 8, 6], food: [10, 8, 6], stone: [5, 4, 3], furs: [1, 1, 1] },
+  /** So viel bekommt man für 1 Gold (Felle kauft man nicht, die bringt der Jäger) */
   buy: { wood: [4, 5, 5], food: [4, 5, 5], stone: [2, 2, 2] },
 };
 /** Reihenfolge der Waren im Markt */
-export const TRADE_GOODS: TradeKey[] = ['wood', 'food', 'stone'];
+export const TRADE_GOODS: TradeKey[] = ['wood', 'food', 'stone', 'furs'];
+/** Handelt der Markt mit dieser Ware? */
+export const isTradeKey = (k: ResKey): k is TradeKey => (TRADE_GOODS as ResKey[]).includes(k);
 
 /** Wert für eine Stufe; über der letzten Stufe gilt der letzte Wert */
 export const atLevel = (values: number[], level: number): number => values[Math.max(0, Math.min(level, values.length) - 1)];
@@ -1072,7 +1097,9 @@ export function nextLimitLevel(type: BuildingType, level: number): number | null
 /** Abreißen: Anteil der Kosten, den man zurückbekommt (eine Baustelle gibt alles zurück) */
 export const DEMOLISH = { refund: 0.5 };
 
-export const RES_NAMES: Record<ResKey, string> = { wood: 'Holz', food: 'Nahrung', stone: 'Stein', gold: 'Gold', iron: 'Eisen', coal: 'Kohle' };
+export const RES_NAMES: Record<ResKey, string> = { wood: 'Holz', food: 'Nahrung', stone: 'Stein', gold: 'Gold', iron: 'Eisen', coal: 'Kohle', furs: 'Felle' };
+/** Name eines Rohstoffs zu einer Menge: „1 Fell“, sonst wie in RES_NAMES („3 Felle“, „1 Holz“) */
+export const resName = (k: ResKey, n: number): string => (k === 'furs' && n === 1 ? 'Fell' : RES_NAMES[k]);
 /** Erze aus der Mine, in dieser Reihenfolge */
 export const ORE_KEYS: OreKey[] = ['iron', 'coal'];
 
@@ -1170,6 +1197,10 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     name: 'Fischerhütte', w: 2, h: 1, cost: { wood: 60 }, time: 90, level: 3, xp: 15, labelHeight: 1.0, maxCount: 1, requires: 'zunfthaus', shore: true,
     upgrades: [{ cost: { wood: 120, stone: 60 }, time: 5 * MIN, level: 5, xp: 30 }],
   },
+  jaegerhuette: {
+    name: 'Jägerhütte', w: 2, h: 1, cost: { wood: 80, stone: 30 }, time: 2 * MIN, level: 4, xp: 20, labelHeight: 1.15, maxCount: 1, requires: 'zunfthaus',
+    upgrades: [{ cost: { wood: 150, stone: 80, gold: 20 }, time: 6 * MIN, level: 6, xp: 35 }],
+  },
   markt: {
     name: 'Markt', w: 2, h: 2, cost: { wood: 100, stone: 30, food: 20 }, time: 3 * MIN, level: 4, xp: 30, labelHeight: 1.15, maxCount: 1,
     upgrades: [
@@ -1227,7 +1258,7 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
 };
 
 /** Reihenfolge im Baumenü */
-export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'mine', 'zunfthaus', 'fischerhuette', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz', 'stall', 'spaeherturm', 'bogenturm', 'katapult'];
+export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'mine', 'zunfthaus', 'fischerhuette', 'jaegerhuette', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz', 'stall', 'spaeherturm', 'bogenturm', 'katapult'];
 
 /** Ein Eintrag im Baumenü: ein Gebäude oder der Zaun */
 export type BuildEntry = BuildingType | 'zaun';
@@ -1243,7 +1274,7 @@ export interface BuildCategory {
 /** Reiter im Baumenü; jedes Gebäude steht in genau einem */
 export const BUILD_CATEGORIES: BuildCategory[] = [
   { id: 'wohnen', name: 'Wohnen', text: 'Platz für deine Bewohner und alles, was das Dorf schöner macht.', entries: ['haus', 'brunnen', 'zaun'] },
-  { id: 'nahrung', name: 'Nahrung', text: 'Felder, Mühle, Fischer und Bäcker machen dein Dorf satt.', entries: ['feld', 'muehle', 'fischerhuette', 'baeckerei'] },
+  { id: 'nahrung', name: 'Nahrung', text: 'Felder, Mühle, Fischer, Jäger und Bäcker machen dein Dorf satt.', entries: ['feld', 'muehle', 'fischerhuette', 'jaegerhuette', 'baeckerei'] },
   { id: 'rohstoffe', name: 'Rohstoffe', text: 'Mehr Holz und Stein, Eisen und Kohle aus dem Berg und ein Lager, in das alles hineinpasst.', entries: ['lager', 'saege', 'steinbruch', 'mine'] },
   { id: 'handwerk', name: 'Handwerk', text: 'Berufe, Handel mit Gold, Werkzeuge und Waffen.', entries: ['zunfthaus', 'markt', 'schmiede'] },
   { id: 'militaer', name: 'Militär', text: 'Soldaten, Pferde, Kundschafter und Türme gegen Räuber.', entries: ['kaserne', 'uebungsplatz', 'stall', 'spaeherturm', 'bogenturm', 'katapult'] },
@@ -1263,7 +1294,7 @@ export function effectText(type: BuildingType, level: number): string {
     case 'feld':
       return `Getreide wächst in ${formatDuration((TIMING.growMs * atLevel(EFFECTS.fieldGrow, level)) / 1000)}`;
     case 'lager':
-      return `Platz für je ${atLevel(EFFECTS.storage, level)} Holz, Nahrung, Stein, Eisen und Kohle`;
+      return `Platz für je ${atLevel(EFFECTS.storage, level)} Holz, Nahrung, Stein, Eisen, Kohle und Felle`;
     case 'brunnen':
       return `Bewohner arbeiten ${pct(atLevel(EFFECTS.wellWork, level))} % schneller`;
     case 'saege':
@@ -1278,9 +1309,13 @@ export function effectText(type: BuildingType, level: number): string {
     }
     case 'fischerhuette':
       return `Platz für ${atLevel(JOBS.fischer.slots, level)} Fischer · ${atLevel(FISHING.catch, level)} Nahrung je Fang`;
+    case 'jaegerhuette': {
+      const furs = atLevel(HUNTING.furs, level);
+      return `Platz für ${atLevel(JOBS.jaeger.slots, level)} Jäger · ${atLevel(HUNTING.meat, level)} Nahrung und ${furs} ${furs === 1 ? 'Fell' : 'Felle'} je Jagd`;
+    }
     case 'markt': {
       const r = (k: TradeKey) => atLevel(MARKET.sell[k], level);
-      return `1 Gold für ${r('wood')} Holz, ${r('food')} Nahrung oder ${r('stone')} Stein`;
+      return `1 Gold für ${r('wood')} Holz, ${r('food')} Nahrung, ${r('stone')} Stein oder ${r('furs')} Fell`;
     }
     case 'baeckerei':
       return `Backt aus ${BAKERY.grain} Nahrung in ${formatDuration(atLevel(BAKERY.bakeMs, level) / 1000)} Brot für ${atLevel(BAKERY.bread, level)} Nahrung`;
@@ -1424,6 +1459,16 @@ export const QUESTS: QuestDef[] = [
   reachLevel(4, 20),
   { title: 'Baue einen Markt', tip: 'Am Markt tauschst du Holz, Nahrung und Stein gegen Gold. Gold brauchst du für die großen Aufwertungen.', goal: 1, xp: 30, progress: (s) => builtCount(s, 'markt'), build: 'markt' },
   { title: 'Verdiene 15 Gold', tip: 'Tippe auf den Markt und verkaufe, was du übrig hast. Ist das Lager voll, verkauft der Markt den Rest von selbst. Gold brauchst du auch für den Lohn deiner Arbeiter.', goal: 15, xp: 30, progress: (s) => s.stats.gold },
+  // Version 0.0.20: Jägerhütte und Jäger (siehe QUEST_INSERTS)
+  {
+    title: 'Baue eine Jägerhütte',
+    tip: 'Von der Jägerhütte ziehen Jäger hinaus in den Wald. Am besten steht sie nah am Waldrand.',
+    goal: 1,
+    xp: 30,
+    progress: (s) => builtCount(s, 'jaegerhuette'),
+    build: 'jaegerhuette',
+  },
+  { title: 'Bringe 3 Felle heim', tip: 'Mache im Zunfthaus einen Helfer zum Jäger. Er bringt Fleisch und Felle. Felle verkaufst du am Markt.', goal: 3, xp: 30, progress: (s) => s.stats.furs },
   { title: 'Werte ein Wohnhaus auf Stufe 2 auf', tip: 'Ein größeres Haus bringt einen weiteren Bewohner.', goal: 1, xp: 40, progress: (s) => builtCount(s, 'haus', 2) },
   { title: 'Baue das Lager auf Stufe 3 aus', tip: 'Für größere Bauten brauchst du mehr Platz im Lager.', goal: 3, xp: 40, progress: (s) => bestLevel(s, 'lager') },
   { title: 'Habe 4 Felder', tip: 'Mehr Bewohner brauchen mehr Felder.', goal: 4, xp: 30, progress: (s) => builtCount(s, 'feld'), build: 'feld' },
@@ -1511,7 +1556,7 @@ export const QUESTS: QuestDef[] = [
     xp: 120,
     progress: (s) => s.stats.jarls,
   },
-  { title: 'Gewinne 5 Kämpfe', tip: 'Geplünderte Orte erholen sich nach einer Weile. Dann kannst du sie wieder angreifen.', goal: 5, xp: 150, progress: (s) => s.stats.wins },
+  { title: 'Gewinne 5 Kämpfe', tip: 'Besiegte Orte bleiben dein. Schicke deinen Kundschafter weiter hinaus, um neue Ziele zu finden.', goal: 5, xp: 150, progress: (s) => s.stats.wins },
   // Version 0.0.12: Berufe
   {
     title: 'Habe 4 Bewohner mit Beruf',
@@ -1625,6 +1670,8 @@ export const QUEST_INSERTS: { version: number; at: number; count: number }[] = [
   { version: 6, at: 17, count: 2 },
   // Version 0.0.17: Späherturm (nach „Öffne die Weltkarte“)
   { version: 7, at: 51, count: 1 },
+  // Version 0.0.20: Jägerhütte und Jäger (nach „Verdiene 15 Gold“)
+  { version: 8, at: 23, count: 2 },
 ];
 /** Aktueller Stand der Aufgabenliste */
 export const QUEST_VERSION = QUEST_INSERTS.reduce((v, ins) => Math.max(v, ins.version), 1);

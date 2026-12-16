@@ -109,6 +109,26 @@ function banner(g: Group, anim: SiteAnim, x: number, z: number, color: string, h
   anim.flags.push(flag);
 }
 
+/**
+ * Fahne von Eichenau auf einem besiegten Ort: dunkelrotes Tuch mit goldenem Streifen.
+ * Das Tuch weht wie die Banner der Orte.
+ */
+export function makeConquestBanner(anim: SiteAnim): Group {
+  const g = new Group();
+  g.add(part(cyl(0.035, 0.05, 1.7, 6), '#5C3D24', 0, 0.85, 0));
+  g.add(part(cone(0.06, 0.12, 6), '#C9A63A', 0, 1.76, 0));
+  // Ein paar Steine halten den Mast
+  for (let i = 0; i < 4; i++) g.add(part(ico(0.07 + (i % 2) * 0.03), '#8C8478', Math.cos(i * 1.7) * 0.13, 0.04, Math.sin(i * 1.7) * 0.13));
+  const flag = new Group();
+  flag.position.set(0, 1.42, 0);
+  flag.add(part(box(0.56, 0.36, 0.02), '#8E2F2F', 0.3, 0, 0));
+  flag.add(part(box(0.56, 0.06, 0.024), '#C9A63A', 0.3, -0.07, 0));
+  flag.add(part(box(0.1, 0.1, 0.026), '#C9A63A', 0.33, 0.07, 0));
+  g.add(flag);
+  anim.flags.push(flag);
+  return g;
+}
+
 /** Langhaus des Jarls: Steinsockel, dunkle Balken, ein mächtiges Dach mit gekreuzten Giebelbrettern */
 function hall(look: { wall: string; roof: string; banner: string }, anim: SiteAnim): Group {
   const g = new Group();
