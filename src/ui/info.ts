@@ -20,6 +20,8 @@ import {
   WAGES,
   WAGE_MINUTES,
   WEAPONS,
+  DEFENSE,
+  RAID,
 } from '../game/config';
 import type { BuildingType } from '../game/types';
 import { icon } from './icons';
@@ -61,6 +63,9 @@ export class InfoTips {
     return [...this.open].join('|');
   }
 }
+
+/** Zahl mit Komma statt Punkt („5,5“) */
+const fmt = (n: number) => String(n).replace('.', ',');
 
 const troopLine = () =>
   TROOP_ORDER.map((k) => {
@@ -145,7 +150,23 @@ export function buildingInfo(type: BuildingType): string {
         return [
           'Hier wohnt dein Kundschafter. Er erkundet die Weltkarte, aber nur, wenn du ihn losschickst: Tippe auf der Weltkarte in den Nebel.',
           `<b>Zu Pferd:</b> Steht ein freies Pferd im Stall, reitet er darauf und ist schneller: auf einem ${wild.name} ${pct(SCOUT.ride[0])} %, auf einem ${ross.name} ${pct(SCOUT.ride[2])} %. Solange er unterwegs ist, kann das Pferd keinen Reiter tragen.`,
+          '<b>Späherpferd:</b> Im Stall kannst du ein Pferd mit dem Auge zum Späherpferd machen. Darauf reitet nur noch dein Kundschafter, kein Reiter nimmt es ihm weg.',
           `<b>Erfahrung:</b> Jede Reise lehrt ihn etwas. Als ${JOB_RANKS[1].name} und ${JOB_RANKS[2].name} ist er schneller und sieht weiter.`,
+        ];
+      }
+      case 'bogenturm': {
+        const [a, b] = DEFENSE.bogenturm;
+        return [
+          `Ab Level ${RAID.level} überfallen Räuber dein Dorf. Sie wollen zum Lager, plündern dort und fliehen mit der Beute.`,
+          `Der Bogenschütze oben im Turm schießt von selbst auf den nächsten Räuber: ${fmt(a.range)} Felder weit, auf Stufe 2 ${fmt(b.range)} Felder und stärker.`,
+          '<b>Tipp:</b> Stelle Türme zwischen den Dorfrand und das Lager. Die Räuber kommen von Süden oder Osten.',
+        ];
+      }
+      case 'katapult': {
+        const [a, b] = DEFENSE.katapult;
+        return [
+          `Das Katapult wirft schwere Steine bis zu ${fmt(a.range)} Felder weit (Stufe 2: ${fmt(b.range)}). Ein Stein trifft alle Räuber rund um den Einschlag.`,
+          `Es braucht ${Math.round(a.every)} Sekunden zum Nachladen und trifft nichts, was näher als ${fmt(a.min)} Felder steht. Stelle Bogenschützentürme oder Soldaten dazu.`,
         ];
       }
     }

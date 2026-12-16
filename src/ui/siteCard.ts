@@ -122,7 +122,10 @@ export class SiteCard {
     const cls = chanceClass(percent);
     const blocker = g.attackBlocker(p.id);
     const raided = g.raidedUntil(p.id);
-    const note = raided
+    const spoils = g.spoilsAt(p.id).length ? lootHtml(g.spoilsTotal(p.id)) : '';
+    const note = spoils
+      ? `<p class="sc-note spoil">Hier liegt noch deine Beute: <span class="loot">${spoils}</span> Tippe die Säcke und Haufen an, um sie einzusammeln.</p>`
+      : raided
       ? `<p class="sc-note">Geplündert: In ${formatDuration(Math.ceil((raided - g.now()) / 60000) * 60)} sind Verteidiger und Beute wieder da.</p>`
       : blocker && blocker.short !== 'Nicht möglich'
         ? `<p class="sc-note">${blocker.long}</p>`
@@ -229,7 +232,8 @@ export class SiteCard {
     return [
       `<div class="sc-h"><h2 class="${b.won ? 'win' : 'loss'}">${b.won ? 'Sieg!' : 'Niederlage'}</h2><span class="sc-pct">${p.name}</span></div>` +
       (b.won
-        ? `<div class="sc-row"><span>Beute</span><span class="loot">${lootHtml(r.loot)}</span></div>`
+        ? `<div class="sc-row"><span>Beute</span><span class="loot">${lootHtml(r.loot)}</span></div>` +
+          `<p class="sc-note spoil">${this.game.spoilsAt(p.id).length ? 'Die Beute liegt im Ort. Tippe die Säcke und Haufen an, um sie einzusammeln.' : 'Alles eingesammelt und im Lager.'}</p>`
         : `<p class="sc-note">Deine Truppen konnten ${p.name} nicht einnehmen.${b.fallen.length < b.troops.length ? ' Die Überlebenden kehren heim.' : ''}</p>`) +
       xpRow +
       `<p class="sc-note">${slain}${leader} ${fallen}</p>`,
@@ -247,6 +251,9 @@ export function updateSiteLabels(view: SiteView, labels: LabelLayer, id: string)
   if (!p) return;
   const leader = view.leaderAnchor();
   if (leader && p.leader) labels.set('site-leader', leader, `<b>${p.leader}</b>`, 'leader');
+  // Liegt nach einem Sieg Beute herum, zeigt das Schild darauf; sonst steht es über dem Lager
+  const spoil = view.spoilAnchor();
   const loot = view.lootAnchor();
-  if (loot) labels.set('site-loot', loot, `${icon('gold', '#B8861C', undefined, 13)}<b>Beute</b>`, 'loot');
+  if (spoil) labels.set('site-spoils', spoil, `${icon('gold', '#B8861C', undefined, 13)}<b>Einsammeln</b>`, 'loot');
+  else if (loot) labels.set('site-loot', loot, `${icon('gold', '#B8861C', undefined, 13)}<b>Beute</b>`, 'loot');
 }

@@ -409,6 +409,10 @@ export class InfoPanel {
       } else if (target.closest('[data-promote-sol]')) {
         this.game.promoteSoldier(num('[data-promote-sol]', 'promoteSol'));
         this.render();
+      } else if (target.closest('[data-steed]')) {
+        const el = target.closest<HTMLElement>('[data-steed]')!;
+        this.game.setScoutSteed(Number(el.dataset.steed), !el.classList.contains('on'));
+        this.render();
       } else if (target.closest('[data-horse-up]')) {
         this.game.upgradeHorse(num('[data-horse-up]', 'horseUp'));
         this.render();
@@ -712,6 +716,7 @@ export class InfoPanel {
     const ready = g.soldierReady(sol);
     let end = '';
     if (g.inBattle(sol.id)) end = '<em class="tag">im Kampf</em>';
+    else if (g.inRaid(sol.id)) end = '<em class="tag">verteidigt</em>';
     else if (ready) {
       const bl = g.promoteSoldierBlocker(sol);
       const gold = promoteGold('troop', sol.rank + 1);
@@ -933,7 +938,8 @@ export class InfoPanel {
     const faster = Math.round((1 / g.scoutFactor(p, horse) - 1) * 100);
     return (
       `<div class="sum">${kv('eye', sight, 'Felder Sicht am Ziel')}${faster > 0 ? kv('clock', `+${faster} %`, 'schneller', 'gold') : ''}</div>` +
-      `<p class="note">${horse ? `Reitet auf ${horse.name} (${HORSE_LEVELS[horse.level - 1].name}).` : g.stall()?.done ? 'Kein freies Pferd im Stall: Er geht zu Fuß.' : 'Mit einem Stall und einem freien Pferd wäre er schneller.'} Schicke ihn auf der Weltkarte los.</p>`
+      `<p class="note">${horse ? `Reitet auf ${horse.scout ? 'seinem Späherpferd ' : ''}${horse.name} (${HORSE_LEVELS[horse.level - 1].name}).` : g.stall()?.done ? 'Kein freies Pferd im Stall: Er geht zu Fuß.' : 'Mit einem Stall und einem freien Pferd wäre er schneller.'} Schicke ihn auf der Weltkarte los.</p>` +
+      (g.stall()?.done && s.horses.length && !g.scoutSteed() ? '<p class="note">Tipp: Im Stall machst du ein Pferd mit dem Auge zum Späherpferd. Dann nehmen es die Reiter nicht weg.</p>' : '')
     );
   }
 
@@ -969,7 +975,16 @@ export class InfoPanel {
     const lvl = HORSE_LEVELS[h.level - 1] ?? HORSE_LEVELS[0];
     const rider = h.rider === undefined ? undefined : g.state.army.find((a) => a.id === h.rider);
     const promised = g.barracks()?.training?.horse === h.id;
-    const who = rider ? `${titleFor('Reiter', rider.f)}: ${rider.name ?? '?'}` : promised ? 'für die Ausbildung' : 'frei';
+    const out = g.horseOut(h.id);
+    const who = rider
+      ? `${titleFor('Reiter', rider.f)}: ${rider.name ?? '?'}`
+      : promised
+        ? 'für die Ausbildung'
+        : out
+          ? 'mit dem Kundschafter unterwegs'
+          : h.scout
+            ? 'Späherpferd'
+            : 'frei';
     const next = HORSE_LEVELS[h.level];
     let end = '';
     if (next) {
@@ -980,7 +995,13 @@ export class InfoPanel {
           : `<button type="button" class="btn upb" data-horse-up="${h.id}" ${bl ? `disabled title="${bl.long}"` : ''} aria-label="${h.name} zum ${next.name} verbessern für ${next.gold} Gold">` +
             `${icon('up', 'currentColor', undefined, 16)}${next.gold}${icon('gold', 'currentColor', undefined, 14)}</button>`;
     }
-    if (!rider && !promised) {
+    // Späherpferd bestimmen: nur mit Späherturm und für Pferde ohne Reiter
+    if (!rider && !promised && (h.scout || g.state.buildings.some((b) => b.type === 'spaeherturm'))) {
+      const bl = h.scout ? null : g.scoutSteedBlocker(h);
+      const label = h.scout ? `${h.name} ist dein Späherpferd. Tippen: wieder für Reiter freigeben` : `${h.name} zum Späherpferd machen`;
+      end += `<button type="button" class="btn spy${h.scout ? ' on' : ''}" data-steed="${h.id}" ${bl || out ? `disabled title="${bl?.long ?? 'Unterwegs'}"` : ''} aria-label="${label}" title="${h.scout ? 'Späherpferd' : 'Zum Späherpferd machen'}">${icon('eye', 'currentColor', undefined, 18)}</button>`;
+    }
+    if (!rider && !promised && !out) {
       const armed = this.armedRelease === h.id;
       end += `<button type="button" class="btn rel${armed ? ' armed' : ''}" data-release="${h.id}" aria-label="${h.name} freilassen${armed ? ': nochmal tippen' : ''}">${icon('close', 'currentColor', undefined, 16)}</button>`;
     }

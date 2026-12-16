@@ -306,7 +306,18 @@ export interface ModelInfo {
   flag?: Object3D;
   /** Stall: Koppel, auf der die Pferde ohne Reiter stehen */
   paddock?: Group;
+  /** Bogenschützenturm und Katapult: dreht sich zum Ziel */
+  turret?: Group;
+  /** Bogenschützenturm: der Schütze oben auf dem Turm */
+  archer?: ArcherModel;
+  /** Katapult: Wurfarm (dreht sich an der Achse um x) und der Stein im Löffel */
+  throwArm?: Group;
+  stone?: Object3D;
 }
+
+/** Katapult: Wurfarm in Ruhe (nach hinten gelegt) und nach dem Wurf (an den Anschlag) */
+export const CATAPULT_REST = -1.0;
+export const CATAPULT_THROWN = 0.3;
 
 /** Punkt am oberen Ende eines Schornsteins */
 function chimneyTop(info: ModelInfo, x: number, y: number, z: number): Object3D {
@@ -1061,6 +1072,147 @@ const MAKERS: Partial<Record<BuildingType, Maker>> = {
     if (level >= 2) g.add(pennant(level, 0.86, 0.86));
     return g;
   },
+  bogenturm(info, level) {
+    const g = new Group();
+    const stone = '#A29B8E';
+    const dark = '#7F786D';
+    const wood = '#7A5233';
+    // Gemauerter Sockel, auf Stufe 2 höher und mit Eisenbändern
+    const h = level >= 2 ? 1.08 : 0.82;
+    g.add(part(box(0.78, 0.06, 0.78), '#8C857A', 0, 0.03, 0));
+    g.add(part(box(0.68, h, 0.68), stone, 0, h / 2, 0));
+    // Einzelne Steine heben sich ab
+    const blocks: [number, number, number, number][] = [
+      [-0.2, 0.18, 0.341, 0.16],
+      [0.18, 0.42, 0.341, 0.2],
+      [-0.12, 0.64, 0.341, 0.14],
+      [0.341, 0.3, -0.15, 0.18],
+      [-0.341, 0.52, 0.12, 0.16],
+      [0.341, 0.66, 0.18, 0.12],
+    ];
+    for (const [x, y, z, w] of blocks) {
+      if (y > h - 0.1) continue;
+      const side = Math.abs(x) > 0.34;
+      g.add(part(box(side ? 0.012 : w, 0.08, side ? w : 0.012), dark, x, y, z));
+    }
+    // Tür vorne und Schießscharten an den Seiten
+    g.add(part(box(0.2, 0.34, 0.03), '#3A2A1C', 0, 0.2, 0.34));
+    g.add(part(box(0.24, 0.04, 0.035), wood, 0, 0.38, 0.342));
+    for (const [x, z, w, d] of [[0.342, 0, 0.012, 0.05], [-0.342, 0, 0.012, 0.05], [0, -0.342, 0.05, 0.012]] as const) {
+      g.add(part(box(w, 0.16, d), '#2B1D12', x, h * 0.62, z));
+    }
+    if (level >= 2) for (const y of [0.3, h - 0.12]) g.add(part(box(0.7, 0.035, 0.7), '#4B4B50', 0, y, 0));
+    // Oben: vorkragende Plattform mit Zinnen; der Schütze steht frei und ist gut zu sehen
+    g.add(part(box(0.9, 0.08, 0.9), '#8B6A44', 0, h + 0.04, 0));
+    for (const [x, z] of [[-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4]]) {
+      const brace = part(box(0.06, 0.2, 0.06), wood, x * 0.85, h - 0.08, z * 0.85);
+      brace.rotation.set(z > 0 ? 0.5 : -0.5, 0, x > 0 ? -0.5 : 0.5);
+      g.add(brace);
+    }
+    const y = h + 0.08;
+    for (let i = 0; i < 4; i++) {
+      const side = new Group();
+      side.rotation.y = (i * Math.PI) / 2;
+      side.add(part(box(0.9, 0.09, 0.07), stone, 0, y + 0.045, 0.415));
+      for (const x of [-0.36, 0, 0.36]) side.add(part(box(0.16, 0.14, 0.07), stone, x, y + 0.16, 0.415));
+      g.add(side);
+    }
+    // Der Schütze auf einer Drehscheibe: Sie dreht sich zum Ziel
+    const turret = new Group();
+    turret.position.y = y;
+    const archer = makeArcher();
+    showArcherRank(archer, level >= 2 ? 2 : 1);
+    archer.root.scale.setScalar(1.12);
+    turret.add(archer.root);
+    g.add(turret);
+    info.turret = turret;
+    info.archer = archer;
+    // Fahne an einer Ecke; auf Stufe 2 mit Wimpel der Stufe
+    const flag = new Group();
+    flag.position.set(-0.36, y, -0.36);
+    flag.add(part(cyl(0.015, 0.018, 0.62, 5), wood, 0, 0.31, 0));
+    const cloth = new Group();
+    cloth.position.set(0, 0.55, 0);
+    cloth.add(part(box(0.22, 0.13, 0.012), level >= 2 ? PENNANT[Math.min(level, PENNANT.length + 1) - 2] : '#8E2F2F', 0.11, 0, 0));
+    flag.add(cloth);
+    g.add(flag);
+    info.flag = cloth;
+    return g;
+  },
+  katapult(info, level) {
+    const g = new Group();
+    const wood = '#7A5233';
+    const light = '#9A7148';
+    const iron = '#4B4B50';
+    // Gestampfter Platz mit einem Haufen Wurfsteine
+    const ground = part(box(1.86, 0.03, 1.86), '#A8946E', 0, 0.015, 0);
+    ground.castShadow = false;
+    g.add(ground);
+    const rocks: [number, number, number][] = [
+      [0.66, 0.62, 0.12],
+      [0.5, 0.72, 0.1],
+      [0.74, 0.46, 0.09],
+      [0.6, 0.55, 0.08],
+      [-0.7, 0.66, 0.1],
+    ];
+    rocks.forEach(([x, z, r], i) => g.add(part(ico(r), i % 2 ? '#8E8A80' : '#9E9A8F', x, r * 0.7, z)));
+    // Fahrgestell mit vier Rädern
+    const wheelR = level >= 2 ? 0.22 : 0.19;
+    for (const x of [-0.42, 0.42]) g.add(part(box(0.11, 0.11, 1.3), wood, x, wheelR, 0));
+    for (const z of [-0.5, 0.5]) g.add(part(box(0.96, 0.09, 0.09), wood, 0, wheelR, z));
+    for (const x of [-0.52, 0.52]) {
+      for (const z of [-0.42, 0.42]) {
+        const wheel = part(cyl(wheelR, wheelR, 0.07, 12), '#6B4A2F', x, wheelR, z);
+        wheel.rotation.z = Math.PI / 2;
+        g.add(wheel);
+        const hub = part(cyl(0.05, 0.05, 0.09, 6), iron, x, wheelR, z);
+        hub.rotation.z = Math.PI / 2;
+        g.add(hub);
+      }
+    }
+    // Drehscheibe mit Gestell, Achse und Wurfarm: Sie dreht sich zum Ziel
+    const turret = new Group();
+    turret.position.y = wheelR + 0.06;
+    turret.add(part(box(0.78, 0.05, 1.1), light, 0, 0, 0));
+    for (const x of [-0.3, 0.3]) {
+      turret.add(part(box(0.09, 0.72, 0.09), wood, x, 0.38, 0.12));
+      const strut = part(box(0.07, 0.62, 0.07), wood, x, 0.3, -0.12);
+      strut.rotation.x = -0.55;
+      turret.add(strut);
+    }
+    // Anschlag oben, an den der Arm beim Wurf schlägt (gepolstert)
+    turret.add(part(box(0.7, 0.09, 0.09), wood, 0, 0.72, 0.12));
+    turret.add(part(box(0.3, 0.1, 0.1), '#B89A6A', 0, 0.72, 0.15));
+    // Achse mit Seilbündel unten hinten, Winde ganz hinten
+    const axle = part(cyl(0.05, 0.05, 0.62, 8), iron, 0, 0.12, -0.2);
+    axle.rotation.z = Math.PI / 2;
+    turret.add(axle);
+    const rope = part(cyl(0.09, 0.09, 0.28, 10), '#C8B08A', 0, 0.12, -0.2);
+    rope.rotation.z = Math.PI / 2;
+    turret.add(rope);
+    const winch = part(cyl(0.05, 0.05, 0.5, 8), wood, 0, 0.14, -0.48);
+    winch.rotation.z = Math.PI / 2;
+    turret.add(winch);
+    for (const x of [-0.27, 0.27]) turret.add(part(box(0.03, 0.16, 0.03), wood, x, 0.14, -0.48));
+    const arm = new Group();
+    arm.position.set(0, 0.12, -0.2);
+    arm.add(part(box(0.07, 0.95, 0.07), light, 0, 0.47, 0));
+    arm.add(part(cyl(0.12, 0.07, 0.07, 10), wood, 0, 0.95, 0.02));
+    if (level >= 2) for (const y of [0.3, 0.6]) arm.add(part(box(0.085, 0.03, 0.085), iron, 0, y, 0));
+    const ball = part(ico(0.085), '#8E8A80', 0, 1.0, 0.03);
+    arm.add(ball);
+    arm.rotation.x = CATAPULT_REST;
+    turret.add(arm);
+    g.add(turret);
+    info.turret = turret;
+    info.throwArm = arm;
+    info.stone = ball;
+    if (level >= 2) {
+      for (const x of [-0.42, 0.42]) for (const z of [-0.5, 0.5]) g.add(part(box(0.13, 0.13, 0.03), iron, x, wheelR, z));
+      g.add(pennant(level, -0.78, -0.78));
+    }
+    return g;
+  },
   spaeherturm(_info, level) {
     const g = new Group();
     const post = '#6B4A2F';
@@ -1126,7 +1278,7 @@ export function makeBuilding(type: BuildingType, level = 1): { model: Group; inf
 }
 
 /** Höhe des Baugerüsts je Gebäude; beim Aufwerten etwas höher, weil das Gebäude wächst */
-const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0, kaserne: 1.15, uebungsplatz: 0.5, zunfthaus: 1.2, fischerhuette: 0.85, stall: 0.85, spaeherturm: 1.7, mine: 0.9 };
+const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0, kaserne: 1.15, uebungsplatz: 0.5, zunfthaus: 1.2, fischerhuette: 0.85, stall: 0.85, spaeherturm: 1.7, mine: 0.9, bogenturm: 1.4, katapult: 0.8 };
 const SCAFFOLD_UPGRADE_EXTRA: Partial<Record<BuildingType, number>> = { haus: 0.4, feld: 0.15 };
 const scaffoldMat = new LineBasicMaterial({ color: '#4A3524' });
 

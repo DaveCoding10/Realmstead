@@ -837,6 +837,94 @@ body.moding .bottom {
   transform: translate(-50%,0);
 }
 
+/* Leiste während eines Überfalls: Countdown, Räuber im Dorf, Ergebnis */
+.raidbar {
+  position: fixed;
+  left: 50%;
+  top: 70px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 6px 6px 6px 12px;
+  border-radius: 12px;
+  border: 2px solid #D9A93B;
+  background: rgba(43,29,18,.95);
+  color: #F6EBD3;
+  box-shadow: 0 4px 14px rgba(0,0,0,.35);
+}
+
+.raidbar[hidden] {
+  display: none;
+}
+
+.raidbar .ri {
+  flex: none;
+}
+
+.raidbar .rt {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.raidbar .rt b {
+  font: 700 14px Cinzel, Georgia, serif;
+  color: #F3D58A;
+}
+
+.raidbar .rt span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.raidbar .btn {
+  min-height: 38px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+.raidbar .icon {
+  width: 38px;
+  height: 38px;
+}
+
+.raidbar.fight {
+  border-color: #D9452B;
+  animation: raidpulse 1.2s ease-in-out infinite;
+}
+
+.raidbar.fight .rt b {
+  color: #FF9A7A;
+}
+
+.raidbar.won {
+  border-color: #5BC236;
+}
+
+.raidbar.lost {
+  border-color: #D9452B;
+}
+
+@keyframes raidpulse {
+  50% {
+    box-shadow: 0 0 0 4px rgba(217,69,43,.35),0 4px 14px rgba(0,0,0,.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .raidbar.fight {
+    animation: none;
+  }
+}
+
 #load {
   position: fixed;
   inset: 0;
@@ -1258,6 +1346,9 @@ body.onmap #pathBtn, body.onmap #moveBtn, body.onmap #buildBtn {
   gap: 2px;
   font-weight: 700;
   color: var(--muted);
+}
+.lb.place small.spoil {
+  color: #8A6212;
 }
 .lb.place.raeuber, .lb.place.tiere {
   border-color: #7A2A28;
@@ -1824,6 +1915,23 @@ body.onsite .actions, body.onsite .quest {
   background: transparent;
   color: var(--muted);
 }
+.btn.spy {
+  flex: none;
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-color: #C9B28A;
+  background: transparent;
+  color: var(--muted);
+}
+.btn.spy.on {
+  border-color: #2C4F6E;
+  background: #3E6A8F;
+  color: #F4F8FC;
+}
+.btn.spy:disabled {
+  opacity: .45;
+}
 .btn.rel.armed {
   border-color: #7A2A28;
   background: #B0413E;
@@ -2019,6 +2127,14 @@ body.onsite .actions, body.onsite .quest {
 }
 .sc-note b {
   color: #3F7A2A;
+}
+.sc-note.spoil {
+  color: #6B4E12;
+  font-weight: 600;
+}
+.sc-note .loot {
+  display: inline-flex;
+  margin: 0 2px;
 }
 .chips {
   display: flex;

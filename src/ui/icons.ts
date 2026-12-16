@@ -95,6 +95,14 @@ export function buildingIcon(type: BuildingType): string {
     // Hölzerner Turm mit Plattform, Spitzdach und blauer Fahne
     return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M9 26l2-14h6l2 14" fill="none" stroke="#6B4A2F" stroke-width="1.8" stroke-linejoin="round"/><path d="M10.2 20h7.6M10.8 16h6.4" stroke="#8B5E3C" stroke-width="1.3"/><rect x="7" y="10" width="14" height="2.5" fill="#A07A4F" stroke="#6B4A2F" stroke-width="1.2"/><path d="M6 10l8-6 8 6z" fill="#4F6B45" stroke="#2F4A36" stroke-width="1.2" stroke-linejoin="round"/><path d="M14 4V1" stroke="#6B4A2F" stroke-width="1.3"/><path d="M14 1.2h4l-1 1.2 1 1.2h-4z" fill="#2F5E8E"/></svg>';
   }
+  if (type === 'bogenturm') {
+    // Steinturm mit Zinnen, oben ein Bogen und eine rote Fahne
+    return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M8 26V12h12v14z" fill="#A9A49A" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/><path d="M6 12V8h3v2h2.5V8h5v2H19V8h3v4z" fill="#BDB7AB" stroke="#55504A" stroke-width="1.4" stroke-linejoin="round"/><path d="M12 26v-5a2 2 0 0 1 4 0v5" fill="#3A2A1C"/><path d="M13.6 15h.8v3h-.8z" fill="#2B1D12"/><path d="M11 2c4 1.5 4 6.5 0 8" fill="none" stroke="#7A5233" stroke-width="1.6" stroke-linecap="round"/><path d="M11 2v8M9 6h8" stroke="#D9C8A6" stroke-width="1.1" stroke-linecap="round"/><path d="M20 8V2" stroke="#6B4A2F" stroke-width="1.3"/><path d="M20 2.3h4.5l-1.2 1.3 1.2 1.3H20z" fill="#B0413E"/></svg>';
+  }
+  if (type === 'katapult') {
+    // Fahrgestell mit Rädern, schräger Wurfarm mit Stein
+    return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M3 19h22" stroke="#7A5233" stroke-width="3" stroke-linecap="round"/><circle cx="7" cy="22" r="3.2" fill="#6B4A2F" stroke="#3B2A1C" stroke-width="1.3"/><circle cx="21" cy="22" r="3.2" fill="#6B4A2F" stroke="#3B2A1C" stroke-width="1.3"/><path d="M11 19l4-9 4 9" fill="none" stroke="#7A5233" stroke-width="2" stroke-linejoin="round"/><path d="M8 17L22 5" stroke="#9A7148" stroke-width="2.4" stroke-linecap="round"/><circle cx="22.5" cy="4.5" r="2.6" fill="#8E8A80" stroke="#55504A" stroke-width="1.2"/></svg>';
+  }
   return `<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="13" width="18" height="11" fill="#F3E2C0" stroke="#6B4A2F" stroke-width="1.5"/><path d="M3 14 L14 5 L25 14 Z" fill="${ROOF[type] ?? '#A4532E'}" stroke="#6B4A2F" stroke-width="1.5" stroke-linejoin="round"/><rect x="12" y="17" width="4" height="7" fill="#6B4A2F"/></svg>`;
 }
 

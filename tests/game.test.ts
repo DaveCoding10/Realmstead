@@ -2336,6 +2336,17 @@ describe('Weltkarte', () => {
     expect(g.sendScout(0, -15)).toBe(true);
   });
 
+  it('der Kundschafter zieht auch los, wenn alle Baumeister beschäftigt sind', () => {
+    const g = mapGame();
+    // Alle Baumeister bekommen eine Baustelle
+    for (const b of g.state.buildings.slice(0, g.slots())) b.up = { start: clock, dur: 1e9 };
+    expect(g.activeBuilds()).toBe(g.slots());
+    expect(g.buildBlocker('haus')?.short).toMatch(/Baumeister/);
+    g.state.res.food = 100;
+    expect(g.scoutBlocker(0, 15)).toBeNull();
+    expect(g.sendScout(0, 15)).toBe(true);
+  });
+
   it('entdeckt Orte schon unterwegs und bekommt dafür Erfahrung', () => {
     const g = mapGame();
     const wolf = placeById('wolfsbau')!;
@@ -2493,13 +2504,13 @@ describe('Weltkarte', () => {
     delete old.stats.scouts;
     storage.setItem(SAVE_KEY, JSON.stringify(old));
     const a = newGame();
-    expect(a.state.map).toEqual({ opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null, catch: null, shy: {}, news: [] });
+    expect(a.state.map).toEqual({ opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null, catch: null, shy: {}, news: [], spoils: {} });
     expect(a.state.stats.scouts).toBe(0);
 
     old.map = { opened: 1, seen: [[0, 0, 5, 5, 2], [1, 2], 'x', [0, 0, 0, 0, NaN]], known: ['wolfsbau', 'gibtsnicht', 'eichenau', 'wolfsbau'], looted: [3], viewed: ['wolfsbau', 7, 'wolfsbau'], raided: { wolfsbau: 123, gibtsnicht: 5, hohlweg: 'x', ruine: 9 }, scout: { x: 1 } };
     storage.setItem(SAVE_KEY, JSON.stringify(old));
     const b = newGame();
-    expect(b.state.map).toEqual({ opened: true, seen: [[0, 0, 5, 5, 2]], known: ['wolfsbau'], looted: [], viewed: ['wolfsbau'], raided: { wolfsbau: 123 }, scout: null, catch: null, shy: {}, news: [] });
+    expect(b.state.map).toEqual({ opened: true, seen: [[0, 0, 5, 5, 2]], known: ['wolfsbau'], looted: [], viewed: ['wolfsbau'], raided: { wolfsbau: 123 }, scout: null, catch: null, shy: {}, news: [], spoils: {} });
   });
 
   it('neue Aufgaben nach „Erreiche Level 10“, auch für Spielstände, die schon alles erfüllt hatten', () => {
@@ -2749,6 +2760,11 @@ describe('Kampf und Bogenschützen', () => {
     clock += 100;
     run(g, 0.05);
     expect(g.state.battle).toBeNull();
+    // Die Beute liegt am Kampfort, bis man sie einsammelt
+    expect(g.state.res.food).toBe(food);
+    expect(g.state.res.gold).toBe(gold);
+    expect(g.spoilsTotal('wolfsbau')).toEqual({ food: 60, gold: 10 });
+    while (g.spoilsAt('wolfsbau').length) expect(g.collectSpoil('wolfsbau', 0)).toBeGreaterThan(0);
     expect(g.state.res.food).toBe(food + 60);
     expect(g.state.res.gold).toBe(gold + 10);
     // Erfahrung: für den Sieg und für jeden besiegten Wolf
@@ -2764,7 +2780,7 @@ describe('Kampf und Bogenschützen', () => {
     const ended = events.find((e) => e.type === 'battleEnded');
     expect(ended?.type === 'battleEnded' && ended.loot).toEqual({ food: 60, gold: 10 });
     expect(ended?.type === 'battleEnded' && ended.xp).toBe(gained);
-    expect(toasts().some((t) => t.startsWith(`Sieg bei Wolfsbau! +${gained} EP. Beute: 60 Nahrung und 10 Gold.`))).toBe(true);
+    expect(toasts().some((t) => t.startsWith(`Sieg bei Wolfsbau! +${gained} EP. Die Beute (60 Nahrung und 10 Gold) liegt dort bereit`))).toBe(true);
     // Die Erfahrung steigt über der Kaserne auf
     expect(events.some((e) => e.type === 'float' && e.text === `+${gained} EP` && e.at.x === g.labelAnchor(k).x)).toBe(true);
     // Nach einer Weile sind Wölfe und Beute wieder da

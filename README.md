@@ -175,6 +175,9 @@ von oben auf das Dorf.
   geschlossen ist. Steht ein freies Pferd im Stall, reitet er auf dem besten davon: auf einem
   Wildpferd 1,5-mal so schnell, auf einem Reitpferd 1,75-mal, auf einem Schlachtross doppelt so
   schnell. Auf der Karte sieht man ihn dann reiten, und das Pferd ist solange nicht im Stall.
+  Mit dem Auge neben einem Pferd im Stall machst du es zum **Späherpferd** (nur eines, nur mit
+  Späherturm, nur ohne Reiter): Darauf reitet dann nur noch der Kundschafter, auch wenn ein
+  besseres Pferd frei ist, und kein Reiter nimmt es ihm weg. Noch einmal tippen gibt es wieder frei.
   Als Geselle ist er 10 % schneller und sieht am Ziel 1 Feld weiter, als Meister 20 % und 2 Felder.
   Jede Reise bringt ihm Erfahrung (6 Reisen bis zum Gesellen). Was er unterwegs sieht, bleibt aufgedeckt. Um fremde Dörfer, Räuberlager und
   Tierhöhlen läuft er im Abstand von 2 Feldern herum (nur das Ziel selbst betritt er); die
@@ -204,6 +207,11 @@ von oben auf das Dorf.
     tippen oder zur Karte gehen; der Kampf läuft weiter, auch wenn das Spiel geschlossen ist.
     Wer im Kampf fällt, ist tot und kommt nicht zurück. Sein Platz im Wohnhaus bleibt leer;
     nach 2 Minuten zieht dort ein neuer Bewohner ein.
+  - **Beute einsammeln:** Nach einem Sieg liegt die Beute als Goldsäcke, Holzbündel, Körbe und
+    Steinhaufen zwischen den Hütten des Ortes (höchstens 3 Haufen je Rohstoff). Tippe sie an, um
+    sie einzusammeln. Gold passt immer; von den anderen Rohstoffen nur so viel, wie im Lager Platz
+    ist, der Rest bleibt liegen. Solange noch Beute liegt, steht auf der Weltkarte „Beute holen“
+    am Ort, und das Ortsfenster zeigt, was dort bereitliegt.
   - **Sieg:** Ein Sieg bringt die Beute des Ortes und Erfahrung: 30 bis 180 EP je nach
     Schwierigkeit, bei einem Dorf mit Jarl doppelt so viel (100 bis 360 EP). Dazu gibt es 2 EP
     für jeden besiegten Verteidiger. Die EP stehen schon im Fenster des Ortes, im Ergebnis und
@@ -211,6 +219,24 @@ von oben auf das Dorf.
     erst dann sind Verteidiger und Beute wieder da.
   - **Niederlage:** Nach 3 Minuten ohne Sieg ziehen sich die Überlebenden zurück. Für jeden
     besiegten Verteidiger gibt es trotzdem 2 EP.
+- **Räuber-Überfälle** (ab Level 11): Etwa alle 18 bis 30 Minuten überfallen Räuber das Dorf,
+  aber nur, während gespielt wird: frühestens 4 Minuten nach dem Öffnen, nie während eines
+  eigenen Angriffs. Eine Leiste oben warnt 45 Sekunden vorher; die Soldaten lassen alles stehen
+  und sammeln sich an der Kaserne. Dann kommen die Räuber von Süden oder Osten herein (Level 11:
+  3 bis 4, mit jedem Level 2 mehr; ab Level 12 auch Räuber mit Bogen, ab Level 13 ein Hauptmann),
+  laufen zum Lager, plündern dort 3 Sekunden und fliehen mit einem Sack auf dem Rücken. Soldaten
+  und Türme kämpfen von selbst; „Zeigen“ bringt die Kamera ins Geschehen. Wer im eigenen Dorf
+  unterliegt, ist nur verwundet und ruht sich 3 Minuten aus. Jeder Räuber, der mit Beute
+  entkommt, nimmt 5 % von Gold, Nahrung, Holz und Stein mit (zusammen höchstens 25 %). Hält das
+  Dorf alle auf, gibt es 3 Gold Kopfgeld je Räuber und 40 EP; jeder besiegte Räuber bringt 5 EP.
+  Gebäude zerstören die Räuber nie. Wird das Spiel mitten im Überfall geschlossen, rechnet es ihn
+  beim nächsten Öffnen zu Ende.
+- **Bogenschützenturm** (ab Level 11, Militär, 160 Holz, 120 Stein, 30 Gold; Level 11: 2,
+  Level 12: 3, Level 13: 4): ein Steinturm mit Zinnen, oben ein Bogenschütze, der sich zum Ziel
+  dreht und schießt (5,5 Felder weit; Stufe 2 ab Level 12: 6,5 Felder und stärker).
+- **Katapult** (ab Level 12, 2×2, 320 Holz, 160 Stein, 90 Gold, 20 Eisen; Level 12: 1,
+  Level 13: 2): wirft Steine bis 9 Felder weit (Stufe 2: 10,5) dorthin, wo die Räuber gleich
+  stehen werden, und trifft alle rund um den Einschlag. Näher als 2,5 Felder trifft es nichts.
 - **Lager:** Von jedem Rohstoff passt nur so viel hinein, wie das Lager fasst (Stufe 1: 150).
   Werte das Lager auf, um mehr zu horten (bis 1200).
 - **Aufwerten:** Tippe im Dorf auf ein Gebäude. Ein Wohnhaus auf Stufe 2 bringt mehr Bewohner,
@@ -266,7 +292,7 @@ von oben auf das Dorf.
   die Taste R) dreht ein Gebäude um eine Vierteldrehung. Die Tür zeigt dann in eine andere
   Richtung, und die Bewohner stehen vor der neuen Tür.
 - **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
-- **Level und Aufgaben:** 77 Aufgaben führen bis Level 12 und weiter zur Mine und zu den Waffen (Level 13 ab 8200 EP). Erfahrung gibt es vor allem für
+- **Level und Aufgaben:** 83 Aufgaben führen bis Level 12 und weiter zur Mine, zu den Waffen und zur Verteidigung gegen Räuber (Level 13 ab 8200 EP). Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
 
 Ziel ist eine App für iPhone (und Android). Bis dahin läuft das Spiel im Browser.
@@ -311,6 +337,7 @@ src/
     worldmap.ts  Die Weltkarte: Landschaft, erkundete Gebiete, Weg des Kundschafters
     sites.ts     Pläne der fremden Orte: Mauern, Gebäude, Wege und wo die Verteidiger stehen
     battle.ts    Der Kampf: Schritt für Schritt berechnet, mit festem Startwert immer gleich
+    raid.ts      Ein Überfall der Räuber auf das eigene Dorf, ebenso Schritt für Schritt
     types.ts     Datentypen (Spielstand, Gebäude, Ereignisse …)
   render/        3D-Grafik mit Three.js
     models.ts    Alle 3D-Modelle (noch aus Grundformen)
@@ -320,7 +347,8 @@ src/
     mapView.ts   Die Weltkarte in 3D: eigene Szene, Nebel, Orte, Kundschafter
     mapModels.ts Modelle der Orte auf der Weltkarte
     siteView.ts  Ein fremder Ort aus der Nähe: Wachen auf Streife, Aufstellen, Kampf abspielen
-    siteModels.ts Modelle für fremde Orte: Langhaus, Türme, Mauern, Jarl, Krieger, Tiere
+    siteModels.ts Modelle für fremde Orte: Langhaus, Türme, Mauern, Jarl, Krieger, Tiere, Beute
+    raidView.ts  Ein Überfall im Dorf: Räuber, Soldaten, Pfeile und Steine
   input/         Tippen, Ziehen, Zoomen
   ui/            Kopfleiste, Baumenü, Gebäude-Fenster, Aufgaben, Hinweise
     placePanel.ts  Fenster eines Ortes auf der Weltkarte (Jarl, Beute, Siegchance, Wildpferde)
@@ -328,6 +356,7 @@ src/
     siteCard.ts    Karte unten beim fremden Ort: ansehen, aufstellen, Kampf, Ergebnis
     deploy.ts      Aufstellen vor dem Angriff: wer wo steht, Siegchance der Aufstellung
     targets.ts     Gemeinsame Texte für Angriffsziele: Schwierigkeit, Beute, Siegchance
+    raidBar.ts     Leiste oben bei einem Überfall: Countdown, Räuber, Ergebnis, „Zeigen“
   main.ts        Verbindet alles und startet die Spielschleife
   styles.css     Aussehen der Oberfläche
 tests/           Automatische Tests für src/game
@@ -380,6 +409,10 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Namen der Schwierigkeitsstufen | `DIFFICULTY_NAMES` |
 | Siegchance, Plünderzeit, EP für Sieg, Dorf und besiegte Verteidiger, Nachzügler für Gefallene | `BATTLE` |
 | Kampfwerte: Lebenspunkte, Schaden, Reichweite, Mauern, Türme | `COMBAT` |
+| Beute nach einem Sieg: Menge je Haufen, Haufen je Rohstoff | `SPOILS` |
+| Überfälle: ab welchem Level, wie oft, Warnung, Plündern, Diebstahl, Kopfgeld | `RAID` |
+| Räuber bei Überfällen und wer wann kommt | `RAIDERS`, `raidBand` |
+| Bogenschützenturm und Katapult: Reichweite, Schaden, Nachladen | `DEFENSE` |
 | Größe und Startwert der Ortspläne zum Ansehen | `SITE` |
 | Aufgaben (mit `build` öffnet sich das Baumenü beim passenden Gebäude) | `QUESTS` |
 | Reiter im Baumenü und welche Gebäude darin stehen | `BUILD_CATEGORIES` |
@@ -415,7 +448,12 @@ der Rang der Soldaten (`army[].rank`) gespeichert, weil man beides mit Gold kauf
 (ohne `promo: 1`) bekommen beim Laden die Stufe und den Rang, die sie nach ihrer Erfahrung schon
 hatten. Seit Version 0.0.18 gibt es `res.iron` und `res.coal`, die Bestellungen der Schmiede
 (`state.forge`), das Waffenlager (`state.armory`) und die Eisenwaffe eines Soldaten
-(`army[].weapon`). Ältere Stände bekommen leere Werte dazu.
+(`army[].weapon`). Ältere Stände bekommen leere Werte dazu. Seit Version 0.0.19 liegt die Beute
+eines Sieges in `map.spoils` (je Ort eine Liste von Haufen), das Späherpferd ist mit
+`horses[].scout` markiert, und ein laufender Überfall steht in `state.raid` (Warnung oder Kampf,
+mit Startwert, Eingang, Räubern und den Startpunkten der Soldaten), der nächste in
+`state.raidNext`. Ältere Stände bekommen leere Werte; eine Beute aus älteren Siegen gibt es
+nicht, die war schon im Lager.
 
 Gespeichert wird nur die Nummer der aktuellen Aufgabe. Wer neue Aufgaben mitten in die Liste
 einfügt, trägt sie in `QUEST_INSERTS` (`config.ts`) ein, damit alte Spielstände weiter auf die
@@ -443,6 +481,7 @@ richtige Aufgabe zeigen.
 - [x] Stall, Wildpferde fangen, Reiter; Aufstieg und Beförderung gegen Gold; Info-Knopf; Zäune verschieben
 - [x] Späherturm und Kundschafter mit Pferd, Zäune antippen, Dorf-Übersicht
 - [x] Bergwand und Mine, Eisen und Kohle, Bergleute und Schmiede, Eisenwaffen für Soldaten
+- [x] Räuber-Überfälle, Bogenschützenturm und Katapult, Beute selbst einsammeln, Späherpferd
 - [ ] Weitere Erze tief im Berg (zum Beispiel Silber und Gold)
 - [ ] Befehle im Kampf und weitere Truppenarten
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen

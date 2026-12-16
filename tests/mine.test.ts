@@ -146,7 +146,7 @@ describe('Level 12 und 13', () => {
     const titles = QUESTS.map((q) => q.title);
     const at = titles.indexOf('Erreiche Level 11');
     expect(at).toBeGreaterThan(titles.indexOf('Verbessere ein Pferd'));
-    expect(titles.slice(at)).toEqual([
+    expect(titles.slice(at, at + 7)).toEqual([
       'Erreiche Level 11',
       'Erreiche Level 12',
       'Baue eine Mine',

@@ -4,10 +4,11 @@
  * Jede Funktion liefert eine Gruppe, deren Ursprung unten in der Mitte liegt; vorne ist +z.
  */
 import { Group, Mesh, MeshBasicMaterial, SphereGeometry, type Material, type Object3D } from 'three';
-import type { DefenderKind, TroopKind } from '../game/config';
+import type { DefenderKind, RaiderKind, TroopKind } from '../game/config';
+import type { ResKey } from '../game/types';
 import type { SiteThing } from '../game/sites';
 import { LOOKS, bear, campfire, cave, tent, treasure, wolf } from './mapModels';
-import { box, cone, cyl, makeArcher, makeBuilding, makeRider, makeSoldier, mat, part, roof, showArcherRank, showRank, type ArcherModel, type HorseModel } from './models';
+import { box, cone, cyl, ico, makeArcher, makeBuilding, makeRider, makeSoldier, mat, part, roof, showArcherRank, showRank, type ArcherModel, type HorseModel } from './models';
 
 /** Teile, die sich bewegen: Fahnen wehen, Feuer flackern, Schätze glitzern */
 export interface SiteAnim {
@@ -28,6 +29,62 @@ const WOOD = '#7A5233';
 const DARK = '#3B2A1C';
 const STONE = '#8A847A';
 const glintMat = new MeshBasicMaterial({ color: '#FFD84A' });
+
+/**
+ * Ein Haufen Beute nach einem Sieg: Goldsack mit Münzen, Holzbündel, Korb mit Brot,
+ * Steinhaufen, Eisenbarren oder Kohle. Oben blitzt etwas, damit man ihn antippt.
+ */
+export function makeSpoil(k: ResKey, seed: number, anim: SiteAnim): Group {
+  const g = new Group();
+  const s = (i: number) => ((Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453) % 1 + 1) % 1;
+  if (k === 'gold') {
+    // Prall gefüllter Sack, zugebunden, davor verstreute Münzen
+    const sack = part(ico(0.16), '#B08850', 0, 0.15, 0);
+    sack.scale.set(1, 1.15, 0.95);
+    g.add(sack);
+    g.add(part(cyl(0.05, 0.08, 0.08, 7), '#9A7442', 0, 0.33, 0));
+    g.add(part(cyl(0.055, 0.055, 0.025, 8), '#5C3A1E', 0, 0.3, 0));
+    for (let i = 0; i < 5; i++) {
+      const a = s(i) * Math.PI * 2;
+      const r = 0.17 + s(i + 9) * 0.1;
+      g.add(part(cyl(0.035, 0.035, 0.018, 8), '#E8C547', Math.cos(a) * r, 0.01 + (i % 2) * 0.018, Math.sin(a) * r));
+    }
+  } else if (k === 'wood') {
+    // Gebündelte Stämme
+    for (const [x, y] of [[-0.09, 0.07], [0.09, 0.07], [0, 0.2], [0, 0.07]]) {
+      const log = part(cyl(0.07, 0.07, 0.5, 7), y > 0.1 ? '#8A5E3A' : '#7A5233', x, y, 0);
+      log.rotation.x = Math.PI / 2;
+      g.add(log);
+    }
+    g.add(part(box(0.3, 0.29, 0.04), '#5C3A1E', 0, 0.12, 0.12));
+    g.add(part(box(0.3, 0.29, 0.04), '#5C3A1E', 0, 0.12, -0.12));
+  } else if (k === 'food') {
+    // Korb mit Broten und Äpfeln
+    g.add(part(cyl(0.2, 0.15, 0.18, 10), '#A9824F', 0, 0.09, 0));
+    g.add(part(cyl(0.21, 0.21, 0.03, 10), '#8A6537', 0, 0.18, 0));
+    const bread = part(ico(0.09), '#C98E46', -0.05, 0.22, 0.02);
+    bread.scale.set(1.4, 0.7, 1);
+    g.add(bread);
+    for (const [x, z] of [[0.08, -0.05], [0.06, 0.08], [-0.08, -0.08]]) g.add(part(ico(0.05), '#B83A2E', x, 0.22, z));
+  } else if (k === 'stone') {
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + s(i);
+      const r = i < 5 ? 0.12 : 0;
+      const m = part(ico(0.09 + s(i + 3) * 0.04), i % 2 ? '#9A948A' : '#857F75', Math.cos(a) * r, i < 5 ? 0.07 : 0.17, Math.sin(a) * r);
+      m.rotation.set(s(i) * 3, s(i + 1) * 3, 0);
+      g.add(m);
+    }
+  } else {
+    // Eisenbarren oder Kohle
+    const color = k === 'iron' ? '#6E747C' : '#2E2B29';
+    for (let i = 0; i < 5; i++) g.add(part(box(0.22, 0.07, 0.09), color, (i % 2) * 0.05 - 0.02, 0.035 + Math.floor(i / 2) * 0.07, (i % 3) * 0.1 - 0.1));
+  }
+  const glint = new Mesh(ico(0.035), glintMat);
+  glint.position.set(0.06, k === 'gold' ? 0.46 : 0.38, 0.02);
+  g.add(glint);
+  anim.glints.push(glint);
+  return g;
+}
 
 /** Materialien austauschen (Farben aus dem eigenen Dorf → Farben des fremden Volkes) */
 function recolor(root: Object3D, swaps: [string, string][]): void {
@@ -344,6 +401,15 @@ function animal(make: (g: Group) => void, s: number): SiteFigure {
   make(body);
   root.add(body);
   return { root, body };
+}
+
+/** Räuber, die das eigene Dorf überfallen; der mit Bogen trägt Kapuze und Tuch wie die anderen */
+export function makeRaider(kind: RaiderKind): SiteFigure {
+  if (kind !== 'schuetze') return robber(kind === 'hauptmann');
+  const m = makeArcher('#5C4632', '#3B2A1C');
+  m.body.add(part(box(0.14, 0.05, 0.03), '#2B1D12', 0, 0.33, 0.08));
+  showArcherRank(m, 0);
+  return { root: m.root, body: m.body, bow: m };
 }
 
 export function makeDefender(kind: Exclude<DefenderKind, 'turm'>, placeId: string): SiteFigure {
