@@ -95,7 +95,7 @@ export class PlacePanel {
     const key = [
       this.id, g.armyPower(), s.army.length, g.isLooted(p.id), g.isCarried(p.id), s.map.known.length, s.level, s.battle?.place, raided && Math.ceil((raided - now) / 60000),
       // Nur ganze Zahlen: Das Fenster wird mit innerHTML neu gezeichnet, Knöpfe sollen stehen bleiben
-      this.tips.key, s.horses.length, g.stallCapacity(), Math.floor(s.res.food), s.map.catch?.place, g.catchPhase(now), sec(g.catchRemainingMs(now)), sec(Math.max(0, g.shyUntil(p.id, now) - now)),
+      this.tips.key, JSON.stringify(g.spoilsTotal(p.id)), s.horses.length, g.stallCapacity(), Math.floor(s.res.food), s.map.catch?.place, g.catchPhase(now), sec(g.catchRemainingMs(now)), sec(Math.max(0, g.shyUntil(p.id, now) - now)),
       g.catchCrew().length, g.catchCount(p.id), g.catchBlocker(p.id)?.short,
     ].join();
     if (key === this.key) return;
@@ -131,6 +131,8 @@ export class PlacePanel {
       facts.push(`<span>Beute</span><b class="loot">${lootHtml(p.loot)}</b>`);
       facts.push(`<span>Erfahrung</span><b>+${battleXp(p, true, 0).win} EP, +${BATTLE.xpSlain} je Verteidiger</b>`);
     }
+    const spoils = g.spoilsAt(p.id).length ? g.spoilsTotal(p.id) : null;
+    if (spoils) facts.push(`<span>Liegt bereit</span><b class="loot">${lootHtml(spoils)}</b>`);
     if (p.treasure) {
       const what = lootText(p.treasure);
       const where = g.isLooted(p.id) ? ' (geholt)' : g.isCarried(p.id) ? ' (kommt nach Hause)' : '';
@@ -153,14 +155,19 @@ export class PlacePanel {
           : `<button type="button" class="btn gold" id="placeAttack">${icon('sword', '#2B1D12')}Angreifen</button>`;
       const note = here
         ? 'Deine Truppen kämpfen gerade hier.'
-        : raided
+        : spoils
+          ? 'Nach deinem Sieg liegt hier noch Beute. Sieh dir den Ort an und tippe sie an, um sie einzusammeln.'
+          : raided
           ? `Geplündert: In ${formatDuration(Math.ceil((raided - now) / 60000) * 60)} sind Verteidiger und Beute wieder da.`
           : blocker && s.army.length && blocker.short !== 'Nicht möglich'
             ? blocker.long
             : '';
       out.push(
         chanceHtml(g, p),
-        `<div class="two">` + `<button type="button" class="btn${here ? '' : ' gold'}" id="${here ? 'placeLook' : 'placeView'}">${icon('eye', '#2B1D12')}${viewLabel(p)}</button>` + attack + `</div>`,
+        `<div class="two">` +
+          `<button type="button" class="btn${here ? '' : ' gold'}" id="${here ? 'placeLook' : 'placeView'}">${icon(spoils && !here ? 'gold' : 'eye', '#2B1D12')}${spoils && !here ? 'Beute holen' : viewLabel(p)}</button>` +
+          attack +
+          `</div>`,
         note ? `<p class="note">${note}</p>` : '',
       );
     }

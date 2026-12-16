@@ -33,9 +33,9 @@ import { BattleSim, STEP, deployCells, type Arrow, type Fighter } from '../game/
 import { SITE, placeById, type DefenderKind, type TroopKind } from '../game/config';
 import { mulberry32 } from '../game/rng';
 import { createSite, type SiteLayout, type SiteThing, type SiteUnit } from '../game/sites';
-import type { BattleData, Vec3 } from '../game/types';
+import type { BattleData, ResKey, SpoilPile, Vec3 } from '../game/types';
 import { COLORS, aimArcher, box, cone, cyl, dustMaterial, gallop, ico, makeRock, makeTree, part, smokeGeometry } from './models';
-import { TOWER_TOP, makeDefender, makeGate, makeSiteBuilding, makeTroop, makeWallPiece, type SiteAnim, type SiteFigure } from './siteModels';
+import { TOWER_TOP, makeDefender, makeGate, makeSiteBuilding, makeSpoil, makeTroop, makeWallPiece, type SiteAnim, type SiteFigure } from './siteModels';
 
 /** Was unter dem Finger liegt */
 export type SitePick = { kind: 'building'; thing: SiteThing } | { kind: 'unit'; unit: Exclude<DefenderKind, 'turm'> };
@@ -74,6 +74,10 @@ const PAUSE_S = 1.6;
 /** Unsichtbarer, etwas größerer Körper um jede Figur: So trifft man sie auch auf dem Handy */
 const hitGeo = new CylinderGeometry(0.34, 0.34, 0.9, 6);
 const hitMat = new MeshBasicMaterial();
+/** Unsichtbarer Trefferkörper um einen Haufen Beute: groß genug für einen Finger */
+const spoilHitGeo = new CylinderGeometry(0.42, 0.42, 0.7, 8);
+/** Farbe der Splitter, wenn ein Haufen eingesammelt wird */
+const SPOIL_FX: Record<ResKey, string> = { gold: '#E8C547', wood: '#8A5E3A', food: '#C98E46', stone: '#9A948A', iron: '#6E747C', coal: '#2E2B29' };
 
 /* ---------- Lebensbalken ---------- */
 const BAR_W = 0.44;
@@ -84,14 +88,14 @@ const barBack = new MeshBasicMaterial({ color: '#1A120B', transparent: true, opa
 const barOwn = new MeshBasicMaterial({ color: '#5BC236', transparent: true, depthTest: false });
 const barFoe = new MeshBasicMaterial({ color: '#D9452B', transparent: true, depthTest: false });
 /** Höhe des Balkens über den Füßen */
-const BAR_Y: Partial<Record<string, number>> = { jarl: 1.02, baer: 0.95, wolf: 0.62, hauptmann: 0.86, reiter: 1.0 };
+export const BAR_Y: Partial<Record<string, number>> = { jarl: 1.02, baer: 0.95, wolf: 0.62, hauptmann: 0.86, reiter: 1.0 };
 
-interface Bar {
+export interface Bar {
   root: Group;
   fill: Mesh;
 }
 
-function makeBar(own: boolean): Bar {
+export function makeBar(own: boolean): Bar {
   const root = new Group();
   const back = new Mesh(barGeo, barBack);
   back.scale.set(BAR_W + 0.035, BAR_H + 0.035, 1);
@@ -104,14 +108,14 @@ function makeBar(own: boolean): Bar {
   return { root, fill };
 }
 
-function setBar(b: Bar, frac: number): void {
+export function setBar(b: Bar, frac: number): void {
   const w = BAR_W * Math.max(0.001, Math.min(1, frac));
   b.fill.scale.x = w;
   b.fill.position.x = -(BAR_W - w) / 2;
 }
 
 /** Fliegender Pfeil, zeigt nach +z */
-function makeArrow(): Group {
+export function makeArrow(): Group {
   const g = new Group();
   g.add(part(box(0.016, 0.016, 0.34), '#D9C8A6'));
   g.add(part(box(0.03, 0.03, 0.04), '#55504A', 0, 0, 0.17));
@@ -210,6 +214,10 @@ export class SiteView {
   private readonly rnd = mulberry32(SITE.seed + 99);
   /** Ein Verteidiger hat ins Horn geblasen (für einen Hinweis) */
   onHorn: () => void = () => {};
+  /** Beute nach einem Sieg, die am gezeigten Ort liegt */
+  private readonly spoilGroup = new Group();
+  private readonly spoilAnim: SiteAnim = { flags: [], fires: [], glints: [] };
+  private spoilKey = '';
 
   constructor() {
     const s = this.scene;
@@ -232,6 +240,7 @@ export class SiteView {
     outer.receiveShadow = true;
     s.add(outer);
     s.add(this.troopGroup);
+    s.add(this.spoilGroup);
   }
 
   /** Den Plan eines Ortes zeigen; null, wenn man ihn nicht ansehen kann */
@@ -245,6 +254,7 @@ export class SiteView {
       this.sites.set(id, entry);
     }
     if (this.current && this.current !== entry) this.scene.remove(this.current.group);
+    if (this.current !== entry) this.setSpoils([]);
     this.current = entry;
     this.scene.add(entry.group);
     return entry.layout;
@@ -899,7 +909,7 @@ export class SiteView {
       f.scale.y = 1 + Math.sin(t * 13 + i * 2) * 0.22;
       f.scale.x = f.scale.z = 1 + Math.sin(t * 9 + i) * 0.1;
     });
-    e.anim.glints.forEach((g, i) => {
+    [...e.anim.glints, ...this.spoilAnim.glints].forEach((g, i) => {
       const s = Math.max(0, Math.sin(t * 2.2 + i * 1.7));
       g.scale.setScalar(0.4 + s * 1.2);
       g.rotation.y = t * 2;
@@ -949,6 +959,56 @@ export class SiteView {
     fig.root.rotation.y = Math.atan2((b.x - a.x) * dir, (b.z - a.z) * dir);
     fig.body.rotation.y = 0;
     fig.body.position.y = moving ? Math.abs(Math.sin(t * 9 + e.phase)) * 0.035 : 0;
+  }
+
+  /* ---------------- Beute nach einem Sieg ---------------- */
+
+  /** Die Haufen Beute zeigen, die am Ort liegen (baut nur neu, wenn sich etwas geändert hat) */
+  setSpoils(list: SpoilPile[]): void {
+    const key = `${this.current?.layout.id ?? ''}|${list.map((q) => `${q.k}${q.x},${q.z}`).join(';')}`;
+    if (key === this.spoilKey) return;
+    this.spoilKey = key;
+    this.spoilGroup.clear();
+    this.spoilAnim.glints.length = 0;
+    list.forEach((q, i) => {
+      const m = makeSpoil(q.k, Math.round(q.x * 7 + q.z * 13), this.spoilAnim);
+      const p = this.world(q.x, q.z);
+      m.position.set(p.x, 0, p.z);
+      m.rotation.y = (((q.x * 3.7 + q.z * 1.3) % 1) + 1) * Math.PI;
+      const hit = new Mesh(spoilHitGeo, hitMat);
+      hit.visible = false;
+      hit.position.y = 0.3;
+      m.add(hit);
+      m.traverse((o) => (o.userData.spoil = i));
+      this.spoilGroup.add(m);
+    });
+  }
+
+  /** Welcher Haufen Beute liegt unter dem Strahl? (Nummer in der Liste oder null) */
+  pickSpoil(ray: Raycaster): number | null {
+    const hit = ray.intersectObjects(this.spoilGroup.children, true)[0];
+    const i = hit?.object.userData.spoil;
+    return typeof i === 'number' ? i : null;
+  }
+
+  /** Über der Mitte aller Haufen (für das Schild „Einsammeln“); null ohne Beute */
+  spoilAnchor(): Vec3 | null {
+    const list = this.spoilGroup.children;
+    if (!list.length) return null;
+    let x = 0;
+    let z = 0;
+    for (const o of list) {
+      x += o.position.x;
+      z += o.position.z;
+    }
+    return { x: x / list.length, y: 0.95, z: z / list.length };
+  }
+
+  /** Ein Haufen wurde eingesammelt: Es glitzert und staubt; liefert den Punkt für die aufsteigende Zahl */
+  spoilFx(x: number, z: number, k: ResKey): Vec3 {
+    const p = this.world(x, z);
+    this.burst(p.x, p.z, SPOIL_FX[k], k === 'gold' ? 14 : 8);
+    return { x: p.x, y: 0.7, z: p.z };
   }
 
   /** Was liegt unter einem Strahl? */

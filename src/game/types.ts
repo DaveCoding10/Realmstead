@@ -1,4 +1,4 @@
-import type { JobKind, TroopKind } from './config';
+import type { JobKind, RaiderKind, TroopKind } from './config';
 
 /** Rohstoffe, die der Spieler sammelt (Eisen und Kohle seit Version 0.0.18, aus der Mine) */
 export type ResKey = 'wood' | 'food' | 'stone' | 'gold' | 'iron' | 'coal';
@@ -26,7 +26,9 @@ export type BuildingType =
   | 'uebungsplatz'
   | 'stall'
   | 'spaeherturm'
-  | 'mine';
+  | 'mine'
+  | 'bogenturm'
+  | 'katapult';
 
 /** Punkt auf dem Boden (Welt-Koordinaten, 1 Einheit = 1 Feld) */
 export interface Vec2 {
@@ -115,6 +117,8 @@ export interface HorseData {
   level: number;
   /** Id des Reiters in state.army, der auf ihm reitet */
   rider?: number;
+  /** Späherpferd: Darauf reitet nur der Kundschafter (höchstens eins, nie mit Reiter) */
+  scout?: true;
 }
 
 /** Ein Soldat, wie er zum Kampf aufgestellt wurde */
@@ -216,6 +220,11 @@ export interface Stats {
   iron: number;
   coal: number;
   forged: number;
+  /** Eingesammelte Haufen Beute, abgewehrte und verlorene Überfälle, besiegte Räuber im eigenen Dorf */
+  spoils: number;
+  repelled: number;
+  raided: number;
+  robbers: number;
   built: Partial<Record<BuildingType, number>>;
 }
 
@@ -285,12 +294,25 @@ export interface MapState {
   catch: CatchTrip | null;
   /** Herden, die bis zu diesem Zeitpunkt scheu sind und sich nicht fangen lassen */
   shy: Record<string, number>;
-  /** Wer seit dem letzten Blick auf die Weltkarte zurückgekommen ist (Punkt am Knopf „Weltkarte“) */
-  news: ('scout' | 'catch')[];
+  /** Wer seit dem letzten Blick auf die Weltkarte zurückgekommen ist (Punkt am Knopf „Weltkarte“); spoils = ein Sieg mit Beute */
+  news: NewsKind[];
+  /** Beute nach einem Sieg, die noch am Kampfort liegt (Ort → Haufen) */
+  spoils: Record<string, SpoilPile[]>;
 }
 
-/** Neuigkeit auf der Weltkarte: jemand ist zurück oder eine Herde ist nicht mehr scheu */
-export type MapNews = { kind: 'scout' | 'catch' } | { kind: 'herd'; place: string };
+export type NewsKind = 'scout' | 'catch' | 'spoils';
+
+/** Ein Haufen Beute am Kampfort: Gold in Säcken, Vorräte in Körben und Bündeln */
+export interface SpoilPile {
+  k: ResKey;
+  n: number;
+  /** Platz auf dem Plan des Ortes (Rasterfeld mit Kommastelle) */
+  x: number;
+  z: number;
+}
+
+/** Neuigkeit auf der Weltkarte: jemand ist zurück, Beute wartet oder eine Herde ist nicht mehr scheu */
+export type MapNews = { kind: NewsKind } | { kind: 'herd'; place: string };
 
 /** Alles, was gespeichert wird */
 export interface GameState {
@@ -333,6 +355,36 @@ export interface GameState {
   forge: TroopKind[];
   /** Fertige Waffen, die noch auf einen Soldaten ohne Waffe warten (Waffenkammer) */
   armory: Partial<Record<TroopKind, number>>;
+  /** Überfall von Räubern, solange er angekündigt ist oder läuft */
+  raid: RaidData | null;
+  /** Wann der nächste Überfall kommt (0 = noch nicht geplant) */
+  raidNext: number;
+}
+
+/** Ein Überfall von Räubern auf das eigene Dorf */
+export interface RaidData {
+  /** warn = Räuber im Anmarsch, fight = sie sind im Dorf */
+  phase: 'warn' | 'fight';
+  /** Ankunft der Räuber; ab dann läuft die Simulation */
+  at: number;
+  seed: number;
+  /** Randfeld, über das sie hereinkommen, und die Seite des Dorfes */
+  entry: { x: number; z: number };
+  side: 'sued' | 'ost';
+  band: RaiderKind[];
+  /** Ab dem Kampf: Soldaten, die mitkämpfen, mit ihrem Startpunkt (Rasterfeld als Kommazahl) */
+  troops?: { soldier: number; x: number; z: number }[];
+}
+
+/** Ausgang eines Überfalls für die Meldung */
+export interface RaidResult {
+  slain: number;
+  escaped: number;
+  total: number;
+  stolen: Cost;
+  xp: number;
+  bounty: number;
+  down: number;
 }
 
 export type Task =
@@ -385,6 +437,8 @@ export interface Villager {
   ready?: boolean;
   /** Soldaten und Berufstätige: Pause nach einer Übung oder Arbeit bis zu diesem Zeitpunkt */
   restUntil?: number;
+  /** Soldat: bei einem Überfall verwundet; er ruht sich bis restUntil aus */
+  wounded?: boolean;
   /** Bewohner: Id in state.people */
   person?: number;
   /** Bewohner mit Beruf: welcher und die Stufe darin (Index in JOB_RANKS), für die Grafik */
@@ -445,4 +499,8 @@ export type GameEvent =
   /** Ein Kampf hat begonnen oder ist vorbei (das Ergebnis steht in battle) */
   | { type: 'battleStarted'; battle: BattleData }
   | { type: 'battleEnded'; battle: BattleData; loot: Cost; xp: number }
+  /** Räuber sind im Anmarsch (warn), im Dorf (fight) oder fort (end, mit Ergebnis) */
+  | { type: 'raidChanged'; phase: 'warn' | 'fight' | 'end'; result?: RaidResult }
+  /** Ein Haufen Beute am Kampfort wurde (ganz oder zum Teil) eingesammelt */
+  | { type: 'spoilCollected'; place: string; k: ResKey; n: number; x: number; z: number; left: number }
   | { type: 'reset' };

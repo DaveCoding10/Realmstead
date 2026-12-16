@@ -8,7 +8,7 @@ import '@fontsource/inter/latin-700.css';
 import '@fontsource/inter/latin-800.css';
 import './styles.css';
 
-import { BUILDINGS, FENCE, HOME_PLACE, SCOUT, SITE, VILLAGE_NAME, WORLD_MAP, footprint, placeById } from './game/config';
+import { BUILDINGS, FENCE, HOME_PLACE, RES_NAMES, SCOUT, SITE, VILLAGE_NAME, WORLD_MAP, footprint, placeById } from './game/config';
 import { formatClock, formatDuration } from './game/format';
 import { Game, PATH_RULE, cliffTurn } from './game/game';
 import type { BattleData, BuildingType, Cost, MapNews } from './game/types';
@@ -16,6 +16,7 @@ import { createWorld, footprintCenter, worldToTile } from './game/world';
 import { Controls } from './input/controls';
 import { LabelLayer } from './render/labels';
 import { MapView } from './render/mapView';
+import { RaidView } from './render/raidView';
 import { CameraRig, createScene } from './render/scene';
 import { SiteView } from './render/siteView';
 import { GameView, type MarkTarget } from './render/view';
@@ -27,6 +28,7 @@ import { BuildSheet, InfoPanel, LevelUpDialog, Menu, ModeBar } from './ui/panels
 import { FencePanel } from './ui/fencePanel';
 import { Overview } from './ui/overview';
 import { PlacePanel } from './ui/placePanel';
+import { RaidBar } from './ui/raidBar';
 import { Deployment } from './ui/deploy';
 import { SiteCard, updateSiteLabels } from './ui/siteCard';
 import { siteTapText } from './ui/targets';
@@ -96,8 +98,9 @@ function start(): void {
   // Nach oben darf man etwas weiter schauen: Dort stehen die Bergwand und die Mine
   const rig = new CameraRig(camera, canvas, world.size, CAMERA_START, { panNorth: 2.5 });
   const view = new GameView(game, scene);
+  const raidView = new RaidView(game, scene, camera);
   const labels = new LabelLayer(byId('labels'), camera);
-  const toast = new Toast(byId('toast'));
+  const toast = new Toast(byId('toast'), [byId('raidBar')]);
   const hud = new Hud(game);
   const levelUp = new LevelUpDialog();
   const header = byId('hud');
@@ -206,6 +209,10 @@ function start(): void {
     else if (e.type === 'levelUp') levelUp.push(e.level, e.unlocks);
     else if (e.type === 'inspect') info.open(e.building.id);
     else if (e.type === 'battleEnded') showResult(e.battle, e.loot, e.xp);
+    else if (e.type === 'spoilCollected' && screen === 'site' && siteId === e.place && sp) {
+      // Der Haufen staubt, die Menge steigt auf
+      sp.labels.float(`+${e.n} ${RES_NAMES[e.k]}`, sp.view.spoilFx(e.x, e.z, e.k));
+    }
   });
 
   const tileAt = (cx: number, cy: number): { x: number; z: number } | null => {
@@ -838,6 +845,12 @@ function start(): void {
       siteCard.render();
       return;
     }
+    // Beute nach einem Sieg: antippen sammelt sie ein
+    const spoil = siteView.pickSpoil(ray);
+    if (spoil !== null) {
+      game.collectSpoil(siteId, spoil);
+      return;
+    }
     const pick = siteView.pick(ray);
     const p = placeById(siteId);
     if (pick && p) toast.show(siteTapText(p, pick));
@@ -928,7 +941,9 @@ function start(): void {
       ? `${placeById(n.place)?.name ?? 'Wildpferde'}: Die Pferde lassen sich wieder fangen`
       : n.kind === 'scout'
         ? 'Dein Kundschafter ist zurück'
-        : 'Deine Pferdeknechte sind zurück';
+        : n.kind === 'spoils'
+          ? 'Nach deinem Sieg wartet Beute auf dich'
+          : 'Deine Pferdeknechte sind zurück';
 
   let mouse: { x: number; y: number } | null = null;
 
@@ -1056,7 +1071,8 @@ function start(): void {
       canvas.style.cursor = siteView.pickPlaced(ray) !== null || (at && d.canPlace(at.x, at.z)) ? 'pointer' : '';
       return;
     }
-    canvas.style.cursor = mouse && siteView.pick(siteRig.rayAt(mouse.x, mouse.y)) ? 'pointer' : '';
+    const ray = mouse && siteRig.rayAt(mouse.x, mouse.y);
+    canvas.style.cursor = ray && (siteView.pickSpoil(ray) !== null || siteView.pick(ray)) ? 'pointer' : '';
   };
 
   /** Was unter der Maus liegt, wird hell markiert */
@@ -1117,6 +1133,14 @@ function start(): void {
     endPlan();
   });
 
+  /* ---------- Überfälle: Leiste oben, „Zeigen“ bringt die Kamera ins Geschehen ---------- */
+  const raidBar = new RaidBar(game, () => {
+    if (screen === 'site') closeSite(false);
+    if (screen === 'map') closeMap();
+    const c = raidView.center();
+    if (c) rig.lookAt(c.x, c.z);
+  }, () => toast.place());
+
   /* ---------- Größe, Speichern, Spielschleife ---------- */
   const resize = (): void => {
     const w = window.innerWidth;
@@ -1126,6 +1150,7 @@ function start(): void {
     wm?.rig.resize(w, h);
     sp?.rig.resize(w, h);
     toast.placeBelow(header);
+    byId('raidBar').style.top = `${header.offsetHeight + 10}px`;
   };
   window.addEventListener('resize', resize);
   document.addEventListener('visibilitychange', () => {
@@ -1145,6 +1170,7 @@ function start(): void {
     if (screen === 'site') {
       updateSiteHover();
       const s = sitePart();
+      s.view.setSpoils(game.spoilsAt(siteId));
       s.view.update(now);
       if (siteCard.mode === 'battle') siteCard.status = s.view.fightStatus();
       s.labels.begin();
@@ -1168,6 +1194,7 @@ function start(): void {
       if (figure && !game.figure(figure)) showFigure(0);
       updateHover();
       view.update(now, dt);
+      raidView.update(now);
       labels.begin();
       updateWorldLabels(game, labels, now, figure);
       renderer.render(scene, camera);
@@ -1177,6 +1204,7 @@ function start(): void {
       if (fencePanel.isOpen) fencePanel.render();
     }
     hud.render();
+    raidBar.render(now);
     renderMapBtn();
     if (overview.isOpen) overview.render();
   };

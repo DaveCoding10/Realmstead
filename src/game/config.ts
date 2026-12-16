@@ -623,6 +623,20 @@ export const BATTLE = {
   newcomerMs: 2 * 60 * 1000,
 };
 
+/** Nach einem Sieg liegt die Beute am Kampfort; der Spieler sammelt sie selbst ein */
+export const SPOILS = {
+  /** So viel Gold kommt in einen Sack … */
+  goldPerPile: 25,
+  /** … und so viel von allem anderen auf einen Haufen */
+  goodsPerPile: 80,
+  /** Höchstens so viele Haufen je Rohstoff */
+  pilesPerRes: 3,
+  /** Höchstens so viele Haufen liegen an einem Ort */
+  maxPiles: 10,
+  /** Reihenfolge der Haufen: Gold zuerst */
+  order: ['gold', 'food', 'wood', 'stone', 'iron', 'coal'] as ResKey[],
+};
+
 /** Erfahrung aus einem Kampf: für den Sieg und für jeden besiegten Verteidiger */
 export function battleXp(p: PlaceDef & { difficulty: number }, won: boolean, slain: number): { win: number; slain: number; total: number } {
   const win = won ? (BATTLE.xpWin[p.difficulty - 1] ?? 0) * (p.kind === 'volk' ? BATTLE.xpVillage : 1) : 0;
@@ -707,6 +721,85 @@ export const COMBAT = {
   maxSeconds: 180,
   /** So viele Felder Abstand zur Palisade (oder zur Höhle) muss man beim Aufstellen halten */
   deployGap: 1,
+};
+
+/* ---------- Überfälle auf das eigene Dorf (seit Version 0.0.19) ---------- */
+
+export type RaiderKind = 'raeuber' | 'schuetze' | 'hauptmann';
+
+/** Räuber, die das Dorf überfallen; sie sind etwas zäher als die Räuber in ihren Lagern */
+export const RAIDERS: Record<RaiderKind, { name: string; plural: string; stats: FighterStats }> = {
+  raeuber: { name: 'Räuber', plural: 'Räuber', stats: melee(70, 8, { speed: 1.45 }) },
+  schuetze: { name: 'Räuber mit Bogen', plural: 'Räuber mit Bogen', stats: bow(50, 7, { range: 4 }) },
+  hauptmann: { name: 'Räuberhauptmann', plural: 'Räuberhauptmänner', stats: melee(180, 15, { speed: 1.35, radius: 0.25 }) },
+};
+
+/** Überfälle: Räuber ziehen zum Lager, plündern und fliehen mit der Beute */
+export const RAID = {
+  /** Ab diesem Level kommen Räuber */
+  level: 11,
+  /** Frühestens so lange nach dem Öffnen des Spiels kommt ein Überfall (nur, während gespielt wird) */
+  afterLoadMs: 4 * 60_000,
+  /** Der allererste Überfall kommt so lange, nachdem Überfälle möglich sind */
+  firstMs: 5 * 60_000,
+  /** Pause zwischen zwei Überfällen (zufällig dazwischen) */
+  gapMs: [18 * 60_000, 30 * 60_000] as [number, number],
+  /** So lange vorher kommt die Warnung; die Soldaten sammeln sich an der Kaserne */
+  warnMs: 45_000,
+  /** Abstand der Räuber beim Hereinkommen (Sekunden) */
+  enterGap: 0.8,
+  /** So lange plündert ein Räuber am Lager, dann flieht er mit der Beute */
+  plunderSec: 3,
+  /** Mit Beute rennen sie so viel schneller */
+  fleeSpeed: 1.15,
+  /** Räuber greifen Soldaten an, die ihnen so nahe kommen (Felder) */
+  engage: 2,
+  /** Spätestens dann ziehen die übrigen Räuber ab */
+  maxSeconds: 240,
+  /** Jeder Räuber, der mit Beute entkommt, nimmt diesen Anteil der Vorräte mit, zusammen höchstens stealMax */
+  stealEach: 0.05,
+  stealMax: 0.25,
+  steal: ['gold', 'food', 'wood', 'stone'] as ResKey[],
+  /** Erfahrung je besiegtem Räuber, dazu für einen ganz abgewehrten Überfall */
+  xpEach: 5,
+  xpRepel: 40,
+  /** Kopfgeld in Gold je besiegtem Räuber, wenn keiner entkommt */
+  bountyEach: 3,
+  /** Verwundete Soldaten ruhen sich so lange aus, bevor sie wieder üben */
+  woundMs: 3 * 60_000,
+  /** Nach dem Ende eines Kampfes um einen fremden Ort kommen Räuber frühestens so viel später */
+  afterBattleMs: 60_000,
+  /** War das Spiel so lange nicht offen (oder im Hintergrund), gilt das wie neu geöffnet */
+  pauseMs: 60_000,
+};
+
+/** Wer bei einem Überfall kommt: mehr Räuber mit höherem Level, ab Level 12 mit Bögen, ab 13 mit Hauptmann */
+export function raidBand(level: number, roll: number): RaiderKind[] {
+  const n = 3 + Math.max(0, level - RAID.level) * 2 + (roll < 0.5 ? 0 : 1);
+  const archers = level >= 12 ? Math.floor(n / 3) : 0;
+  const leader = level >= 13 ? 1 : 0;
+  const out: RaiderKind[] = [];
+  for (let i = 0; i < n - archers - leader; i++) out.push('raeuber');
+  if (leader) out.splice(Math.floor(out.length / 2), 0, 'hauptmann');
+  for (let i = 0; i < archers; i++) out.push('schuetze');
+  return out;
+}
+
+/** Verteidigung des eigenen Dorfes: Werte je Stufe */
+export const DEFENSE = {
+  /** Bogenschützenturm: Reichweite (Felder), Schaden, Sekunden zwischen zwei Schüssen */
+  bogenturm: [
+    { range: 5.5, dmg: 11, every: 1.5 },
+    { range: 6.5, dmg: 16, every: 1.25 },
+  ],
+  /** Katapult: wirft Steine weit, nicht ganz nah; trifft alle Räuber rund um den Einschlag */
+  katapult: [
+    { range: 9, min: 2.5, dmg: 36, every: 5.5, splash: 1.4 },
+    { range: 10.5, min: 2.5, dmg: 50, every: 4.6, splash: 1.7 },
+  ],
+  /** Steine fliegen so viele Felder pro Sekunde (dazu kommt die Zeit zum Ausholen) */
+  stoneSpeed: 7,
+  stoneWindup: 0.55,
 };
 
 /** Ein Ort auf der Weltkarte */
@@ -957,6 +1050,9 @@ export const IDLE = {
 export const LIMITS: Partial<Record<BuildingType, number[]>> = {
   haus: [3, 4, 4, 5, 6, 6, 7, 7, 8, 8],
   feld: [2, 3, 3, 4, 4, 5, 5, 6, 6, 7],
+  // Verteidigung: erst ab Level 11 (Türme) und 12 (Katapult) überhaupt baubar
+  bogenturm: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 4],
+  katapult: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2],
 };
 
 /** Wie viele Gebäude dieser Art auf einem Level erlaubt sind; undefined = keine Grenze je Level */
@@ -1116,10 +1212,22 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     plural: 'Minen',
     upgrades: [{ cost: { wood: 400, stone: 350, gold: 120, iron: 40 }, time: 15 * MIN, level: 13, xp: 90 }],
   },
+  bogenturm: {
+    name: 'Bogenschützenturm', w: 1, h: 1, cost: { wood: 160, stone: 120, gold: 30 }, time: 4 * MIN, level: 11, xp: 45, labelHeight: 2.25,
+    plural: 'Bogenschützentürme',
+    limitTip: 'Werte deine Türme auf, dann schießen sie weiter und stärker.',
+    upgrades: [{ cost: { wood: 220, stone: 260, gold: 60, iron: 15 }, time: 8 * MIN, level: 12, xp: 60 }],
+  },
+  katapult: {
+    name: 'Katapult', w: 2, h: 2, cost: { wood: 320, stone: 160, gold: 90, iron: 20 }, time: 8 * MIN, level: 12, xp: 70, labelHeight: 1.6,
+    plural: 'Katapulte',
+    limitTip: 'Werte dein Katapult auf, dann wirft es weiter und trifft härter.',
+    upgrades: [{ cost: { wood: 400, stone: 250, gold: 120, iron: 40 }, time: 15 * MIN, level: 13, xp: 90 }],
+  },
 };
 
 /** Reihenfolge im Baumenü */
-export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'mine', 'zunfthaus', 'fischerhuette', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz', 'stall', 'spaeherturm'];
+export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'mine', 'zunfthaus', 'fischerhuette', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz', 'stall', 'spaeherturm', 'bogenturm', 'katapult'];
 
 /** Ein Eintrag im Baumenü: ein Gebäude oder der Zaun */
 export type BuildEntry = BuildingType | 'zaun';
@@ -1138,7 +1246,7 @@ export const BUILD_CATEGORIES: BuildCategory[] = [
   { id: 'nahrung', name: 'Nahrung', text: 'Felder, Mühle, Fischer und Bäcker machen dein Dorf satt.', entries: ['feld', 'muehle', 'fischerhuette', 'baeckerei'] },
   { id: 'rohstoffe', name: 'Rohstoffe', text: 'Mehr Holz und Stein, Eisen und Kohle aus dem Berg und ein Lager, in das alles hineinpasst.', entries: ['lager', 'saege', 'steinbruch', 'mine'] },
   { id: 'handwerk', name: 'Handwerk', text: 'Berufe, Handel mit Gold, Werkzeuge und Waffen.', entries: ['zunfthaus', 'markt', 'schmiede'] },
-  { id: 'militaer', name: 'Militär', text: 'Soldaten, Pferde und Kundschafter für die Weltkarte.', entries: ['kaserne', 'uebungsplatz', 'stall', 'spaeherturm'] },
+  { id: 'militaer', name: 'Militär', text: 'Soldaten, Pferde, Kundschafter und Türme gegen Räuber.', entries: ['kaserne', 'uebungsplatz', 'stall', 'spaeherturm', 'bogenturm', 'katapult'] },
 ];
 
 /** In welchem Reiter ein Eintrag steht */
@@ -1190,6 +1298,14 @@ export function effectText(type: BuildingType, level: number): string {
       const more = atLevel(SCOUT.towerSight, level);
       return `Platz für ${atLevel(JOBS.kundschafter.slots, level)} Kundschafter${more ? ` · er sieht am Ziel ${more} ${more === 1 ? 'Feld' : 'Felder'} weiter` : ''}`;
     }
+    case 'bogenturm': {
+      const t = DEFENSE.bogenturm[Math.min(level, DEFENSE.bogenturm.length) - 1];
+      return `Schießt auf Räuber bis ${String(t.range).replace('.', ',')} Felder weit · ${t.dmg} Schaden je Pfeil`;
+    }
+    case 'katapult': {
+      const c = DEFENSE.katapult[Math.min(level, DEFENSE.katapult.length) - 1];
+      return `Wirft Steine bis ${String(c.range).replace('.', ',')} Felder weit (nicht ganz nah) · ${c.dmg} Schaden für alle Räuber am Einschlag`;
+    }
   }
 }
 
@@ -1199,6 +1315,7 @@ export const EXTRA_UNLOCKS: Record<number, string[]> = {
   3: ['Zweiter Baumeister: 2 Bauten gleichzeitig'],
   7: ['Dritter Baumeister: 3 Bauten gleichzeitig'],
   10: ['Die Weltkarte: Schicke Kundschafter aus und entdecke fremde Völker'],
+  11: ['Räuber überfallen ab jetzt dein Dorf: Soldaten und Bogenschützentürme verteidigen es'],
   12: ['Eisen und Kohle: Die Mine steht oben an der Bergwand', 'Waffen: Ein Schmied schmiedet Eisenwaffen für deine Soldaten'],
 };
 
@@ -1448,6 +1565,33 @@ export const QUESTS: QuestDef[] = [
     progress: (s) => s.army.filter((a) => a.weapon).length,
   },
   { title: 'Werte die Mine auf Stufe 2 auf', tip: 'Ab Level 13: Ein tieferer Stollen bringt mehr Erz je Gang und Platz für einen dritten Bergmann.', goal: 2, xp: 100, progress: (s) => bestLevel(s, 'mine') },
+  // Version 0.0.19: Verteidigung gegen Räuber, Beute einsammeln, Späherpferd
+  {
+    title: 'Baue einen Bogenschützenturm',
+    tip: 'Räuber überfallen dein Dorf. Ein Turm zwischen Dorfrand und Lager schießt von selbst auf sie.',
+    goal: 1,
+    xp: 60,
+    progress: (s) => builtCount(s, 'bogenturm'),
+    build: 'bogenturm',
+  },
+  { title: 'Wehre einen Überfall ab', tip: 'Kommen Räuber, kämpfen deine Soldaten und Türme von selbst. Keiner darf mit Beute entkommen.', goal: 1, xp: 60, progress: (s) => s.stats.repelled },
+  { title: 'Sammle Beute ein', tip: 'Nach einem Sieg auf der Weltkarte liegt die Beute im besiegten Ort. Tippe dort die Säcke und Haufen an.', goal: 1, xp: 40, progress: (s) => s.stats.spoils },
+  {
+    title: 'Mache ein Pferd zum Späherpferd',
+    tip: 'Tippe auf den Stall und dort beim Pferd auf das Auge. Darauf reitet dann nur noch dein Kundschafter.',
+    goal: 1,
+    xp: 40,
+    progress: (s) => (s.horses.some((h) => h.scout) ? 1 : 0),
+  },
+  {
+    title: 'Baue ein Katapult',
+    tip: 'Ab Level 12: Das Katapult wirft Steine weit über das Dorf und trifft mehrere Räuber auf einmal.',
+    goal: 1,
+    xp: 80,
+    progress: (s) => builtCount(s, 'katapult'),
+    build: 'katapult',
+  },
+  { title: 'Wehre 5 Überfälle ab', tip: 'Mehr Türme, ein Katapult und gut ausgebildete Soldaten halten die Räuber vom Lager fern.', goal: 5, xp: 120, progress: (s) => s.stats.repelled },
 ];
 
 /** Beste Siegchance (in Prozent) gegen einen entdeckten Ort */

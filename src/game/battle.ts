@@ -166,6 +166,26 @@ export function deployCells(layout: SiteLayout): Uint8Array {
   return cells;
 }
 
+/**
+ * Plätze für die Beute nach einem Sieg: freie Felder rund um das Vorratslager (oder den
+ * Beutehaufen, sonst die Mitte des Ortes), die nächsten zuerst. Immer gleich für denselben Ort.
+ */
+export function lootSpots(layout: SiteLayout, count: number): { x: number; z: number }[] {
+  const n = layout.size;
+  const free = blockedCells(layout).map((v) => (v ? 0 : 1));
+  for (const w of layout.walls) free[w.x * n + w.z] = 0;
+  for (const b of layout.buildings) for (let x = b.x; x < b.x + b.w; x++) for (let z = b.z; z < b.z + b.h; z++) free[x * n + z] = 0;
+  const store = layout.buildings.find((b) => b.kind === 'lager') ?? layout.buildings.find((b) => b.kind === 'beute');
+  const c = layout.core;
+  const cx = store ? store.x + store.w / 2 : (c.x0 + c.x1 + 1) / 2;
+  const cz = store ? store.z + store.h / 2 : (c.z0 + c.z1 + 1) / 2;
+  const cells: { x: number; z: number; d: number }[] = [];
+  for (let x = 1; x < n - 1; x++) for (let z = 1; z < n - 1; z++) if (free[x * n + z]) cells.push({ x, z, d: Math.hypot(x + 0.5 - cx, z + 0.5 - cz) });
+  cells.sort((a, b) => a.d - b.d || a.x - b.x || a.z - b.z);
+  const rnd = mulberry32(layout.id.length * 977 + n);
+  return cells.slice(0, count).map((p) => ({ x: p.x + 0.35 + rnd() * 0.3, z: p.z + 0.35 + rnd() * 0.3 }));
+}
+
 /** Darf hier eine Truppe stehen? */
 export function canDeploy(layout: SiteLayout, x: number, z: number, cells = deployCells(layout)): boolean {
   const cx = Math.floor(x);

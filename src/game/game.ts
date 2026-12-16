@@ -36,8 +36,12 @@ import {
   QUESTS,
   QUEST_INSERTS,
   QUEST_VERSION,
+  RAID,
+  RAIDERS,
+  raidBand,
   RANKS,
   RES_NAMES,
+  SPOILS,
   SAVE_KEY,
   SCOUT,
   START_LAYOUT,
@@ -75,12 +79,14 @@ import {
   titleFor,
   type JobKind,
   type QuestDef,
+  type RaiderKind,
   type TroopKind,
   type UpgradeDef,
 } from './config';
-import { BattleSim, canDeploy, deployCells } from './battle';
+import { BattleSim, canDeploy, deployCells, lootSpots } from './battle';
 import { formatDuration } from './format';
 import { findPath, type Cell, type PathGrid } from './pathfinding';
+import { RaidSim, storeDistances, type RaidSetup } from './raid';
 import { mulberry32 } from './rng';
 import { createSite } from './sites';
 import type {
@@ -95,12 +101,16 @@ import type {
   Identity,
   MapNews,
   MapState,
+  NewsKind,
   OreKey,
   PersonData,
+  RaidData,
+  RaidResult,
   ResKey,
   RockState,
   ScoutTrip,
   SoldierData,
+  SpoilPile,
   Strip,
   Task,
   TradeKey,
@@ -189,14 +199,16 @@ function emptyState(): GameState {
     gates: [],
     trees: {},
     rocks: {},
-    stats: { chop: 0, harvest: 0, mine: 0, path: 0, fence: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, fish: 0, wages: 0, horses: 0, riders: 0, horseUps: 0, ranked: 0, iron: 0, coal: 0, forged: 0, built: {} },
-    map: { opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null, catch: null, shy: {}, news: [] },
+    stats: { chop: 0, harvest: 0, mine: 0, path: 0, fence: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, fish: 0, wages: 0, horses: 0, riders: 0, horseUps: 0, ranked: 0, iron: 0, coal: 0, forged: 0, spoils: 0, repelled: 0, raided: 0, robbers: 0, built: {} },
+    map: { opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null, catch: null, shy: {}, news: [], spoils: {} },
     battle: null,
     quest: 0,
     qv: QUEST_VERSION,
     surplus: {},
     forge: [],
     armory: {},
+    raid: null,
+    raidNext: 0,
   };
 }
 
@@ -259,6 +271,9 @@ export function normalizeState(o: any): GameState | null {
     // Waffen gibt es seit Version 0.0.18
     forge: Array.isArray(o.forge) ? o.forge.filter((k: unknown) => k === 'krieger' || k === 'bogner' || k === 'reiter').slice(0, FORGE.queue) : [],
     armory: normalizeArmory(o.armory),
+    // Überfälle gibt es seit Version 0.0.19
+    raid: null,
+    raidNext: isNum(o.raidNext) ? Math.max(0, o.raidNext) : 0,
   };
   // Ohne Kaserne gibt es keine Soldaten: Sie sind wieder Bewohner ihrer Häuser
   if (!s.buildings.some((b) => b.type === 'kaserne')) s.army = [];
@@ -266,6 +281,7 @@ export function normalizeState(o: any): GameState | null {
   s.horses = s.buildings.some((b) => b.type === 'stall') ? normalizeHorses(o.horses, s.army) : [];
   normalizeRiders(s);
   s.battle = normalizeBattle(o.battle, s.army);
+  s.raid = normalizeRaid(o.raid, s.army);
   if (o.v === 1) migrateFromV1(s);
   else shiftQuests(s, o.qv ?? 1);
   // Vor Version 0.0.14 arbeiteten Bewohner ohne Lohn: Wer schon ein Zunfthaus hat, bekommt dessen Kasse
@@ -323,6 +339,7 @@ function normalizeHorses(list: unknown, army: SoldierData[]): HorseData[] {
   if (!Array.isArray(list)) return [];
   const seen = new Set<number>();
   const ridden = new Set<number>();
+  let steed = false;
   return list.flatMap((h: any) => {
     if (!h || !isNum(h.id) || seen.has(h.id)) return [];
     seen.add(h.id);
@@ -330,7 +347,10 @@ function normalizeHorses(list: unknown, army: SoldierData[]): HorseData[] {
     const level = isNum(h.level) ? Math.max(1, Math.min(HORSE_LEVELS.length, Math.floor(h.level))) : 1;
     const rider = isNum(h.rider) && !ridden.has(h.rider) && army.some((a) => a.id === h.rider && a.kind === 'reiter') ? h.rider : undefined;
     if (rider !== undefined) ridden.add(rider);
-    return [{ id: h.id, name, level, ...(rider !== undefined ? { rider } : {}) }];
+    // Höchstens ein Späherpferd, und nie eines mit Reiter
+    const scout = h.scout === true && rider === undefined && !steed;
+    if (scout) steed = true;
+    return [{ id: h.id, name, level, ...(rider !== undefined ? { rider } : {}), ...(scout ? { scout: true as const } : {}) }];
   });
 }
 
@@ -391,6 +411,27 @@ function normalizeBattle(o: any, army: SoldierData[]): BattleData | null {
   return { place: o.place, seed: o.seed, start: o.start, dur: Math.max(0, o.dur), troops, won: !!o.won, fallen, slain: isNum(o.slain) ? o.slain : 0 };
 }
 
+/** Laufender Überfall aus einem geladenen Spielstand, oder null */
+function normalizeRaid(o: any, army: SoldierData[]): RaidData | null {
+  if (!o || typeof o !== 'object' || (o.phase !== 'warn' && o.phase !== 'fight') || !isNum(o.at) || !isNum(o.seed)) return null;
+  if (!o.entry || !isNum(o.entry.x) || !isNum(o.entry.z) || !Array.isArray(o.band)) return null;
+  const band = o.band.filter((k: unknown): k is RaiderKind => typeof k === 'string' && k in RAIDERS);
+  if (!band.length) return null;
+  const ids = new Set(army.map((a) => a.id));
+  const troops = Array.isArray(o.troops)
+    ? o.troops.filter((t: any) => t && ids.has(t.soldier) && isNum(t.x) && isNum(t.z)).map((t: { soldier: number; x: number; z: number }) => ({ soldier: t.soldier, x: t.x, z: t.z }))
+    : [];
+  return {
+    phase: o.phase,
+    at: o.at,
+    seed: o.seed,
+    entry: { x: Math.floor(o.entry.x), z: Math.floor(o.entry.z) },
+    side: o.side === 'ost' ? 'ost' : 'sued',
+    band,
+    ...(o.phase === 'fight' ? { troops } : {}),
+  };
+}
+
 /** Weltkarte aus einem geladenen Spielstand; ältere Stände (vor Version 0.0.9) haben noch keine */
 function normalizeMap(o: any): MapState {
   const m = o && typeof o === 'object' ? o : {};
@@ -444,8 +485,25 @@ function normalizeMap(o: any): MapState {
     catch: trip,
     shy: Object.fromEntries(Object.entries(m.shy && typeof m.shy === 'object' ? m.shy : {}).filter(([id, t]) => isHerd(placeById(id)) && isNum(t))) as Record<string, number>,
     // Seit Version 0.0.17
-    news: Array.isArray(m.news) ? [...new Set<'scout' | 'catch'>(m.news.filter((n: unknown) => n === 'scout' || n === 'catch'))] : [],
+    news: Array.isArray(m.news) ? [...new Set<NewsKind>(m.news.filter((n: unknown) => n === 'scout' || n === 'catch' || n === 'spoils'))] : [],
+    // Seit Version 0.0.19
+    spoils: normalizeSpoils(m.spoils),
   };
+}
+
+/** Beute, die noch an Kampforten liegt, aus einem geladenen Spielstand */
+function normalizeSpoils(o: unknown): Record<string, SpoilPile[]> {
+  const out: Record<string, SpoilPile[]> = {};
+  if (!o || typeof o !== 'object') return out;
+  for (const [id, list] of Object.entries(o as Record<string, unknown>)) {
+    if (!isTarget(placeById(id)) || !Array.isArray(list)) continue;
+    const piles = list
+      .filter((q: any) => q && SPOILS.order.includes(q.k) && isNum(q.n) && q.n >= 1 && isNum(q.x) && isNum(q.z))
+      .slice(0, SPOILS.maxPiles)
+      .map((q: any): SpoilPile => ({ k: q.k, n: Math.floor(q.n), x: q.x, z: q.z }));
+    if (piles.length) out[id] = piles;
+  }
+  return out;
 }
 
 /**
@@ -505,6 +563,10 @@ export class Game {
   /** Zaunfelder mit Tor */
   private gate: boolean[][] = [];
   private villagerSeq = 1;
+  /** Der Überfall, der gerade im Dorf tobt (nur im Kampf; die Grafik liest daraus) */
+  raidSim: RaidSim | null = null;
+  /** Letzter Aufruf von update (für Überfälle: Lange Pausen gelten wie neu geöffnet) */
+  private lastTick = 0;
   private slowAcc = 0;
   private saveAcc = 0;
   private eatAcc = 0;
@@ -541,6 +603,8 @@ export class Game {
     this.rebuild();
     // Alte Spielstände (vor Version 0.2) hatten kein Lager: eines schenken
     if (loaded && !this.countOf('lager')) this.giftStorage();
+    // Räuber kommen nur, während gespielt wird: frühestens eine Weile nach dem Öffnen
+    if (loaded) this.raidPause(this.now());
   }
 
   /** Auf Ereignisse hören; gibt eine Funktion zum Abmelden zurück */
@@ -942,9 +1006,14 @@ export class Game {
   inBattle(soldier: number): boolean {
     return !!this.state.battle?.troops.some((t) => t.soldier === soldier);
   }
+  /** Verteidigt dieser Soldat gerade das Dorf gegen Räuber? */
+  inRaid(soldier: number): boolean {
+    const r = this.state.raid;
+    return r?.phase === 'fight' && !!r.troops?.some((t) => t.soldier === soldier);
+  }
   /** Soldaten, die zu Hause sind und in den Kampf ziehen können */
   readyTroops(): SoldierData[] {
-    return this.state.army.filter((sol) => !this.inBattle(sol.id));
+    return this.state.army.filter((sol) => !this.inBattle(sol.id) && !this.inRaid(sol.id));
   }
   trainMs(b: BuildingData): number {
     return atLevel(ARMY.trainMs, b.level);
@@ -969,9 +1038,10 @@ export class Game {
         return { short: 'Braucht einen Stall', long: `Jeder Reiter braucht ein Pferd aus dem Stall. Baue zuerst einen Stall${when}.` };
       }
       if (!this.freeHorses().length) {
+        const steed = this.scoutSteed() ? ' Das Späherpferd bleibt für deinen Kundschafter.' : '';
         return {
           short: 'Kein freies Pferd',
-          long: this.state.horses.length ? 'Alle Pferde im Stall sind schon vergeben. Fange auf der Weltkarte neue Wildpferde.' : 'Im Stall steht noch kein Pferd. Fange auf der Weltkarte Wildpferde.',
+          long: this.state.horses.length ? `Alle Pferde im Stall sind schon vergeben.${steed} Fange auf der Weltkarte neue Wildpferde.` : 'Im Stall steht noch kein Pferd. Fange auf der Weltkarte Wildpferde.',
         };
       }
     }
@@ -1037,6 +1107,7 @@ export class Game {
       return { short: `Noch ${left} ${left === 1 ? 'Übung' : 'Übungen'}`, long: `${name} braucht noch ${left} ${left === 1 ? 'Übung' : 'Übungen'} auf dem Übungsplatz. Dann kannst du ${er} befördern.` };
     }
     if (this.inBattle(sol.id)) return { short: 'Im Kampf', long: `${name} ist gerade im Kampf.` };
+    if (this.inRaid(sol.id)) return { short: 'Verteidigt', long: `${name} verteidigt gerade das Dorf gegen Räuber.` };
     return this.goldBlocker(promoteGold('troop', sol.rank + 1));
   }
 
@@ -1055,10 +1126,28 @@ export class Game {
   stallRoom(): number {
     return Math.max(0, this.stallCapacity() - this.state.horses.length);
   }
-  /** Pferde ohne Reiter, die auch keinem Reiter in Ausbildung versprochen sind; die besten zuerst */
+  /** Pferde ohne Reiter, die auch keinem Reiter in Ausbildung versprochen sind und kein Späherpferd sind; die besten zuerst */
   freeHorses(): HorseData[] {
     const promised = this.barracks()?.training?.horse;
-    return this.state.horses.filter((h) => h.rider === undefined && h.id !== promised && !this.horseOut(h.id)).sort((a, c) => c.level - a.level || a.id - c.id);
+    return this.state.horses.filter((h) => h.rider === undefined && !h.scout && h.id !== promised && !this.horseOut(h.id)).sort((a, c) => c.level - a.level || a.id - c.id);
+  }
+  /** Das Späherpferd: Darauf reitet nur der Kundschafter */
+  scoutSteed(): HorseData | undefined {
+    return this.state.horses.find((h) => h.scout);
+  }
+  /** Warum dieses Pferd gerade nicht zum Späherpferd werden kann, oder null */
+  scoutSteedBlocker(h: HorseData): Blocker | null {
+    if (h.scout) return null;
+    if (!this.state.buildings.some((b) => b.type === 'spaeherturm')) {
+      return { short: 'Braucht Späherturm', long: 'Ein Späherpferd braucht einen Kundschafter. Baue zuerst einen Späherturm.' };
+    }
+    if (h.rider !== undefined) return { short: 'Hat Reiter', long: `${h.name} hat einen Reiter. Nur ein Pferd ohne Reiter kann Späherpferd werden.` };
+    if (this.barracks()?.training?.horse === h.id) return { short: 'Versprochen', long: `${h.name} ist einem Reiter in Ausbildung versprochen.` };
+    const old = this.scoutSteed();
+    if (old && this.horseOut(old.id)) {
+      return { short: 'Unterwegs', long: `${old.name} ist gerade mit deinem Kundschafter unterwegs. Wechsle das Späherpferd, wenn er zurück ist.` };
+    }
+    return null;
   }
   /** Ist dieses Pferd gerade nicht im Stall, weil der Kundschafter darauf reitet? */
   horseOut(id: number): boolean {
@@ -1268,7 +1357,19 @@ export class Game {
       const practise = sol.kind === 'bogner' ? 'übt Schießen' : sol.kind === 'reiter' ? 'übt Reiten' : 'übt Kämpfen';
       const ready = this.soldierReady(sol);
       const doing =
-        v.task?.type === 'drill' ? (there ? practise : 'geht zum Übungsplatz') : now < (v.restUntil ?? 0) ? 'ruht sich aus' : ready ? 'wartet auf die Beförderung' : 'steht vor der Kaserne';
+        this.state.raid?.phase === 'warn'
+          ? 'wartet auf die Räuber'
+          : v.task?.type === 'drill'
+            ? there
+              ? practise
+              : 'geht zum Übungsplatz'
+            : now < (v.restUntil ?? 0)
+              ? v.wounded
+                ? 'ist verwundet und ruht sich aus'
+                : 'ruht sich aus'
+              : ready
+                ? 'wartet auf die Beförderung'
+                : 'steht vor der Kaserne';
       const next = ranks[r + 1];
       const left = next ? Math.max(0, next.drills - sol.drills) : 0;
       const progress = !next
@@ -1660,6 +1761,12 @@ export class Game {
       const where = placeById(b.place)?.name ?? 'einen Ort';
       return { short: 'Kampf läuft', long: b.place === id ? `Deine Truppen kämpfen gerade um ${where}.` : `Deine Truppen kämpfen gerade um ${where}. Warte, bis sie zurück sind.` };
     }
+    const raid = this.state.raid;
+    if (raid) {
+      return raid.phase === 'warn'
+        ? { short: 'Räuber kommen', long: 'Räuber sind im Anmarsch: Deine Soldaten bleiben zur Verteidigung im Dorf.' }
+        : { short: 'Überfall', long: 'Räuber sind im Dorf: Deine Soldaten verteidigen es gerade.' };
+    }
     const until = this.raidedUntil(id);
     if (until) return { short: 'Geplündert', long: `${p.name} ist geplündert. In ${formatDuration((until - this.now()) / 1000)} sind Verteidiger und Beute wieder da.` };
     if (!this.state.army.length) return { short: 'Keine Soldaten', long: 'Du hast noch keine Soldaten. Bilde in der Kaserne welche aus.' };
@@ -1727,9 +1834,12 @@ export class Game {
   scoutReady(): PersonData | undefined {
     return this.readyFor('kundschafter')[0];
   }
-  /** Das Pferd, auf dem der Kundschafter reiten würde: das beste freie im Stall */
+  /** Das Pferd, auf dem der Kundschafter reiten würde: sein Späherpferd, sonst das beste freie im Stall */
   scoutHorse(): HorseData | undefined {
-    return this.stall()?.done ? this.freeHorses()[0] : undefined;
+    if (!this.stall()?.done) return undefined;
+    const own = this.scoutSteed();
+    if (own) return this.horseOut(own.id) ? undefined : own;
+    return this.freeHorses()[0];
   }
   /** Faktor auf die Reisezeit: Erfahrung im Beruf und ein Pferd machen ihn schneller */
   scoutFactor(p = this.scoutReady(), horse = this.scoutHorse()): number {
@@ -1789,7 +1899,8 @@ export class Game {
       if (!onMap(x, z, SCOUT.margin)) return { short: 'Zu weit', long: 'Dort endet die bekannte Welt.' };
       if (this.isRevealed(x, z)) return { short: 'Schon erkundet', long: 'Diese Gegend kennst du schon. Tippe in den Nebel, dorthin schickst du deinen Kundschafter.' };
     }
-    return this.scoutPersonBlocker() ?? this.costBlocker(SCOUT.cost);
+    // Proviant reicht: Die Baumeister haben mit dem Kundschafter nichts zu tun
+    return this.scoutPersonBlocker() ?? this.resourceBlocker(SCOUT.cost);
   }
 
   /* ---------------- Aktionen des Spielers ---------------- */
@@ -1881,7 +1992,8 @@ export class Game {
 
   /**
    * Der Kampf ist entschieden (oder wird übersprungen): Gefallene kommen nicht zurück,
-   * Überlebende kehren in die Kaserne heim, nach einem Sieg kommt die Beute ins Lager.
+   * Überlebende kehren in die Kaserne heim. Nach einem Sieg liegt die Beute am Kampfort,
+   * dort sammelt der Spieler sie selbst ein.
    */
   finishBattle(): boolean {
     const b = this.state.battle;
@@ -1912,18 +2024,13 @@ export class Game {
     }
     const loot: Cost = {};
     let xp = 0;
-    let lost = false;
     if (b.won && isTarget(p)) {
       for (const key of Object.keys(p.loot) as ResKey[]) {
         const n = p.loot[key] ?? 0;
-        if (n <= 0) continue;
-        loot[key] = n;
-        if (key === 'gold') this.earnGold(n);
-        else {
-          const r = this.store(key, n);
-          if (r.stored + r.sold < n) lost = true;
-        }
+        if (n > 0) loot[key] = n;
       }
+      this.dropSpoils(p.id, loot);
+      if (Object.keys(loot).length && !this.state.map.news.includes('spoils')) this.state.map.news.push('spoils');
       this.state.map.raided[p.id] = now + BATTLE.recoverMs;
       this.state.stats.wins++;
       if (p.kind === 'volk') this.state.stats.jarls++;
@@ -1936,7 +2043,8 @@ export class Game {
     if (riderless) this.emit({ type: 'horsesChanged' });
     if (b.won) {
       const list = listText((Object.keys(loot) as ResKey[]).map((key) => `${loot[key]} ${RES_NAMES[key]}`));
-      this.toast(`Sieg bei ${p?.name ?? 'dem Ort'}! +${xp} EP. Beute: ${list}.${lost ? ' Leider passte nicht alles ins Lager.' : ''}${dead || ' Alle Soldaten sind heil zurück.'}`);
+      const spoils = list ? ` Die Beute (${list}) liegt dort bereit: Tippe sie an, um sie einzusammeln.` : '';
+      this.toast(`Sieg bei ${p?.name ?? 'dem Ort'}! +${xp} EP.${spoils}${dead || ' Alle Soldaten sind heil zurück.'}`);
     } else {
       const some = xp ? ` Für die besiegten Verteidiger gibt es trotzdem +${xp} EP.` : '';
       this.toast(`Niederlage bei ${p?.name ?? 'dem Ort'}.${n === b.troops.length ? ` Keiner deiner Soldaten hat überlebt.${horses}` : `${dead} Die anderen kehren heim.`}${some}`);
@@ -1946,6 +2054,74 @@ export class Game {
     this.gainXP(xp, k ? this.labelAnchor(k) : undefined, 300);
     this.save();
     return true;
+  }
+
+  /** Die Beute eines Sieges in Haufen am Kampfort ablegen (Gold in Säcken, Vorräte auf Haufen) */
+  private dropSpoils(id: string, loot: Cost): void {
+    const layout = createSite(id);
+    if (!layout) return;
+    const piles = this.state.map.spoils[id] ?? [];
+    const spots = lootSpots(layout, SPOILS.maxPiles).filter((s) => !piles.some((q) => Math.hypot(q.x - s.x, q.z - s.z) < 0.5));
+    for (const k of SPOILS.order) {
+      const n = Math.floor(loot[k] ?? 0);
+      if (n <= 0) continue;
+      const per = k === 'gold' ? SPOILS.goldPerPile : SPOILS.goodsPerPile;
+      const count = Math.max(1, Math.min(SPOILS.pilesPerRes, Math.ceil(n / per)));
+      for (let i = 0; i < count; i++) {
+        const part = Math.floor(n / count) + (i < n % count ? 1 : 0);
+        const spot = piles.length < SPOILS.maxPiles ? spots.shift() : undefined;
+        // Kein Platz mehr: auf einen Haufen derselben Art (sonst den ersten) legen
+        const same = spot ? undefined : (piles.find((q) => q.k === k) ?? piles[0]);
+        if (same && same.k === k) same.n += part;
+        else if (spot) piles.push({ k, n: part, x: Math.round(spot.x * 100) / 100, z: Math.round(spot.z * 100) / 100 });
+      }
+    }
+    if (piles.length) this.state.map.spoils[id] = piles;
+  }
+
+  /** Haufen Beute, die an diesem Ort noch liegen */
+  spoilsAt(id: string): SpoilPile[] {
+    return this.state.map.spoils[id] ?? [];
+  }
+  /** Alles, was an diesem Ort noch liegt, zusammengezählt */
+  spoilsTotal(id: string): Cost {
+    const out: Cost = {};
+    for (const q of this.spoilsAt(id)) out[q.k] = (out[q.k] ?? 0) + q.n;
+    return out;
+  }
+  /** Orte, an denen noch Beute liegt */
+  spoilPlaces(): string[] {
+    return Object.keys(this.state.map.spoils).filter((id) => this.spoilsAt(id).length);
+  }
+
+  /**
+   * Einen Haufen Beute einsammeln. Gold passt immer, Vorräte nur so viel, wie im Lager Platz ist;
+   * der Rest bleibt liegen. Gibt zurück, wie viel eingesammelt wurde.
+   */
+  collectSpoil(id: string, i: number): number {
+    const list = this.state.map.spoils[id];
+    const pile = list?.[i];
+    if (!list || !pile) return 0;
+    const k = pile.k;
+    let take = pile.n;
+    if (k === 'gold') this.earnGold(take);
+    else {
+      take = Math.min(take, Math.max(0, Math.floor(this.capacity(k) - this.state.res[k])));
+      if (take <= 0) {
+        this.toast(`Dein Lager ist voll (${RES_NAMES[k]}). Die Beute bleibt hier liegen, bis wieder Platz ist.`);
+        return 0;
+      }
+      this.state.res[k] += take;
+    }
+    pile.n -= take;
+    if (pile.n <= 0) list.splice(i, 1);
+    if (!list.length) delete this.state.map.spoils[id];
+    this.state.stats.spoils++;
+    this.emit({ type: 'spoilCollected', place: id, k, n: take, x: pile.x, z: pile.z, left: pile.n });
+    if (pile.n > 0) this.toast(`Lager voll: ${take} ${RES_NAMES[k]} eingesammelt, ${pile.n} bleiben liegen, bis wieder Platz ist.`);
+    else if (!list.length) this.toast(`Die ganze Beute von ${placeById(id)?.name ?? 'diesem Ort'} ist eingesammelt.`);
+    this.save();
+    return take;
   }
 
   /** Kundschafter zu einem Punkt der Weltkarte schicken */
@@ -2266,10 +2442,12 @@ export class Game {
     if (!b || b.type !== 'kaserne') return false;
     if (!this.state.army.length) return this.toast('In der Kaserne wohnen keine Soldaten.');
     const home = this.readyTroops();
-    if (!home.length) return this.toast('Alle Soldaten sind gerade im Kampf. Warte, bis sie zurück sind.');
+    if (!home.length) return this.toast(this.state.raid?.phase === 'fight' ? 'Alle Soldaten verteidigen gerade das Dorf. Warte, bis die Räuber fort sind.' : 'Alle Soldaten sind gerade im Kampf. Warte, bis sie zurück sind.');
     const now = this.now();
     if (soldier !== undefined && !home.some((a) => a.id === soldier)) {
-      return this.toast(this.state.army.some((a) => a.id === soldier) ? 'Dieser Soldat ist gerade im Kampf.' : 'Diesen Soldaten gibt es nicht mehr.');
+      return this.toast(
+        this.inRaid(soldier) ? 'Dieser Soldat verteidigt gerade das Dorf.' : this.state.army.some((a) => a.id === soldier) ? 'Dieser Soldat ist gerade im Kampf.' : 'Diesen Soldaten gibt es nicht mehr.',
+      );
     }
     // Ohne Wahl: der schwächste, am liebsten einer, der gerade nicht übt
     const sol =
@@ -2448,11 +2626,37 @@ export class Game {
     return true;
   }
 
+  /**
+   * Stall: Ein Pferd wird zum Späherpferd (on = true) oder wieder ein Pferd für alle.
+   * Reiter nehmen das Späherpferd nicht; der Kundschafter reitet immer darauf.
+   */
+  setScoutSteed(id: number, on = true): boolean {
+    const h = this.state.horses.find((x) => x.id === id);
+    if (!h) return false;
+    if (on) {
+      if (h.scout) return false;
+      const blocker = this.scoutSteedBlocker(h);
+      if (blocker) return this.toast(blocker.long);
+      const old = this.scoutSteed();
+      if (old) delete old.scout;
+      h.scout = true;
+      this.toast(`${h.name} ist jetzt dein Späherpferd. Darauf reitet nur noch dein Kundschafter.`);
+    } else {
+      if (!h.scout) return false;
+      if (this.horseOut(h.id)) return this.toast(`${h.name} ist gerade mit deinem Kundschafter unterwegs.`);
+      delete h.scout;
+      this.toast(`${h.name} ist kein Späherpferd mehr und steht wieder für Reiter bereit.`);
+    }
+    this.emit({ type: 'horsesChanged' });
+    this.save();
+    return true;
+  }
+
   /** Stall: Ein Pferd ohne Reiter läuft zurück in die Wildnis */
   releaseHorse(id: number): boolean {
     const h = this.state.horses.find((x) => x.id === id);
     if (!h) return false;
-    if (!this.freeHorses().includes(h)) {
+    if (!this.freeHorses().includes(h) && !(h.scout && !this.horseOut(h.id))) {
       if (this.horseOut(h.id)) return this.toast(`${h.name} ist mit deinem Kundschafter unterwegs.`);
       return this.toast(h.rider !== undefined ? `${h.name} hat einen Reiter. Entlasse zuerst den Reiter in der Kaserne.` : `${h.name} ist einem Reiter in Ausbildung versprochen.`);
     }
@@ -2718,6 +2922,8 @@ export class Game {
 
   reset(): void {
     this.state = freshState(this.now());
+    this.raidSim = null;
+    this.lastTick = 0;
     this.rebuild();
     this.save();
     this.emit({ type: 'reset' });
@@ -2735,6 +2941,7 @@ export class Game {
       if (b.training && b.done && now >= b.training.start + this.trainMs(b)) this.finishTraining(b);
     }
     if (this.state.battle && now >= this.state.battle.start + this.state.battle.dur) this.finishBattle();
+    this.updateRaid(now);
     this.eat(dt);
     this.migrate(dt);
     this.updateVillagers(dt, now);
@@ -3062,6 +3269,288 @@ export class Game {
     v.route = r.cells.length > 1 ? [...this.routeFrom(r.cells, tileCenter(r.cells[r.cells.length - 1].x, r.cells[r.cells.length - 1].z, this.size)), exit] : [exit];
     v.idleUntil = Infinity;
     return true;
+  }
+
+  /* ---------------- Überfälle ---------------- */
+
+  /** Der laufende Überfall (Warnung oder Kampf), oder null */
+  raid(): RaidData | null {
+    return this.state.raid;
+  }
+  /** Kommen schon Räuber? */
+  raidsUnlocked(): boolean {
+    return this.state.level >= RAID.level;
+  }
+  /** Warnung: Millisekunden bis die Räuber da sind; Kampf: Sekunden seit Beginn (als negative Zahl in ms) */
+  raidCountdownMs(now = this.now()): number {
+    const r = this.state.raid;
+    return r ? r.at - now : 0;
+  }
+  /** Räuber, die noch kommen oder im Dorf sind */
+  raidersLeft(): number {
+    const r = this.state.raid;
+    if (!r) return 0;
+    return this.raidSim ? this.raidSim.raidersLeft() : r.band.length;
+  }
+
+  /** Lange nicht gespielt (App zu oder im Hintergrund): Der nächste Überfall kommt frühestens eine Weile später */
+  private raidPause(now: number): void {
+    const s = this.state;
+    if (s.raid?.phase === 'warn') s.raid.at = Math.max(s.raid.at, now + RAID.warnMs);
+    else if (!s.raid && s.raidNext) s.raidNext = Math.max(s.raidNext, now + RAID.afterLoadMs);
+  }
+
+  /** Einmal pro Bild: Überfälle planen, ankündigen, ausrechnen und beenden */
+  private updateRaid(now: number): void {
+    const s = this.state;
+    if (this.lastTick && now - this.lastTick > RAID.pauseMs) this.raidPause(now);
+    this.lastTick = now;
+    const r = s.raid;
+    if (r?.phase === 'fight') {
+      const sim = this.raidSim ?? this.startRaidSim(r);
+      if (!sim) {
+        this.endRaid(now, null);
+        return;
+      }
+      sim.advanceTo((now - r.at) / 1000);
+      if (sim.done) this.finishRaid(sim, now);
+      return;
+    }
+    if (r?.phase === 'warn') {
+      if (now >= r.at) this.beginRaid(r, now);
+      return;
+    }
+    if (!this.raidsUnlocked()) return;
+    if (!s.raidNext) {
+      s.raidNext = now + RAID.firstMs;
+      return;
+    }
+    if (now < s.raidNext) return;
+    // Während eines Kampfes um einen fremden Ort warten die Räuber, bis die Soldaten zurück sind
+    if (s.battle) {
+      s.raidNext = s.battle.start + s.battle.dur + RAID.afterBattleMs;
+      return;
+    }
+    this.warnRaid(now);
+  }
+
+  /** Räuber sind im Anmarsch: Die Soldaten lassen alles stehen und sammeln sich an der Kaserne */
+  private warnRaid(now: number): void {
+    const s = this.state;
+    const store = this.raidStore();
+    const cost = this.raidCost();
+    const first: RaidData['side'] = this.random() < 0.5 ? 'sued' : 'ost';
+    const other: RaidData['side'] = first === 'sued' ? 'ost' : 'sued';
+    let side = first;
+    let entry = store ? this.raidEntry(cost, store, first) : null;
+    if (store && !entry) {
+      side = other;
+      entry = this.raidEntry(cost, store, other);
+    }
+    if (!entry) {
+      // Kein Weg zum Lager: später noch einmal versuchen
+      s.raidNext = now + RAID.gapMs[0];
+      return;
+    }
+    const band = raidBand(s.level, this.random());
+    s.raid = { phase: 'warn', at: now + RAID.warnMs, seed: Math.floor(this.random() * 2 ** 31), entry, side, band };
+    for (const v of this.soldiers) {
+      if (v.task) this.release(v.task);
+      v.task = null;
+      v.face = null;
+      v.inside = false;
+      v.entering = false;
+      this.goHome(v, now);
+    }
+    const lead = band.includes('hauptmann') ? ', angeführt von einem Hauptmann,' : '';
+    const from = side === 'sued' ? 'Süden' : 'Osten';
+    const defenders = s.army.length || this.countOf('bogenturm') || this.countOf('katapult');
+    const tip = defenders
+      ? s.army.length
+        ? ' Deine Soldaten sammeln sich an der Kaserne.'
+        : ''
+      : ' Du hast noch keine Verteidiger: Bilde in der Kaserne Soldaten aus oder baue einen Bogenschützenturm.';
+    this.toast(`Räuber im Anmarsch! In ${Math.round(RAID.warnMs / 1000)} Sekunden erreichen ${band.length} Räuber${lead} ${HOME_PLACE.name} von ${from}.${tip}`);
+    this.emit({ type: 'raidChanged', phase: 'warn' });
+    this.save();
+  }
+
+  /** Die Räuber sind da: Alle Soldaten im Dorf kämpfen von dort aus, wo sie gerade stehen */
+  private beginRaid(r: RaidData, now: number): void {
+    const half = this.size / 2;
+    const round = (n: number) => Math.round(n * 100) / 100;
+    r.troops = [];
+    for (const v of [...this.soldiers]) {
+      if (v.soldier === undefined) continue;
+      r.troops.push({ soldier: v.soldier, x: round(v.pos.x + half), z: round(v.pos.z + half) });
+      this.soldiers.splice(this.soldiers.indexOf(v), 1);
+      if (v.task) this.release(v.task);
+      this.emit({ type: 'villagerRemoved', id: v.id });
+    }
+    r.phase = 'fight';
+    r.at = now;
+    this.raidSim = null;
+    const sim = this.startRaidSim(r);
+    if (!sim) {
+      this.endRaid(now, null);
+      return;
+    }
+    const guns = this.countOf('bogenturm') + this.countOf('katapult');
+    const who = r.troops.length && guns ? 'Deine Soldaten und Türme wehren sich.' : r.troops.length ? 'Deine Soldaten stellen sich ihnen entgegen.' : guns ? 'Deine Türme schießen auf sie.' : 'Niemand hält sie auf.';
+    this.toast(`Die Räuber sind da und ziehen zum Lager! ${who}`);
+    this.emit({ type: 'raidChanged', phase: 'fight' });
+    this.save();
+  }
+
+  /** Simulation des Kampfes aus dem Spielstand; nach dem Neuladen rechnet sie bis jetzt nach */
+  private startRaidSim(r: RaidData): RaidSim | null {
+    const setup = this.raidSetup(r);
+    this.raidSim = setup ? new RaidSim(setup) : null;
+    return this.raidSim;
+  }
+
+  /** Aufbau des Überfalls: Gelände, Lager, Soldaten, Türme und Katapulte */
+  raidSetup(r: RaidData): RaidSetup | null {
+    const store = this.raidStore();
+    if (!store) return null;
+    const n = this.size;
+    const edge: { x: number; z: number }[] = [];
+    for (let i = 0; i < n; i++) edge.push(r.side === 'sued' ? { x: i, z: n - 1 } : { x: n - 1, z: i });
+    const barracks = this.barracks();
+    const soldiers: RaidSetup['soldiers'] = [];
+    for (const t of r.troops ?? []) {
+      const sol = this.state.army.find((a) => a.id === t.soldier);
+      if (!sol) continue;
+      soldiers.push({
+        soldier: sol.id,
+        kind: sol.kind,
+        rank: sol.rank,
+        ...(sol.kind === 'reiter' ? { horse: this.horseOf(sol.id)?.level ?? 1 } : {}),
+        ...(sol.weapon ? { weapon: true } : {}),
+        x: t.x,
+        z: t.z,
+      });
+    }
+    const guns = (type: BuildingType) =>
+      this.state.buildings
+        .filter((b) => b.type === type && b.done)
+        .map((b) => {
+          const { w, h } = this.dims(b);
+          return { x: b.x + w / 2, z: b.z + h / 2, level: b.level };
+        });
+    return {
+      size: n,
+      cost: this.raidCost(),
+      store,
+      entry: r.entry,
+      edge,
+      raiders: r.band,
+      soldiers,
+      muster: barracks ? this.doorCell(barracks) : null,
+      towers: guns('bogenturm'),
+      catapults: guns('katapult'),
+      seed: r.seed,
+    };
+  }
+
+  /** Felder des Lagers: Dorthin wollen die Räuber */
+  private raidStore(): RaidSetup['store'] | null {
+    const b = this.state.buildings.find((x) => x.type === 'lager');
+    if (!b) return null;
+    const { w, h } = this.dims(b);
+    return { x0: b.x, z0: b.z, x1: b.x + w - 1, z1: b.z + h - 1 };
+  }
+
+  /** Preis jedes Feldes für Räuber und Soldaten: wie für die Soldaten im Dorf */
+  private raidCost(): Float32Array {
+    const n = this.size;
+    const cost = new Float32Array(n * n);
+    for (let x = 0; x < n; x++) {
+      for (let z = 0; z < n; z++) {
+        cost[x * n + z] = this.soldierGrid.walkable(x, z) ? (this.fence[x][z] && !this.gate[x][z] ? FENCE.climb : this.path[x][z] ? 1 / TIMING.pathBonus : 1) : Infinity;
+      }
+    }
+    return cost;
+  }
+
+  /** Ein Randfeld dieser Seite, von dem aus es einen Weg zum Lager gibt (eher eines der näheren) */
+  private raidEntry(cost: Float32Array, store: RaidSetup['store'], side: RaidData['side']): { x: number; z: number } | null {
+    const n = this.size;
+    const dist = storeDistances(n, cost, store);
+    const cells: { x: number; z: number; d: number }[] = [];
+    for (let i = 0; i < n; i++) {
+      const c = side === 'sued' ? { x: i, z: n - 1 } : { x: n - 1, z: i };
+      const d = dist[c.x * n + c.z];
+      if (d < Infinity) cells.push({ ...c, d });
+    }
+    if (!cells.length) return null;
+    cells.sort((a, b) => a.d - b.d);
+    const c = cells[Math.floor(this.random() * Math.ceil(cells.length / 2))];
+    return { x: c.x, z: c.z };
+  }
+
+  /** Der Überfall ist vorbei: Beute verloren oder Kopfgeld, Erfahrung, Soldaten gehen heim */
+  private finishRaid(sim: RaidSim, now: number): void {
+    const s = this.state;
+    const out = sim.outcome();
+    const total = sim.fighters.filter((f) => f.side === 'r').length;
+    const stolen: Cost = {};
+    let bounty = 0;
+    if (out.escaped > 0) {
+      const share = Math.min(RAID.stealMax, out.escaped * RAID.stealEach);
+      for (const k of RAID.steal) {
+        const n = Math.floor(s.res[k] * share);
+        if (n <= 0) continue;
+        stolen[k] = n;
+        s.res[k] -= n;
+      }
+      s.stats.raided++;
+    } else {
+      s.stats.repelled++;
+      bounty = out.slain * RAID.bountyEach;
+      s.res.gold += bounty;
+    }
+    s.stats.robbers += out.slain;
+    const xp = out.slain * RAID.xpEach + (out.escaped ? 0 : RAID.xpRepel);
+    const result: RaidResult = { slain: out.slain, escaped: out.escaped, total, stolen, xp, bounty, down: out.down.length };
+    this.endRaid(now, result, sim);
+    const lager = s.buildings.find((b) => b.type === 'lager');
+    this.gainXP(xp, lager ? this.labelAnchor(lager) : undefined, 300);
+    if (bounty && lager) this.emit({ type: 'float', text: `+${bounty} Gold`, at: { ...this.labelAnchor(lager), y: this.labelAnchor(lager).y + 0.3 }, delay: 700 });
+    this.save();
+  }
+
+  /** Überfall beenden: Die Verteidiger kommen als Figuren zurück und gehen heim; nächster Überfall planen */
+  private endRaid(now: number, result: RaidResult | null, sim?: RaidSim): void {
+    const s = this.state;
+    const r = s.raid;
+    const barracks = this.barracks();
+    const half = this.size / 2;
+    const ids = r?.troops?.map((t) => t.soldier) ?? [];
+    s.raid = null;
+    this.raidSim = null;
+    for (const id of ids) {
+      const sol = s.army.find((a) => a.id === id);
+      if (!sol || !barracks || this.soldiers.some((v) => v.soldier === id)) continue;
+      this.spawnSoldier(sol, barracks, true);
+      const v = this.soldiers[this.soldiers.length - 1];
+      const f = sim?.fighters.find((g) => g.side === 's' && g.soldier === id);
+      if (f) {
+        const pos = { x: f.x - half, z: f.z - half };
+        if (this.passableAt(v, pos)) v.pos = pos;
+        // Verwundete ruhen sich aus, bevor sie wieder üben
+        if (f.mode === 'down') {
+          v.restUntil = now + RAID.woundMs;
+          v.wounded = true;
+        }
+      }
+      this.goHome(v, now);
+      this.emit({ type: 'villagerAdded', villager: v });
+    }
+    s.raidNext = now + RAID.gapMs[0] + this.random() * (RAID.gapMs[1] - RAID.gapMs[0]);
+    if (result) this.toast(raidText(result));
+    this.emit({ type: 'raidChanged', phase: 'end', ...(result ? { result } : {}) });
+    this.save();
   }
 
   /* ---------------- Bewohner ---------------- */
@@ -3615,7 +4104,8 @@ export class Game {
    * oder genug geübt hat und auf seine Beförderung wartet, übt nicht.
    */
   private dispatchSoldiers(now: number): void {
-    if (!this.soldiers.length || this.isHungry()) return;
+    // Kommen Räuber, übt niemand
+    if (!this.soldiers.length || this.isHungry() || this.state.raid) return;
     const grounds = this.state.buildings.filter((b) => b.type === 'uebungsplatz' && b.done && !b.up);
     if (!grounds.length) return;
     for (const v of this.soldiers) {
@@ -4355,7 +4845,8 @@ export class Game {
     }
     const barracks = this.barracks();
     // Wer gerade kämpft, ist nicht im Dorf
-    if (barracks) for (const sol of this.state.army) if (!this.inBattle(sol.id)) this.spawnSoldier(sol, barracks, true);
+    // Wer gerade kämpft oder das Dorf verteidigt, ist nicht als Figur unterwegs (die Grafik zeigt ihn im Überfall)
+    if (barracks) for (const sol of this.state.army) if (!this.inBattle(sol.id) && !this.inRaid(sol.id)) this.spawnSoldier(sol, barracks, true);
     this.syncBuilders(true);
     this.dispatchBuilders(true);
   }
@@ -4381,6 +4872,19 @@ export class Game {
     }
     return null;
   }
+}
+
+/** Meldung nach einem Überfall */
+function raidText(r: RaidResult): string {
+  const down = !r.down ? '' : r.down === 1 ? ' Ein Soldat ist verwundet und ruht sich eine Weile aus.' : ` ${r.down} Soldaten sind verwundet und ruhen sich eine Weile aus.`;
+  if (r.escaped) {
+    const keys = Object.keys(r.stolen) as ResKey[];
+    const what = keys.length ? `haben ${listText(keys.map((k) => `${r.stolen[k]} ${RES_NAMES[k]}`))} aus deinem Lager mitgenommen` : 'haben in deinem Lager nichts gefunden';
+    const beat = r.slain ? ` ${r.slain} von ${r.total} Räubern hast du besiegt.` : ' Baue Bogenschützentürme und bilde Soldaten aus, damit keiner mehr durchkommt.';
+    return `Die Räuber sind entkommen und ${what}.${beat}${down}`;
+  }
+  if (!r.slain) return `Die Räuber sind ohne Beute wieder abgezogen.${down}`;
+  return `Überfall abgewehrt! Du hast ${r.slain} von ${r.total} Räubern besiegt, keiner kam mit Beute davon. Kopfgeld: ${r.bounty} Gold.${down}`;
 }
 
 /** Kosten als Text, zum Beispiel „15 Holz · 7 Nahrung“ */

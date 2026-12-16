@@ -16,7 +16,9 @@ export function updateMapLabels(game: Game, view: MapView, labels: LabelLayer, n
     const loot = p.treasure && !game.isLooted(p.id) ? `<small>${icon('gold', '#B8861C', undefined, 13)}</small>` : '';
     // Laufender Kampf oder geplündert: statt der Kampfkraft
     const herd = isHerd(p) ? (game.shyUntil(p.id, now) ? '<small>scheu</small>' : `<small>${icon('horse', '#5C4632', undefined, 13)}${p.herd}</small>`) : '';
-    const state = game.state.battle?.place === p.id ? `<small>${icon('sword', '#9B2C22', undefined, 13)}Kampf</small>` : game.raidedUntil(p.id, now) ? '<small>geplündert</small>' : power || herd;
+    // Nach einem Sieg liegt dort noch Beute: Das ist wichtiger als „geplündert“
+    const spoils = game.spoilsAt(p.id).length ? `<small class="spoil">${icon('gold', '#B8861C', undefined, 13)}Beute holen</small>` : '';
+    const state = game.state.battle?.place === p.id ? `<small>${icon('sword', '#9B2C22', undefined, 13)}Kampf</small>` : spoils || (game.raidedUntil(p.id, now) ? '<small>geplündert</small>' : power || herd);
     labels.set(`place-${p.id}`, view.labelAnchor(p.id), `<b>${p.name}</b>${state}${loot}`, `place ${p.kind}`);
   }
   const pos = game.scoutPos(now);

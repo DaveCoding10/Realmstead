@@ -22,7 +22,7 @@ import {
   type Raycaster,
   type Scene,
 } from 'three';
-import { BUILDINGS, YIELD } from '../game/config';
+import { BUILDINGS, DEFENSE, YIELD } from '../game/config';
 import type { Game } from '../game/game';
 import type { BuildingData, BuildingType, GameEvent, Villager } from '../game/types';
 import { mulberry32 } from '../game/rng';
@@ -62,6 +62,8 @@ import {
   makeHorseman,
   cone,
   PADDOCK_SPOTS,
+  CATAPULT_REST,
+  CATAPULT_THROWN,
   type ArcherModel,
   type HorseModel,
   type ModelInfo,
@@ -715,6 +717,7 @@ export class GameView {
       if (v.info.spin) v.info.spin.rotation.z -= dt * (v.info.spinSpeed ?? 1);
       if (v.info.flag) v.info.flag.rotation.y = Math.sin(now / 420 + b.id) * 0.35;
       if (v.info.dummies) this.wobbleDummies(b, v.info.dummies, now);
+      if (v.info.turret) this.animateGun(b, v, now);
       if (v.info.bread) {
         // Bäckerei: Glut beim Backen, Brot auf der Ablage, wenn es fertig ist
         const ready = this.game.breadReady(b, now);
@@ -790,6 +793,59 @@ export class GameView {
       view.body.rotation.x = 0;
       view.lastPhase = 0;
     }
+  }
+
+  /**
+   * Bogenschützenturm und Katapult: Im Überfall drehen sie sich zum Ziel, der Schütze spannt und
+   * schießt, der Arm des Katapults schnellt nach vorne und wird langsam wieder gespannt.
+   * Ohne Überfall hält der Schütze Ausschau.
+   */
+  private animateGun(b: BuildingData, v: BuildingView, now: number): void {
+    const sim = this.game.raidSim;
+    const raid = this.game.state.raid;
+    const tower = b.type === 'bogenturm';
+    // Dieselbe Reihenfolge wie im Aufbau des Überfalls
+    const i = this.game.state.buildings.filter((x) => x.type === b.type && x.done).indexOf(b);
+    const gun = sim && raid && i >= 0 ? (tower ? sim.towers[i] : sim.catapults[i]) : undefined;
+    const t = raid ? (now - raid.at) / 1000 : 0;
+    const since = gun && gun.struck >= 0 ? t - gun.struck : Infinity;
+    const busy = !!gun && since < (tower ? 3 : 8);
+    // Ziel in der Welt (0 = nach Süden) in die Drehung des Gebäudes umrechnen
+    const want = busy ? gun.aim - v.root.rotation.y : Math.sin(now / 2600 + b.id * 1.7) * 0.9;
+    const turret = v.info.turret!;
+    const d = Math.atan2(Math.sin(want - turret.rotation.y), Math.cos(want - turret.rotation.y));
+    turret.rotation.y += d * (busy ? 0.2 : 0.03);
+    if (v.info.archer) {
+      if (!busy || !gun) {
+        aimArcher(v.info.archer, 0, 0, false);
+        return;
+      }
+      const every = DEFENSE.bogenturm[Math.min(b.level, DEFENSE.bogenturm.length) - 1].every;
+      const pull = Math.max(0, Math.min(1, 1 - gun.cool / every));
+      aimArcher(v.info.archer, 1, since < 0.2 ? 0 : pull, since >= 0.2);
+      return;
+    }
+    const arm = v.info.throwArm;
+    if (!arm) return;
+    const def = DEFENSE.katapult[Math.min(b.level, DEFENSE.katapult.length) - 1];
+    const wind = DEFENSE.stoneWindup;
+    let a = CATAPULT_REST;
+    let loaded = true;
+    if (gun && since < def.every) {
+      if (since < wind) {
+        // Schnell nach vorne an den Anschlag
+        const k = since / wind;
+        a = CATAPULT_REST + (CATAPULT_THROWN - CATAPULT_REST) * k * k;
+      } else {
+        // Kurz am Anschlag, dann langsam zurückkurbeln und neu laden
+        loaded = false;
+        const k = Math.max(0, Math.min(1, (since - wind - 0.4) / Math.max(0.5, def.every - wind - 1.2)));
+        a = CATAPULT_THROWN + (CATAPULT_REST - CATAPULT_THROWN) * k;
+        loaded = k >= 1;
+      }
+    }
+    arm.rotation.x = a;
+    if (v.info.stone) v.info.stone.visible = loaded;
   }
 
   /** Goldener Pfeil über Bewohnern und Soldaten, die aufsteigen können */
