@@ -13,7 +13,12 @@ import {
   ExtrudeGeometry,
   Group,
   IcosahedronGeometry,
+  InstancedMesh,
   LineBasicMaterial,
+  Matrix4,
+  Quaternion,
+  Vector3,
+  Color,
   LineSegments,
   Material,
   Mesh,
@@ -129,6 +134,140 @@ export function makeRubble(rot: number): Group {
     const m = part(ico(r), COLORS.rock, x, r * 0.35, z);
     m.scale.y = 0.55;
     g.add(m);
+  }
+  return g;
+}
+
+/**
+ * Die Bergwand am oberen (nördlichen) Rand des Dorfes: eine schroffe Felswand über die ganze
+ * Breite, darüber ein Plateau mit Tannen. Wo der Fluss ins Dorf kommt, stürzt er als Wasserfall herab.
+ * Nur Grafik: Die Spiellogik kennt nur die oberste Reihe an der Wand (Game.atCliff).
+ * edge: z des oberen Kartenrands; falls: x-Mitten der Wasserfälle; rnd: eigener Zufall (nicht MAP_SEED).
+ */
+export function makeCliff(edge: number, falls: number[], rnd: () => number): Group {
+  const g = new Group();
+  const height = 2.4;
+  const span = 110;
+  const deep = 46;
+  // Fels-Körper: vorne steil, oben flach (Querschnitt nach Norden, entlang x gezogen)
+  const s = new Shape();
+  s.moveTo(0, 0);
+  s.lineTo(0.3, 0.9);
+  s.lineTo(0.55, 1.7);
+  s.lineTo(0.95, 2.2);
+  s.lineTo(1.5, height);
+  s.lineTo(deep, height);
+  s.lineTo(deep, 0);
+  s.closePath();
+  const bodyGeo = new ExtrudeGeometry(s, { depth: span, bevelEnabled: false });
+  // Form-x zeigt nach Norden (−z), die Tiefe läuft entlang x
+  bodyGeo.rotateY(Math.PI / 2);
+  bodyGeo.translate(-span / 2, 0, edge);
+  const body = new Mesh(bodyGeo, mat('#857F75'));
+  body.receiveShadow = true;
+  g.add(body);
+  // Wiese oben auf dem Plateau
+  const top = new Mesh(new BoxGeometry(span, 0.06, deep - 1.3), mat('#6E9A4E'));
+  top.position.set(0, height + 0.02, edge - 1.3 - (deep - 1.3) / 2);
+  top.receiveShadow = true;
+  g.add(top);
+  const nearFall = (x: number, pad: number) => falls.some((f) => Math.abs(x - f) < pad);
+  // Schroffe Felsbrocken entlang der Wand; sie ragen kaum ins Dorf hinein
+  const rockMat = new MeshLambertMaterial({ color: '#FFFFFF', flatShading: true });
+  const rocks = new InstancedMesh(new IcosahedronGeometry(1, 0), rockMat, 420);
+  const m = new Matrix4();
+  const q = new Quaternion();
+  const pos = new Vector3();
+  const scl = new Vector3();
+  const shade = new Color();
+  const shades = ['#8E8A80', '#7F7A70', '#9C978C', '#747068'];
+  let n = 0;
+  const put = (x: number, y: number, z: number, r: number, sy: number) => {
+    if (n >= rocks.count) return;
+    q.setFromAxisAngle(new Vector3(rnd() - 0.5, 1, rnd() - 0.5).normalize(), rnd() * 6.28);
+    m.compose(pos.set(x, y, z), q, scl.set(r, r * sy, r * (0.7 + rnd() * 0.3)));
+    rocks.setMatrixAt(n, m);
+    rocks.setColorAt(n, shade.set(shades[Math.floor(rnd() * shades.length)]));
+    n++;
+  };
+  for (let x = -span / 2 + 0.3; x < span / 2; x += 0.55 + rnd() * 0.35) {
+    if (nearFall(x, 1.05)) continue;
+    // Unten große Brocken, darüber kleinere, oben an der Kante ein paar Zacken
+    const r1 = 0.45 + rnd() * 0.35;
+    put(x, r1 * 0.55, edge - 0.75 * r1 - 0.05, r1, 1 + rnd() * 0.5);
+    const r2 = 0.35 + rnd() * 0.3;
+    put(x + (rnd() - 0.5) * 0.4, 1.1 + rnd() * 0.5, edge - 0.55 - r2 * 0.6, r2, 0.9 + rnd() * 0.6);
+    if (rnd() < 0.6) {
+      const r3 = 0.25 + rnd() * 0.25;
+      put(x + (rnd() - 0.5) * 0.5, height - 0.1 + rnd() * 0.25, edge - 1.2 - rnd() * 0.4, r3, 1 + rnd() * 0.8);
+    }
+  }
+  rocks.count = n;
+  rocks.receiveShadow = true;
+  rocks.castShadow = false;
+  if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
+  g.add(rocks);
+  // Tannen auf dem Plateau, nach hinten dichter und größer
+  const pines = 260;
+  const lower = new InstancedMesh(new ConeGeometry(0.36, 0.6, 7), mat('#3F6E35'), pines);
+  const upper = new InstancedMesh(new ConeGeometry(0.27, 0.5, 7), mat('#4C7F3F'), pines);
+  let k = 0;
+  for (let i = 0; i < pines * 3 && k < pines; i++) {
+    const x = (rnd() - 0.5) * span;
+    const d = 1.9 + rnd() ** 1.6 * 22;
+    if (nearFall(x, 1.3) && d < 9) continue;
+    const sc = 0.9 + rnd() * 0.5 + d * 0.03;
+    const y = height + 0.04;
+    q.setFromAxisAngle(new Vector3(0, 1, 0), rnd() * 6.28);
+    lower.setMatrixAt(k, m.compose(pos.set(x, y + 0.3 * sc, edge - d), q, scl.set(sc, sc, sc)));
+    upper.setMatrixAt(k, m.compose(pos.set(x, y + 0.62 * sc, edge - d), q, scl.set(sc, sc, sc)));
+    k++;
+  }
+  lower.count = upper.count = k;
+  for (const t of [lower, upper]) {
+    t.castShadow = false;
+    g.add(t);
+  }
+  // Wasserfälle: oben ein Bach auf dem Plateau, dann die Wand hinab (dicht vor dem Fels), unten Gischt
+  const profile: [number, number][] = [[0, 0], [0.3, 0.9], [0.55, 1.7], [0.95, 2.2], [1.5, height]];
+  for (const x of falls) {
+    const water = mat(COLORS.water);
+    const brook = part(box(1.5, 0.03, 9), water, x, height + 0.06, edge - 1.4 - 4.5);
+    brook.castShadow = false;
+    g.add(brook);
+    // Je Abschnitt des Querschnitts ein Stück fallendes Wasser, leicht vor der Wand
+    for (let i = 0; i < profile.length - 1; i++) {
+      const [s0, y0] = profile[i];
+      const [s1, y1] = profile[i + 1];
+      const dz = -(s1 - s0);
+      const dy = y1 - y0;
+      const len = Math.hypot(dz, dy);
+      const sheet = part(box(1.4, len + 0.06, 0.07), i % 2 ? '#9CCDE4' : '#8CC3DE', x, (y0 + y1) / 2, edge - (s0 + s1) / 2 + 0.07);
+      sheet.rotation.x = Math.atan2(dz, dy);
+      sheet.castShadow = false;
+      g.add(sheet);
+    }
+    // Helle Streifen im fallenden Wasser
+    for (const dx of [-0.42, -0.05, 0.36]) {
+      const streak = part(box(0.06, 0.6 + rnd() * 0.2, 0.02), '#CFE8F3', x + dx, 0.45, edge - 0.15 + 0.12);
+      streak.rotation.x = Math.atan2(-0.3, 0.9);
+      streak.castShadow = false;
+      g.add(streak);
+    }
+    for (const [dx, r] of [[-0.5, 0.18], [0, 0.24], [0.5, 0.17], [-0.25, 0.14], [0.28, 0.14]] as const) {
+      const foam = part(ico(r), '#EAF4F8', x + dx, 0.06, edge + 0.12 + rnd() * 0.15);
+      foam.scale.y = 0.6;
+      foam.castShadow = false;
+      g.add(foam);
+    }
+    // Felsen links und rechts vom Wasserfall
+    for (const side of [-1, 1]) {
+      const r = 0.55;
+      const rock = part(ico(r), '#7F7A70', x + side * 1.15, 0.5, edge - 0.25);
+      rock.scale.set(0.9, 1.6, 0.8);
+      rock.castShadow = false;
+      g.add(rock);
+    }
   }
   return g;
 }
@@ -314,7 +453,17 @@ function banner(info: ModelInfo, x: number, y: number, z: number, color: string)
 }
 
 /** Farben der Berufe: Fahnen am Zunfthaus und Kleidung der Bewohner */
-export const JOB_COLORS = { holzfaeller: '#4F7A3A', bauer: '#D9A93B', steinhauer: '#7D7A86', fischer: '#3F6E8C', baecker: '#F1E4C6', pferdeknecht: '#8A5A34', kundschafter: '#3E5F45' } as const;
+export const JOB_COLORS = {
+  holzfaeller: '#4F7A3A',
+  bauer: '#D9A93B',
+  steinhauer: '#7D7A86',
+  fischer: '#3F6E8C',
+  baecker: '#F1E4C6',
+  pferdeknecht: '#8A5A34',
+  kundschafter: '#3E5F45',
+  bergmann: '#4A4744',
+  schmied: '#7A3B2C',
+} as const;
 
 /** Schmales Tuch, das von einer Stange hängt (Zunftfahnen) */
 function cloth(color: string, x: number, y: number, z: number): Group {
@@ -835,6 +984,83 @@ const MAKERS: Partial<Record<BuildingType, Maker>> = {
     }
     return g;
   },
+  mine(info, level) {
+    const g = new Group();
+    const beam = '#6B4A2F';
+    // Boden aus Geröll und festgetretener Erde; hinten lehnt die Mine an der Bergwand
+    g.add(part(box(1.9, 0.04, 1.9), '#8F8172', 0, 0.02, 0));
+    const rocks: [number, number, number, number, number, string][] = [
+      [-0.72, 0.3, -0.74, 0.42, 1.25, '#8E8A80'],
+      [0.72, 0.28, -0.76, 0.4, 1.15, '#7F7A70'],
+      [-0.42, 0.72, -0.86, 0.34, 1, '#7F7A70'],
+      [0.44, 0.74, -0.86, 0.33, 1, '#8E8A80'],
+      [0, 0.98, -0.9, 0.34, 0.75, '#9C978C'],
+      [-0.9, 0.12, -0.3, 0.2, 0.8, '#8E8A80'],
+    ];
+    rocks.forEach(([x, y, z, r, sy, color], i) => {
+      const m = part(ico(r), color, x, y, z);
+      m.scale.set(1, sy, 0.8);
+      m.rotation.y = i * 1.3;
+      g.add(m);
+    });
+    // Stolleneingang: dunkle Öffnung im Fels, gestützt von zwei Pfosten und einem Querbalken
+    const hole = part(box(0.44, 0.54, 0.06), '#17110D', 0, 0.29, -0.66);
+    hole.castShadow = false;
+    g.add(hole);
+    for (const x of [-0.25, 0.25]) g.add(part(box(0.08, 0.6, 0.08), beam, x, 0.3, -0.6));
+    g.add(part(box(0.68, 0.09, 0.11), '#7A5233', 0, 0.62, -0.6));
+    if (level >= 2) for (const x of [-0.25, 0.25]) g.add(part(box(0.07, 0.07, 0.24), beam, x, 0.5, -0.5));
+    // Kleines Vordach über dem Eingang
+    const rf = part(box(0.84, 0.04, 0.36), '#8A4A2A', 0, 0.72, -0.48);
+    rf.rotation.x = 0.35;
+    g.add(rf);
+    // Laterne am Pfosten (flackert, siehe View)
+    g.add(part(box(0.04, 0.52, 0.04), beam, 0.44, 0.26, -0.4));
+    g.add(part(box(0.12, 0.03, 0.03), beam, 0.4, 0.5, -0.4));
+    const lamp = part(box(0.07, 0.09, 0.07), glowMat, 0.36, 0.44, -0.4);
+    lamp.castShadow = false;
+    g.add(lamp);
+    info.glow = lamp;
+    // Schienen aus dem Stollen nach vorne, mit Schwellen
+    for (let z = -0.52; z < 0.95; z += 0.19) g.add(part(box(0.3, 0.025, 0.06), '#7A5233', 0, 0.045, z));
+    for (const x of [-0.09, 0.09]) g.add(part(box(0.025, 0.025, 1.6), '#55504A', x, 0.065, 0.15));
+    // Lore mit Eisenerz auf den Schienen
+    const cart = (z: number, ore: string): Group => {
+      const c = new Group();
+      c.position.set(0, 0, z);
+      c.add(part(box(0.28, 0.15, 0.34), '#6B4A2F', 0, 0.17, 0));
+      c.add(part(box(0.3, 0.03, 0.36), '#4B4B50', 0, 0.22, 0));
+      for (const [x, dz] of [[-0.15, -0.11], [0.15, -0.11], [-0.15, 0.11], [0.15, 0.11]]) {
+        const wheel = part(cyl(0.05, 0.05, 0.03, 8), '#3B3B40', x, 0.07, dz);
+        wheel.rotation.z = Math.PI / 2;
+        c.add(wheel);
+      }
+      const load = part(ico(0.13), ore, 0, 0.26, 0);
+      load.scale.set(1, 0.55, 1.15);
+      c.add(load);
+      return c;
+    };
+    g.add(cart(0.3, '#9A5B3E'));
+    if (level >= 2) g.add(cart(-0.2, '#2E2C2C'));
+    // Haufen: Eisenerz rechts, Kohle links
+    const heap = (x: number, z: number, color: string, bits: string): void => {
+      const m = part(ico(0.24), color, x, 0.08, z);
+      m.scale.set(1, 0.5, 0.9);
+      g.add(m);
+      for (const [dx, dz] of [[0.2, 0.12], [-0.16, 0.18], [0.05, -0.2]]) g.add(part(ico(0.06), bits, x + dx, 0.05, z + dz));
+    };
+    heap(0.62, 0.5, '#9A5B3E', '#7A4530');
+    heap(-0.62, 0.5, '#2E2C2C', '#1E1D1D');
+    // Spitzhacke am Kohlehaufen
+    const pick = new Group();
+    pick.position.set(-0.36, 0.16, 0.28);
+    pick.rotation.z = 0.5;
+    pick.add(part(box(0.025, 0.32, 0.025), '#7A5233', 0, 0, 0));
+    pick.add(part(box(0.2, 0.03, 0.03), '#6E6E76', 0, 0.15, 0));
+    g.add(pick);
+    if (level >= 2) g.add(pennant(level, 0.86, 0.86));
+    return g;
+  },
   spaeherturm(_info, level) {
     const g = new Group();
     const post = '#6B4A2F';
@@ -900,7 +1126,7 @@ export function makeBuilding(type: BuildingType, level = 1): { model: Group; inf
 }
 
 /** Höhe des Baugerüsts je Gebäude; beim Aufwerten etwas höher, weil das Gebäude wächst */
-const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0, kaserne: 1.15, uebungsplatz: 0.5, zunfthaus: 1.2, fischerhuette: 0.85, stall: 0.85, spaeherturm: 1.7 };
+const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0, kaserne: 1.15, uebungsplatz: 0.5, zunfthaus: 1.2, fischerhuette: 0.85, stall: 0.85, spaeherturm: 1.7, mine: 0.9 };
 const SCAFFOLD_UPGRADE_EXTRA: Partial<Record<BuildingType, number>> = { haus: 0.4, feld: 0.15 };
 const scaffoldMat = new LineBasicMaterial({ color: '#4A3524' });
 
@@ -1019,6 +1245,12 @@ function tool(job: JobKind): Group | null {
     t.add(part(cyl(0.032, 0.032, 0.03, 7), '#8A6A2A', 0, -0.27, 0.02));
     return t;
   }
+  if (job === 'schmied') {
+    // Schmiedehammer: kurzer Stiel, schwerer Kopf
+    t.add(part(box(0.022, 0.18, 0.022), '#7A5233', 0, -0.18, 0));
+    t.add(part(box(0.05, 0.055, 0.11), '#4B4B50', 0, -0.28, 0.02));
+    return t;
+  }
   if (job === 'pferdeknecht') {
     // Striegelbürste mit kurzem Griff
     t.add(part(box(0.02, 0.1, 0.02), '#7A5233', 0, -0.14, 0));
@@ -1032,6 +1264,13 @@ function tool(job: JobKind): Group | null {
     const head = part(box(0.02, 0.025, 0.2), '#6E6E76', 0, -0.3, 0);
     head.rotation.x = 0.15;
     t.add(head);
+  } else if (job === 'bergmann') {
+    // Spitzhacke mit zwei gebogenen Spitzen
+    for (const [z, r] of [[0.055, -0.35], [-0.055, 0.35]] as const) {
+      const half = part(box(0.022, 0.026, 0.12), '#6E6E76', 0, -0.31 + Math.abs(r) * 0.03, z);
+      half.rotation.x = r;
+      t.add(half);
+    }
   } else {
     t.add(part(box(0.02, 0.02, 0.08), '#8C9096', 0, -0.31, 0));
     for (const z of [-0.03, 0, 0.03]) t.add(part(box(0.012, 0.06, 0.012), '#8C9096', 0, -0.35, z));
@@ -1065,6 +1304,16 @@ function headwear(body: Group, job: JobKind | undefined, color: string): void {
     const feather = part(box(0.015, 0.14, 0.03), '#C9452F', 0.07, 0.5, -0.03);
     feather.rotation.z = -0.4;
     body.add(feather);
+  } else if (job === 'bergmann') {
+    // Schachthut aus Filz mit einer kleinen Grubenlampe vorne
+    body.add(part(cyl(0.085, 0.095, 0.1, 8), '#2B2826', 0, 0.45, 0));
+    body.add(part(cyl(0.12, 0.12, 0.015, 10), '#2B2826', 0, 0.41, 0));
+    const lamp = part(box(0.04, 0.045, 0.03), glowMat, 0, 0.44, 0.1);
+    lamp.castShadow = false;
+    body.add(lamp);
+  } else if (job === 'schmied') {
+    // Lederkappe
+    body.add(part(geo('cap', () => new SphereGeometry(0.09, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2)), '#3E2A1E', 0, 0.39, 0));
   } else if (job === 'baecker') {
     body.add(part(cyl(0.075, 0.07, 0.08, 8), '#FAF6EC', 0, 0.45, 0));
     const puff = part(ico(0.09), '#FAF6EC', 0, 0.51, 0);
@@ -1090,6 +1339,12 @@ export function makeVillager(seed: number, look: VillagerLook = {}): { root: Gro
   if (job === 'fischer') body.add(part(box(0.13, 0.15, 0.08), '#B08B55', 0, 0.2, -0.11));
   // Pferdeknecht: Lederschürze; Kundschafter: Umhang und Tasche
   if (job === 'pferdeknecht') body.add(part(box(0.13, 0.17, 0.02), '#5B3A22', 0, 0.12, f ? 0.105 : 0.095));
+  // Schmied: lange Lederschürze bis über die Brust; Bergmann: Arschleder hinten und ein Gürtel
+  if (job === 'schmied') body.add(part(box(0.14, 0.24, 0.02), '#3E2A1E', 0, 0.15, f ? 0.105 : 0.093));
+  if (job === 'bergmann') {
+    body.add(part(box(0.16, 0.11, 0.02), '#3E2A1E', 0, 0.08, f ? -0.115 : -0.1));
+    body.add(part(box(0.15, 0.03, 0.15), '#2B2826', 0, 0.13, 0));
+  }
   if (job === 'kundschafter') {
     body.add(part(box(0.2, 0.24, 0.03), '#2F4A36', 0, 0.17, -0.1));
     body.add(part(box(0.07, 0.08, 0.05), '#8A5A34', -0.11, 0.1, 0.02));
@@ -1151,6 +1406,8 @@ export interface SoldierModel {
   shield: Group;
   /** Roter Helmbusch (Veteran) */
   plume: Mesh;
+  /** Eisenschwert aus der Schmiede: länger und heller, mit goldener Parierstange */
+  forged: Group;
 }
 
 /**
@@ -1173,7 +1430,10 @@ export function makeSoldier(): SoldierModel {
   arm.add(part(box(0.08, 0.025, 0.03), '#6B4A2F', 0, -0.14, 0.02));
   const woodBlade = part(box(0.026, 0.026, 0.26), '#9A6A3E', 0, -0.14, 0.15);
   const steelBlade = part(box(0.022, 0.03, 0.28), '#C9CDD2', 0, -0.14, 0.16);
-  arm.add(woodBlade, steelBlade);
+  const forged = new Group();
+  forged.add(part(box(0.024, 0.034, 0.34), '#EEF1F4', 0, -0.14, 0.19));
+  forged.add(part(box(0.12, 0.03, 0.03), '#D9A93B', 0, -0.14, 0.03));
+  arm.add(woodBlade, steelBlade, forged);
   body.add(arm);
   const shield = new Group();
   shield.position.set(-0.12, 0.2, 0.05);
@@ -1182,14 +1442,15 @@ export function makeSoldier(): SoldierModel {
   body.add(shield);
   root.add(body);
   root.scale.setScalar(1.06);
-  showRank({ root, body, arm, woodBlade, steelBlade, shield, plume }, 0);
-  return { root, body, arm, woodBlade, steelBlade, shield, plume };
+  showRank({ root, body, arm, woodBlade, steelBlade, shield, plume, forged }, 0);
+  return { root, body, arm, woodBlade, steelBlade, shield, plume, forged };
 }
 
-/** Ausrüstung je Rang: 0 Rekrut, 1 Kämpfer, 2 Veteran */
-export function showRank(m: SoldierModel, rank: number): void {
-  m.woodBlade.visible = rank < 1;
-  m.steelBlade.visible = rank >= 1;
+/** Ausrüstung je Rang: 0 Rekrut, 1 Kämpfer, 2 Veteran; mit Eisenwaffe aus der Schmiede das Eisenschwert */
+export function showRank(m: SoldierModel, rank: number, weapon = false): void {
+  m.forged.visible = weapon;
+  m.woodBlade.visible = rank < 1 && !weapon;
+  m.steelBlade.visible = rank >= 1 && !weapon;
   m.shield.visible = rank >= 1;
   m.plume.visible = rank >= 2;
 }
@@ -1254,7 +1515,9 @@ export function makeArcher(tunic = '#8E2F2F', hood = '#3F5A35'): ArcherModel {
   bowPivot.add(limb);
   bowPivot.add(part(box(0.005, 0.005, BOW_R * 2), '#E8E0D0', 0, BOW_R, 0));
   const nock = part(box(0.012, 0.3, 0.012), '#D9C8A6', 0, BOW_R - 0.15, 0);
-  nock.add(part(box(0.024, 0.03, 0.024), '#55504A', 0, -0.15, 0));
+  const tip = part(box(0.024, 0.03, 0.024), '#55504A', 0, -0.15, 0);
+  tip.name = 'tip';
+  nock.add(tip);
   bowPivot.add(nock);
   arm.add(bowPivot);
   body.add(arm);
@@ -1270,10 +1533,12 @@ export function makeArcher(tunic = '#8E2F2F', hood = '#3F5A35'): ArcherModel {
   return m;
 }
 
-/** Ausrüstung je Rang: 0 Jungschütze, 1 Schütze, 2 Meisterschütze */
-export function showArcherRank(m: ArcherModel, rank: number): void {
+/** Ausrüstung je Rang: 0 Jungschütze, 1 Schütze, 2 Meisterschütze; Eisenpfeile haben helle Spitzen */
+export function showArcherRank(m: ArcherModel, rank: number, weapon = false): void {
   m.vest.visible = rank >= 1;
   m.feather.visible = rank >= 2;
+  const tip = m.nock.getObjectByName('tip') as Mesh | undefined;
+  if (tip) tip.material = mat(weapon ? '#EEF1F4' : '#55504A');
 }
 
 /**
@@ -1386,7 +1651,7 @@ export interface RiderModel extends SoldierModel {
   seat: Group;
 }
 
-/** Reiter: Soldat im blauen Waffenrock auf einem Pferd; Rang wie bei den Kriegern */
+/** Reiter: Soldat im blauen Waffenrock auf einem Pferd; Rang wie bei den Kriegern, mit Eisenwaffe eine Lanze */
 export function makeRider(level = 1): RiderModel {
   const root = new Group();
   const horse = makeHorse(level);
@@ -1403,6 +1668,11 @@ export function makeRider(level = 1): RiderModel {
     const mesh = o as Mesh;
     if (mesh.isMesh && mesh.material === mat('#8E2F2F')) mesh.material = tunic;
   });
+  // Eisenlanze aus der Schmiede statt Eisenschwert: langer Schaft, helle Spitze, goldene Brechscheibe
+  s.forged.clear();
+  s.forged.add(part(box(0.022, 0.022, 0.66), '#7A5233', 0, -0.14, 0.25));
+  s.forged.add(part(cone(0.03, 0.15, 6), '#EEF1F4', 0, -0.14, 0.65).rotateX(Math.PI / 2));
+  s.forged.add(part(cone(0.055, 0.07, 8), '#D9A93B', 0, -0.14, 0.07).rotateX(Math.PI / 2));
   seat.add(s.root);
   root.add(saddle);
   return { ...s, root, horse, seat };

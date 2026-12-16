@@ -1,13 +1,32 @@
 import type { JobKind, TroopKind } from './config';
 
-/** Rohstoffe, die der Spieler sammelt */
-export type ResKey = 'wood' | 'food' | 'stone' | 'gold';
+/** Rohstoffe, die der Spieler sammelt (Eisen und Kohle seit Version 0.0.18, aus der Mine) */
+export type ResKey = 'wood' | 'food' | 'stone' | 'gold' | 'iron' | 'coal';
 export type Resources = Record<ResKey, number>;
 export type Cost = Partial<Resources>;
 /** Waren, die man am Markt gegen Gold handeln kann */
-export type TradeKey = Exclude<ResKey, 'gold'>;
+export type TradeKey = 'wood' | 'food' | 'stone';
+/** Erze aus der Mine */
+export type OreKey = 'iron' | 'coal';
 
-export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'zunfthaus' | 'fischerhuette' | 'markt' | 'baeckerei' | 'schmiede' | 'kaserne' | 'uebungsplatz' | 'stall' | 'spaeherturm';
+export type BuildingType =
+  | 'haus'
+  | 'feld'
+  | 'lager'
+  | 'brunnen'
+  | 'saege'
+  | 'muehle'
+  | 'steinbruch'
+  | 'zunfthaus'
+  | 'fischerhuette'
+  | 'markt'
+  | 'baeckerei'
+  | 'schmiede'
+  | 'kaserne'
+  | 'uebungsplatz'
+  | 'stall'
+  | 'spaeherturm'
+  | 'mine';
 
 /** Punkt auf dem Boden (Welt-Koordinaten, 1 Einheit = 1 Feld) */
 export interface Vec2 {
@@ -84,6 +103,8 @@ export interface SoldierData extends Partial<Identity> {
   rank: number;
   /** Krieger, Bogenschütze oder Reiter */
   kind: TroopKind;
+  /** Trägt eine Eisenwaffe aus der Schmiede (passend zu seiner Truppenart) */
+  weapon?: boolean;
 }
 
 /** Ein Pferd im Stall */
@@ -105,6 +126,8 @@ export interface TroopData {
   rank: number;
   /** Nur Reiter: Stufe seines Pferdes beim Aufbruch */
   horse?: number;
+  /** Mit Eisenwaffe aus der Schmiede */
+  weapon?: boolean;
   /** Platz auf dem Plan des Ortes (Rasterfelder, Kommazahlen) */
   x: number;
   z: number;
@@ -189,6 +212,10 @@ export interface Stats {
   horseUps: number;
   /** Beförderte Soldaten (gegen Gold) */
   ranked: number;
+  /** Aus der Mine geholtes Eisen und Kohle, geschmiedete Waffen */
+  iron: number;
+  coal: number;
+  forged: number;
   built: Partial<Record<BuildingType, number>>;
 }
 
@@ -302,6 +329,10 @@ export interface GameState {
   qv: number;
   /** Überschuss, den der Markt schon angenommen hat, der aber noch kein ganzes Gold ergibt */
   surplus: Partial<Record<TradeKey, number>>;
+  /** Bestellte Waffen (schon bezahlt), der Reihe nach; der Schmied arbeitet sie ab */
+  forge: TroopKind[];
+  /** Fertige Waffen, die noch auf einen Soldaten ohne Waffe warten (Waffenkammer) */
+  armory: Partial<Record<TroopKind, number>>;
 }
 
 export type Task =
@@ -315,7 +346,11 @@ export type Task =
   /** Nur Soldaten: auf einem Übungsplatz an einem Platz üben (bow = als Bogenschütze) */
   | { type: 'drill'; building: number; spot: number; bow?: boolean }
   /** Nur Pferdeknechte: vor dem Stall die Pferde striegeln und füttern */
-  | { type: 'groom'; building: number };
+  | { type: 'groom'; building: number }
+  /** Nur Bergleute: im Stollen der Mine Erz abbauen */
+  | { type: 'dig'; building: number; ore: OreKey }
+  /** Nur Schmiede: an der Schmiede eine bestellte Waffe schmieden */
+  | { type: 'forge'; building: number };
 
 /** Bewohner arbeiten für Rohstoffe, Baumeister bauen, Soldaten üben */
 export type Role = 'worker' | 'builder' | 'soldier';
@@ -328,6 +363,8 @@ export interface Villager {
   leaving?: boolean;
   /** Ist gerade drinnen im Wohnhaus (unsichtbar, aber frei für Aufträge) */
   inside?: boolean;
+  /** Bergmann im Stollen: Hier vor der Mine kommt er wieder heraus */
+  exit?: Vec2;
   /** Ist auf dem Weg zur eigenen Haustür, um hineinzugehen */
   entering?: boolean;
   /** Geht zur Kaserne, um dort Soldat zu werden */
@@ -340,6 +377,8 @@ export interface Villager {
   troop?: TroopKind;
   /** Nur Reiter: Stufe seines Pferdes, damit die Grafik das Pferd zeigt */
   horse?: number;
+  /** Nur Soldaten: trägt eine Eisenwaffe, damit die Grafik sie zeigt */
+  weapon?: boolean;
   /** Bewohner auf einem Pferd aus dem Stall (Id in state.horses), etwa der Kundschafter auf dem Weg hinaus */
   mount?: number;
   /** Bewohner und Soldaten: bereit für den nächsten Aufstieg (kostet Gold) */

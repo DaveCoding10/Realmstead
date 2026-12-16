@@ -1721,6 +1721,41 @@ body.onsite .actions, body.onsite .quest {
   text-align: center;
   color: #8E3A22;
 }
+/* Schmiede: für wen die Waffe ist */
+.tb .for {
+  font: 500 11px/1.2 Inter, system-ui, sans-serif;
+  text-align: center;
+}
+
+/* ---------- Schmiede: bestellte Waffen ---------- */
+.orders {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+}
+.orders span {
+  flex: 1;
+  min-width: 0;
+}
+.body .orders .btn.quiet {
+  flex: none;
+  width: auto;
+  min-height: 40px;
+  margin-top: 0;
+}
+
+/* ---------- Eisen und Kohle in der Kopfleiste ---------- */
+.res.ore[hidden] {
+  display: none;
+}
+/* Mit Eisen und Kohle wird die Leiste voller: Namen erst auf breiten Bildschirmen */
+@media (max-width: 1480px) {
+  .hud.ore-on .pill .nm {
+    display: none;
+  }
+}
 
 /* ---------- Listen: Soldaten und Pferde ---------- */
 .body .roster {
@@ -1882,6 +1917,12 @@ body.onsite .actions, body.onsite .quest {
 }
 .jd.kundschafter {
   background: #3E5F45;
+}
+.jd.bergmann {
+  background: #4A4744;
+}
+.jd.schmied {
+  background: #7A3B2C;
 }
 .ppl {
   display: flex;

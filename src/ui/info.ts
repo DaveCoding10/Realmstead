@@ -5,17 +5,21 @@
 import {
   ARMY,
   BAKERY,
+  BUILDINGS,
   FOOD,
+  FORGE,
   GUILD,
   HORSES,
   HORSE_LEVELS,
   JOB_RANKS,
+  MINE,
   PROMOTION,
   SCOUT,
   TROOPS,
   TROOP_ORDER,
   WAGES,
   WAGE_MINUTES,
+  WEAPONS,
 } from '../game/config';
 import type { BuildingType } from '../game/types';
 import { icon } from './icons';
@@ -77,7 +81,7 @@ export function buildingInfo(type: BuildingType): string {
       case 'feld':
         return ['Hier wächst Getreide. Ist es reif, tippe auf das Feld. Hast du Bauern, ernten sie von selbst.'];
       case 'lager':
-        return ['Hier liegen Holz, Nahrung und Stein. Ist das Lager voll, geht nichts mehr hinein. Eine höhere Stufe schafft Platz.'];
+        return ['Hier liegen Holz, Nahrung und Stein, später auch Eisen und Kohle. Ist das Lager voll, geht nichts mehr hinein. Eine höhere Stufe schafft Platz.'];
       case 'brunnen':
         return ['Frisches Wasser: Alle Bewohner arbeiten schneller.'];
       case 'saege':
@@ -93,8 +97,20 @@ export function buildingInfo(type: BuildingType): string {
           `Der Bäcker macht aus Getreide mehr Nahrung. Gebacken wird, sobald ${BAKERY.grain + BAKERY.reserve} Nahrung im Lager sind.`,
           'Ist das Brot fertig, tippe auf die Bäckerei. Hast du einen Bäcker, holt er es von selbst.',
         ];
-      case 'schmiede':
-        return ['Werkzeuge aus der Schmiede: Bewohner arbeiten und Baumeister bauen schneller.'];
+      case 'schmiede': {
+        const pct = Math.round((WEAPONS.krieger.dmg - 1) * 100);
+        return [
+          'Werkzeuge aus der Schmiede: Bewohner arbeiten und Baumeister bauen schneller.',
+          `<b>Waffen (ab Level ${BUILDINGS.mine.level}):</b> Bestelle hier Waffen und bezahle sie mit Eisen und Kohle aus der Mine. Ein Schmied aus dem Zunfthaus schmiedet sie, jede dauert etwa ${Math.round(FORGE.forgeMs / 1000)} Sekunden. Du kannst bis zu ${FORGE.queue} Waffen zugleich bestellen.`,
+          `Jede fertige Waffe bekommt von selbst der beste Soldat ohne Eisenwaffe. Er kämpft dann +${WEAPONS.krieger.power} stärker und richtet ${pct} % mehr Schaden an. Ist keiner da, kommt die Waffe ins Waffenlager und wartet auf den nächsten Soldaten.`,
+        ];
+      }
+      case 'mine':
+        return [
+          'Die Mine steht an der Bergwand am oberen Rand deines Dorfes. Bergleute aus dem Zunfthaus gehen von selbst in den Stollen und holen Eisen und Kohle.',
+          `Ein Gang dauert etwa ${Math.round(MINE.digMs / 1000)} Sekunden und bringt ${MINE.ore[0]} Erz, auf Stufe 2 ${MINE.ore[1]}. Die Bergleute holen etwa ${MINE.ironPerCoal}-mal so viel Eisen wie Kohle. Ist das Lager voll, warten sie.`,
+          'Eisen und Kohle brauchst du für Waffen aus der Schmiede.',
+        ];
       case 'markt':
         return [
           'Tippe auf einen Preis, wähle die Menge mit den Pfeilen und bestätige. Gedrückt halten zählt schneller.',
