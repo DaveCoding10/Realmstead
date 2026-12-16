@@ -55,6 +55,7 @@ export const TIMING = {
 /**
  * Zäune: Holzzäune auf einzelnen Feldern, die sich mit Nachbarzäunen verbinden. Sie sind Schmuck:
  * Bewohner gehen außen herum, steigen aber darüber, wenn es nicht anders geht. So sperrt kein Zaun jemanden ein.
+ * Ein Zaunfeld lässt sich kostenlos zum Tor machen: Dort gehen sie hindurch wie über die Wiese.
  */
 export const FENCE = {
   /** Holz pro Zaunfeld */
@@ -212,8 +213,8 @@ export const rankName = (kind: TroopKind, rank: number): RankDef => TROOPS[kind]
 /* ---------- Berufe ---------- */
 
 /** Berufe: Wer einen hat, arbeitet von selbst. Vergeben werden sie im Zunfthaus. */
-export type JobKind = 'holzfaeller' | 'bauer' | 'steinhauer' | 'fischer' | 'baecker';
-export const JOB_ORDER: JobKind[] = ['holzfaeller', 'bauer', 'steinhauer', 'fischer', 'baecker'];
+export type JobKind = 'holzfaeller' | 'bauer' | 'steinhauer' | 'fischer' | 'baecker' | 'pferdeknecht' | 'kundschafter';
+export const JOB_ORDER: JobKind[] = ['holzfaeller', 'bauer', 'steinhauer', 'fischer', 'baecker', 'pferdeknecht', 'kundschafter'];
 
 export interface JobDef {
   name: string;
@@ -230,6 +231,8 @@ export interface JobDef {
   text: string;
   /** Erfahrung je erledigter Arbeit (Bäcker arbeiten seltener, dafür zählt jedes Brot mehr) */
   exp: number;
+  /** Wie eine Arbeit heißt, wenn es nicht „Arbeit“ ist (Einzahl, Mehrzahl) */
+  unit?: [string, string];
 }
 
 export const JOBS: Record<JobKind, JobDef> = {
@@ -258,6 +261,22 @@ export const JOBS: Record<JobKind, JobDef> = {
     at: { in: 'in der Bäckerei', a: 'eine Bäckerei', the: 'die Bäckerei' },
     text: 'Holt das fertige Brot von selbst aus der Bäckerei.',
   },
+  pferdeknecht: {
+    name: 'Pferdeknecht', female: 'Pferdemagd', plural: 'Pferdeknechte', work: 'stall', slots: [2, 3], exp: 1,
+    at: { in: 'im Stall', a: 'einen Stall', the: 'den Stall' },
+    text: 'Pflegt von selbst die Pferde im Stall. Auf der Weltkarte fängt er Wildpferde, wenn du ihn schickst.',
+  },
+  kundschafter: {
+    name: 'Kundschafter', female: 'Kundschafterin', plural: 'Kundschafter', work: 'spaeherturm', slots: [1, 1], exp: 10, unit: ['Reise', 'Reisen'],
+    at: { in: 'im Späherturm', a: 'einen Späherturm', the: 'den Späherturm' },
+    text: 'Erkundet die Weltkarte, wenn du ihn losschickst. Mit einem freien Pferd aus dem Stall reitet er und ist schneller.',
+  },
+};
+
+/** „Arbeit“ oder „Arbeiten“ (Kundschafter: „Reise“ oder „Reisen“) */
+export const workUnit = (k: JobKind, n: number): string => {
+  const [one, many] = JOBS[k].unit ?? ['Arbeit', 'Arbeiten'];
+  return n === 1 ? one : many;
 };
 
 /**
@@ -337,6 +356,12 @@ export const HORSES = {
   /** Erfahrung je gefangenem Pferd und je Verbesserung */
   xpCatch: 20,
   xpTrain: 10,
+  /** So viele Pferde führt ein Pferdeknecht nach Hause (Lehrling, Geselle, Meister) */
+  lead: [1, 2, 3],
+  /** Erfahrung im Beruf für jeden Pferdeknecht, je gefangenem Pferd */
+  catchExp: 4,
+  /** So lange striegelt ein Pferdeknecht ein Pferd (Lehrling, ohne Brunnen und Werkzeug) */
+  groomMs: 7000,
 };
 export const HORSE_NAMES = ['Blitz', 'Falbe', 'Stern', 'Wind', 'Donner', 'Ronja', 'Fuchs', 'Mondschein', 'Asche', 'Hafer', 'Sturm', 'Flocke', 'Rabe', 'Funke', 'Nebel', 'Brauner', 'Schimmel', 'Lotte', 'Goldie', 'Herbst'];
 
@@ -474,6 +499,13 @@ export const SCOUT = {
    * Kleiner als trailSight, damit er sie beim Vorbeigehen trotzdem entdeckt.
    */
   avoid: 2,
+  /** So viel weiter sieht er je Stufe im Beruf (Lehrling, Geselle, Meister), am Ziel und am Weg */
+  rankSight: [0, 1, 2],
+  rankTrail: [0, 0.3, 0.6],
+  /** So viel weiter sieht er am Ziel je Stufe des Späherturms */
+  towerSight: [0, 1],
+  /** Zu Pferd ist er so viel schneller, je Stufe des Pferdes (Wildpferd, Reitpferd, Schlachtross) */
+  ride: [1.5, 1.75, 2],
 };
 
 export type PlaceKind = 'heimat' | 'volk' | 'raeuber' | 'tiere' | 'fundort' | 'herde';
@@ -998,10 +1030,15 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     plural: 'Ställe',
     upgrades: [{ cost: { wood: 260, stone: 160, gold: 60 }, time: 8 * MIN, level: 10, xp: 60 }],
   },
+  spaeherturm: {
+    name: 'Späherturm', w: 1, h: 1, cost: { wood: 120, stone: 60, food: 20 }, time: 3 * MIN, level: 10, xp: 40, labelHeight: 1.75, maxCount: 1, requires: 'zunfthaus',
+    plural: 'Spähertürme',
+    upgrades: [{ cost: { wood: 200, stone: 140, gold: 30 }, time: 6 * MIN, level: 10, xp: 50 }],
+  },
 };
 
 /** Reihenfolge im Baumenü */
-export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'zunfthaus', 'fischerhuette', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz', 'stall'];
+export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'zunfthaus', 'fischerhuette', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz', 'stall', 'spaeherturm'];
 
 /** Ein Eintrag im Baumenü: ein Gebäude oder der Zaun */
 export type BuildEntry = BuildingType | 'zaun';
@@ -1020,7 +1057,7 @@ export const BUILD_CATEGORIES: BuildCategory[] = [
   { id: 'nahrung', name: 'Nahrung', text: 'Felder, Mühle, Fischer und Bäcker machen dein Dorf satt.', entries: ['feld', 'muehle', 'fischerhuette', 'baeckerei'] },
   { id: 'rohstoffe', name: 'Rohstoffe', text: 'Mehr Holz und Stein und ein Lager, in das alles hineinpasst.', entries: ['lager', 'saege', 'steinbruch'] },
   { id: 'handwerk', name: 'Handwerk', text: 'Berufe, Handel mit Gold und bessere Werkzeuge.', entries: ['zunfthaus', 'markt', 'schmiede'] },
-  { id: 'militaer', name: 'Militär', text: 'Soldaten ausbilden und üben lassen, Pferde für Reiter.', entries: ['kaserne', 'uebungsplatz', 'stall'] },
+  { id: 'militaer', name: 'Militär', text: 'Soldaten, Pferde und Kundschafter für die Weltkarte.', entries: ['kaserne', 'uebungsplatz', 'stall', 'spaeherturm'] },
 ];
 
 /** In welchem Reiter ein Eintrag steht */
@@ -1065,7 +1102,11 @@ export function effectText(type: BuildingType, level: number): string {
     case 'uebungsplatz':
       return `${atLevel(ARMY.drillSpots, level)} Soldaten üben gleichzeitig · eine Übung dauert ${formatDuration(atLevel(ARMY.drillMs, level) / 1000)}`;
     case 'stall':
-      return `Platz für ${atLevel(HORSES.stalls, level)} Pferde`;
+      return `Platz für ${atLevel(HORSES.stalls, level)} Pferde und ${atLevel(JOBS.pferdeknecht.slots, level)} Pferdeknechte`;
+    case 'spaeherturm': {
+      const more = atLevel(SCOUT.towerSight, level);
+      return `Platz für ${atLevel(JOBS.kundschafter.slots, level)} Kundschafter${more ? ` · er sieht am Ziel ${more} ${more === 1 ? 'Feld' : 'Felder'} weiter` : ''}`;
+    }
   }
 }
 
@@ -1211,9 +1252,18 @@ export const QUESTS: QuestDef[] = [
   reachLevel(10, 0, 'Mit Level 10 öffnet sich die Weltkarte.'),
   // Version 0.0.9: Weltkarte (neue Aufgaben am Ende brauchen keinen Eintrag in QUEST_INSERTS)
   { title: 'Öffne die Weltkarte', tip: 'Tippe unten rechts auf „Weltkarte“.', goal: 1, xp: 20, progress: (s) => (s.map.opened ? 1 : 0) },
+  // Version 0.0.17: Späherturm (siehe QUEST_INSERTS)
+  {
+    title: 'Baue einen Späherturm',
+    tip: 'Im Späherturm wohnt dein Kundschafter. Ohne ihn erkundet niemand die Weltkarte.',
+    goal: 1,
+    xp: 30,
+    progress: (s) => builtCount(s, 'spaeherturm'),
+    build: 'spaeherturm',
+  },
   {
     title: 'Schicke einen Kundschafter los',
-    tip: `Tippe auf der Weltkarte in den Nebel und dann auf „Losschicken“. Er braucht ${SCOUT.cost.food} Nahrung als Proviant.`,
+    tip: `Mache im Zunfthaus einen Helfer zum Kundschafter. Tippe dann auf der Weltkarte in den Nebel und auf „Losschicken“. Er braucht ${SCOUT.cost.food} Nahrung als Proviant.`,
     goal: 1,
     xp: 30,
     progress: (s) => s.stats.scouts,
@@ -1280,7 +1330,7 @@ export const QUESTS: QuestDef[] = [
   { title: 'Baue einen Stall', tip: 'Im Stall wohnen Pferde. Jeder Reiter braucht ein eigenes.', goal: 1, xp: 50, progress: (s) => builtCount(s, 'stall'), build: 'stall' },
   {
     title: 'Fange ein Wildpferd',
-    tip: 'Dein Kundschafter findet Wildpferde auf der Weltkarte. Tippe auf die Herde und dann auf „Pferde fangen“.',
+    tip: 'Mache im Zunfthaus einen Helfer zum Pferdeknecht. Tippe dann auf der Weltkarte auf eine Herde und auf „Pferde fangen“.',
     goal: 1,
     xp: 40,
     progress: (s) => s.stats.horses,
@@ -1318,6 +1368,8 @@ export const QUEST_INSERTS: { version: number; at: number; count: number }[] = [
   { version: 5, at: 15, count: 2 },
   // Version 0.0.13: Fischerhütte und Fischer (nach „Gib einem Bewohner einen Beruf“)
   { version: 6, at: 17, count: 2 },
+  // Version 0.0.17: Späherturm (nach „Öffne die Weltkarte“)
+  { version: 7, at: 51, count: 1 },
 ];
 /** Aktueller Stand der Aufgabenliste */
 export const QUEST_VERSION = QUEST_INSERTS.reduce((v, ins) => Math.max(v, ins.version), 1);

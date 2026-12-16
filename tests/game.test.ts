@@ -1152,6 +1152,95 @@ describe('Zäune', () => {
     run(g, 40);
     expect(g.state.stats.chop).toBe(chops + 1);
   });
+
+  it('ein Zaunfeld wird zum Tor und wieder zum Zaun; das Tor zieht beim Verschieben mit und bleibt beim Neuladen', () => {
+    const g = newGame();
+    g.state.level = FENCE.level;
+    const [x, z] = freeSpot(g, 'haus');
+    expect(g.toggleGate(x, z)).toBe(false);
+    expect(g.hasGate(x, z)).toBe(false);
+    g.addFence(x, z);
+    const wood = g.state.res.wood;
+    expect(g.toggleGate(x, z)).toBe(true);
+    expect(g.hasGate(x, z)).toBe(true);
+    expect(g.hasFence(x, z)).toBe(true);
+    expect(g.state.gates).toEqual([[x, z]]);
+    expect(g.state.res.wood).toBe(wood);
+    expect(events.at(-1)).toEqual({ type: 'fenceChanged' });
+    expect(newGame().hasGate(x, z)).toBe(true);
+    // Verschieben: Das Tor zieht mit
+    let to: [number, number] | null = null;
+    for (let i = x + 2; i < world.size - 2 && !to; i++) if (g.tileFree(i, z)) to = [i, z];
+    expect(g.moveFence(x, z, ...to!)).toBe(true);
+    expect(g.hasGate(x, z)).toBe(false);
+    expect(g.hasGate(...to!)).toBe(true);
+    expect(g.state.gates).toEqual([to]);
+    // Wieder schließen
+    expect(g.toggleGate(...to!)).toBe(false);
+    expect(g.hasGate(...to!)).toBe(false);
+    expect(g.state.gates).toEqual([]);
+    // Abbauen nimmt das Tor mit
+    g.toggleGate(...to!);
+    g.removeFence(...to!);
+    expect(g.hasGate(...to!)).toBe(false);
+    expect(g.state.gates).toEqual([]);
+    g.addFence(...to!);
+    expect(g.hasGate(...to!)).toBe(false);
+  });
+
+  it('alte Spielstände haben keine Tore; Tore ohne Zaun fallen weg', () => {
+    const g = newGame();
+    g.state.level = FENCE.level;
+    const [x, z] = freeSpot(g, 'haus');
+    g.addFence(x, z);
+    g.toggleGate(x, z);
+    const old: any = JSON.parse(JSON.stringify(g.state));
+    delete old.gates;
+    storage.setItem(SAVE_KEY, JSON.stringify(old));
+    expect(newGame().state.gates).toEqual([]);
+    storage.setItem(SAVE_KEY, JSON.stringify({ ...old, gates: [[x, z], [x + 1, z], 'x', [3]] }));
+    const loaded = newGame();
+    expect(loaded.state.gates).toEqual([[x, z]]);
+    expect(loaded.hasGate(x, z)).toBe(true);
+    expect(loaded.hasGate(x + 1, z)).toBe(false);
+  });
+
+  it('durch ein Tor gehen Bewohner hindurch, statt über den Zaun zu steigen', () => {
+    // Eine lange Zaunwand zwischen Dorf und Baum (vom Wasser im Westen bis weit nach Osten),
+    // das Tor etwas abseits vom geraden Weg
+    const tree = nearTree();
+    const t = world.trees[tree];
+    const cell = (along: number): [number, number] => [t.x + along, t.z + 2];
+    const walk = (withGate: boolean) => {
+      clock = 1_700_000_000_000;
+      storage = new MemoryStorage();
+      const g = newGame();
+      g.state.level = FENCE.level;
+      g.state.res.wood = 200;
+      for (let a = -6; a <= 10; a++) if (g.tileFree(...cell(a))) g.addFence(...cell(a));
+      const gate = [3, 2, 4].map(cell).find(([x, z]) => g.hasFence(x, z))!;
+      if (withGate) g.toggleGate(...gate);
+      g.state.res.wood = 0;
+      expect(g.tapTree(tree)).toBe(true);
+      const v = g.villagers.find((w) => w.task?.type === 'chop')!;
+      let climbed = false;
+      let through = false;
+      run(g, 40, () => {
+        if (v.task?.type !== 'chop') return;
+        const c = cellAt(v.pos);
+        if (g.hasGate(c.x, c.z)) through = true;
+        else if (g.hasFence(c.x, c.z)) climbed = true;
+      });
+      return { climbed, through, chopped: g.state.stats.chop };
+    };
+    // Ohne Tor steigen sie über die Wand, mit Tor gehen sie hindurch
+    const wall = walk(false);
+    expect(wall.climbed).toBe(true);
+    const open = walk(true);
+    expect(open.climbed).toBe(false);
+    expect(open.through).toBe(true);
+    expect(open.chopped).toBe(wall.chopped);
+  });
 });
 
 describe('Baumenü', () => {
@@ -2161,9 +2250,12 @@ describe('Kaserne und Soldaten', () => {
 });
 
 describe('Weltkarte', () => {
-  /** Spiel auf Level 10 mit genug Proviant */
+  /** Spiel auf Level 10 mit Späherturm, einem Kundschafter und genug Proviant */
   function mapGame(): Game {
     const g = newGame();
+    addDone(g, 'zunfthaus');
+    addDone(g, 'spaeherturm');
+    expect(g.assignJob('kundschafter')).toBe(true);
     g.state.level = WORLD_MAP.level;
     g.state.xp = XP_LEVELS[WORLD_MAP.level - 1];
     g.state.res.food = 100;
@@ -2238,7 +2330,7 @@ describe('Weltkarte', () => {
     jump(g, t.out);
     expect(g.state.map.scout).toBeNull();
     expect(g.scoutPhase()).toBe('home');
-    expect(toasts().at(-1)).toBe('Dein Kundschafter ist wieder zu Hause.');
+    expect(toasts().at(-1)).toMatch(/^\S+ ist wieder zu Hause\.$/);
     // Erkundetes bleibt erkundet
     expect(g.isRevealed(0, 15)).toBe(true);
     expect(g.sendScout(0, -15)).toBe(true);
@@ -2358,7 +2450,7 @@ describe('Weltkarte', () => {
     expect(g.isLooted(ruin.id)).toBe(true);
     expect(g.state.res.gold).toBe(gold + ruin.treasure!.gold!);
     expect(g.state.stats.gold).toBe(ruin.treasure!.gold!);
-    expect(toasts().at(-1)).toBe('Dein Kundschafter ist zurück und bringt 40 Gold mit!');
+    expect(toasts().at(-1)).toMatch(/^\S+ ist zurück und bringt 40 Gold mit!$/);
     expect(g.state.map.looted).toEqual([ruin.id]);
   });
 
@@ -2401,13 +2493,13 @@ describe('Weltkarte', () => {
     delete old.stats.scouts;
     storage.setItem(SAVE_KEY, JSON.stringify(old));
     const a = newGame();
-    expect(a.state.map).toEqual({ opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null, catch: null, shy: {} });
+    expect(a.state.map).toEqual({ opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null, catch: null, shy: {}, news: [] });
     expect(a.state.stats.scouts).toBe(0);
 
     old.map = { opened: 1, seen: [[0, 0, 5, 5, 2], [1, 2], 'x', [0, 0, 0, 0, NaN]], known: ['wolfsbau', 'gibtsnicht', 'eichenau', 'wolfsbau'], looted: [3], viewed: ['wolfsbau', 7, 'wolfsbau'], raided: { wolfsbau: 123, gibtsnicht: 5, hohlweg: 'x', ruine: 9 }, scout: { x: 1 } };
     storage.setItem(SAVE_KEY, JSON.stringify(old));
     const b = newGame();
-    expect(b.state.map).toEqual({ opened: true, seen: [[0, 0, 5, 5, 2]], known: ['wolfsbau'], looted: [], viewed: ['wolfsbau'], raided: { wolfsbau: 123 }, scout: null, catch: null, shy: {} });
+    expect(b.state.map).toEqual({ opened: true, seen: [[0, 0, 5, 5, 2]], known: ['wolfsbau'], looted: [], viewed: ['wolfsbau'], raided: { wolfsbau: 123 }, scout: null, catch: null, shy: {}, news: [] });
   });
 
   it('neue Aufgaben nach „Erreiche Level 10“, auch für Spielstände, die schon alles erfüllt hatten', () => {
@@ -2419,6 +2511,9 @@ describe('Weltkarte', () => {
     const loaded = newGame();
     expect(loaded.currentQuest()?.title).toBe('Öffne die Weltkarte');
     loaded.openMap();
+    run(loaded, 0.6);
+    // Seit Version 0.0.17: erst den Späherturm bauen (hier steht er schon)
+    expect(loaded.currentQuest()?.title).toBe('Baue einen Späherturm');
     run(loaded, 0.6);
     expect(loaded.currentQuest()?.title).toBe('Schicke einen Kundschafter los');
     loaded.sendScout(0, 15);

@@ -22,13 +22,16 @@ export function updateMapLabels(game: Game, view: MapView, labels: LabelLayer, n
   const pos = game.scoutPos(now);
   if (pos) {
     const phase = game.scoutPhase(now);
-    const what = phase === 'look' ? 'schaut sich um' : phase === 'back' ? 'kehrt heim' : 'unterwegs';
-    labels.set('scout', { x: pos.x, y: 1.35, z: pos.z }, `<b>Kundschafter</b>${what} · ${formatClock(game.scoutRemainingMs(now))}`, 'scout');
+    const what = phase === 'look' ? 'schaut sich um' : phase === 'back' ? 'kehrt heim' : game.scoutMount() ? 'reitet' : 'unterwegs';
+    const rides = game.scoutMount() ? icon('horse', '#F3E2C0', 'zu Pferd', 13) : '';
+    labels.set('scout', { x: pos.x, y: 1.55, z: pos.z }, `<b>${game.scoutName() ?? 'Kundschafter'}</b>${rides}${what} · ${formatClock(game.scoutRemainingMs(now))}`, 'scout');
   }
   const wr = game.catchPos(now);
   if (wr) {
     const phase = game.catchPhase(now);
-    const what = phase === 'look' ? 'fangen Pferde' : phase === 'back' ? 'kehren heim' : 'unterwegs';
-    labels.set('catch', { x: wr.x, y: 1.35, z: wr.z }, `<b>Pferdeknechte</b>${what} · ${formatClock(game.catchRemainingMs(now))}`, 'scout');
+    const names = game.catchNames();
+    const one = names.length === 1;
+    const what = phase === 'look' ? (one ? 'fängt Pferde' : 'fangen Pferde') : phase === 'back' ? (one ? 'kehrt heim' : 'kehren heim') : 'unterwegs';
+    labels.set('catch', { x: wr.x, y: 1.35, z: wr.z }, `<b>${one ? names[0] : 'Pferdeknechte'}</b>${what} · ${formatClock(game.catchRemainingMs(now))}`, 'scout');
   }
 }

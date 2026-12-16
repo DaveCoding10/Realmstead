@@ -30,7 +30,7 @@ import { mulberry32 } from '../game/rng';
 import type { Strip, Vec2, Vec3 } from '../game/types';
 import { createWorldMap, inStrips, pointAlong, routeLength, type WorldMapData } from '../game/worldmap';
 import { makePlace, makeScout, makeTargetPin, makeWrangler, type PlaceModel } from './mapModels';
-import { COLORS, box, cone, cyl, gallop, ico, mat, part } from './models';
+import { COLORS, box, cone, cyl, gallop, ico, mat, part, showHorseLevel } from './models';
 
 /** Höhe der Nebeldecke über dem Boden */
 const FOG_Y = 0.42;
@@ -624,7 +624,19 @@ export class MapView {
       const ahead = this.game.scoutPos(now + 250) ?? pos;
       if (walking && Math.hypot(ahead.x - pos.x, ahead.z - pos.z) > 1e-4) s.root.rotation.y = Math.atan2(ahead.x - pos.x, ahead.z - pos.z);
       else s.root.rotation.y += 0.02;
-      s.body.position.y = walking ? Math.abs(Math.sin(t / 140)) * 0.05 : 0;
+      // Zu Pferd: im Sattel, das Pferd galoppiert
+      const mount = this.game.scoutMount();
+      s.horse.root.visible = !!mount;
+      s.staff.visible = !mount;
+      if (mount) {
+        showHorseLevel(s.horse, mount.level);
+        gallop(s.horse, t, walking ? 1 : 0);
+        s.body.position.set(0, 0.25 + (walking ? Math.abs(Math.sin(t / 85)) * 0.03 : 0), -0.03);
+        s.body.scale.setScalar(0.9);
+      } else {
+        s.body.position.set(0, walking ? Math.abs(Math.sin(t / 140)) * 0.05 : 0, 0);
+        s.body.scale.setScalar(1);
+      }
     }
     // Fähnchen: am geplanten Ziel oder am Ziel des Kundschafters, bis er umkehrt
     const flag = this.plan ?? (trip && (phase === 'out' || phase === 'look') ? { x: trip.x, z: trip.z } : null);

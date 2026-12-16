@@ -367,18 +367,25 @@ export function makePlace(id: string): PlaceModel {
 
 /* ---------- Kundschafter und Ziel ---------- */
 
-/** Kundschafter: grüner Umhang mit Kapuze, Wanderstab und Rucksack */
-export function makeScout(): { root: Group; body: Group } {
+/**
+ * Kundschafter: grüner Umhang mit Kapuze, Wanderstab und Rucksack. Reitet er, ist das Pferd
+ * zu sehen und er sitzt im Sattel (der Stab bleibt dann daheim).
+ */
+export function makeScout(): { root: Group; body: Group; horse: HorseModel; staff: Mesh } {
   const root = new Group();
   const body = new Group();
   body.add(part(cyl(0.07, 0.12, 0.3, 7), '#3E6B3A', 0, 0.15, 0));
   body.add(part(new SphereGeometry(0.085, 8, 6), '#F1D2B0', 0, 0.37, 0));
   body.add(part(cone(0.1, 0.16, 7), '#355E32', 0, 0.48, -0.01));
   body.add(part(box(0.14, 0.16, 0.08), '#8B5E3C', 0, 0.22, -0.1));
-  body.add(part(box(0.02, 0.5, 0.02), '#7A5233', 0.12, 0.22, 0.06));
+  const staff = part(box(0.02, 0.5, 0.02), '#7A5233', 0.12, 0.22, 0.06);
+  body.add(staff);
   root.add(body);
+  const horse = makeHorse(1);
+  horse.root.visible = false;
+  root.add(horse.root);
   root.scale.setScalar(1.9);
-  return { root, body };
+  return { root, body, horse, staff };
 }
 
 /** Pferdeknecht: brauner Umhang, Lasso über der Schulter; auf dem Heimweg führt er ein Pferd */

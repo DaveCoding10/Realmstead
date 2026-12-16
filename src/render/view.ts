@@ -13,6 +13,7 @@ import {
   Object3D,
   Plane,
   PlaneGeometry,
+  Quaternion,
   RingGeometry,
   Vector3,
   type LineSegments,
@@ -56,6 +57,7 @@ import {
   gallop,
   makeHorse,
   makeRider,
+  makeHorseman,
   cone,
   PADDOCK_SPOTS,
   type ArcherModel,
@@ -107,6 +109,8 @@ interface WalkerView {
   arrow?: Group;
   /** Nur Reiter: Soldat und Pferd */
   rider?: RiderModel;
+  /** Bewohner zu Pferd (Kundschafter): das Pferd unter ihm */
+  mount?: HorseModel;
   /** Goldener Pfeil über dem Kopf: bereit für den Aufstieg */
   badge?: Mesh;
 }
@@ -399,7 +403,8 @@ export class GameView {
   /**
    * Zäune: ein Pfosten je Feld, dazu zwei Latten zu jedem Nachbarzaun. Über Eck verbunden wird nur,
    * wenn kein Zaun dazwischen steht (sonst gäbe es Dreiecke). Ein einzelnes Zaunfeld bekommt ein
-   * kurzes Stück Zaun mit drei Pfosten, damit man es als Zaun erkennt.
+   * kurzes Stück Zaun mit drei Pfosten, damit man es als Zaun erkennt. Ein Tor hat statt des Pfostens
+   * in der Mitte zwei hohe Pfosten mit Querbalken und einen offenen Flügel; die Latten enden an den Pfosten.
    */
   private buildFences(): void {
     for (const m of this.fenceMeshes) {
@@ -414,44 +419,46 @@ export class GameView {
     const has = (x: number, z: number) => this.game.hasFence(x, z) && `${x},${z}` !== hidden;
     const linked = (x: number, z: number, dx: number, dz: number) =>
       has(x + dx, z + dz) && (dx === 0 || dz === 0 || (!has(x + dx, z) && !has(x, z + dz)));
-    const posts: { x: number; z: number }[] = [];
-    const rails: { x: number; z: number; len: number; yaw: number }[] = [];
+    const parts: FenceParts = { posts: [], rails: [] };
     const DIRS: [number, number][] = [[1, 0], [0, 1], [1, 1], [1, -1], [-1, 0], [0, -1], [-1, -1], [-1, 1]];
     for (const [x, z] of list) {
       if (!has(x, z)) continue;
       const c = tileCenter(x, z, n);
-      posts.push(c);
       const links = DIRS.filter(([dx, dz]) => linked(x, z, dx, dz));
-      if (!links.length) {
+      const gate = this.game.hasGate(x, z);
+      if (gate) gateParts(parts, c.x, c.z, gateAxis(links), links);
+      else if (!links.length) {
         // Einzelnes Feld: ein kurzes Stück quer
-        posts.push({ x: c.x - 0.4, z: c.z }, { x: c.x + 0.4, z: c.z });
-        rails.push({ x: c.x, z: c.z, len: 0.8, yaw: Math.PI / 2 });
+        fencePiece(parts, c.x, c.z);
         continue;
-      }
+      } else parts.posts.push(postMatrix(c.x, c.z));
       // Jede Verbindung nur einmal: nach Osten, Süden und die beiden Ecken rechts
       for (const [dx, dz] of links.filter(([dx, dz]) => dx > 0 || (dx === 0 && dz > 0))) {
         const o = tileCenter(x + dx, z + dz, n);
-        rails.push({ x: (c.x + o.x) / 2, z: (c.z + o.z) / 2, len: Math.hypot(o.x - c.x, o.z - c.z), yaw: Math.atan2(o.x - c.x, o.z - c.z) });
+        const len = Math.hypot(o.x - c.x, o.z - c.z);
+        const ux = (o.x - c.x) / len;
+        const uz = (o.z - c.z) / len;
+        // Am Tor enden die Latten an dessen Pfosten
+        const a = gate ? GATE_HALF : 0;
+        const b = this.game.hasGate(x + dx, z + dz) ? GATE_HALF : 0;
+        railPair(parts, c.x + ux * a, c.z + uz * a, o.x - ux * b, o.z - uz * b);
       }
     }
-    const m = new Matrix4();
-    const post = new InstancedMesh(this.postGeo, this.postMat, posts.length);
-    posts.forEach((p, i) => post.setMatrixAt(i, m.makeTranslation(p.x, 0.22, p.z)));
-    const rail = new InstancedMesh(this.railGeo, this.railMat, rails.length * 2);
-    const rot = new Matrix4();
-    const scale = new Matrix4();
-    rails.forEach((r, i) => {
-      for (const [k, y] of [0.17, 0.32].entries()) {
-        m.makeTranslation(r.x, y, r.z).multiply(rot.makeRotationY(r.yaw)).multiply(scale.makeScale(1, 1, r.len));
-        rail.setMatrixAt(i * 2 + k, m);
-      }
-    });
-    for (const mesh of [post, rail]) {
+    for (const mesh of this.fenceInstances(parts)) {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       this.dynamic.add(mesh);
       this.fenceMeshes.push(mesh);
     }
+  }
+
+  /** Pfosten und Latten als zwei gemeinsame Netze */
+  private fenceInstances(parts: FenceParts): InstancedMesh[] {
+    const post = new InstancedMesh(this.postGeo, this.postMat, parts.posts.length);
+    parts.posts.forEach((m, i) => post.setMatrixAt(i, m));
+    const rail = new InstancedMesh(this.railGeo, this.railMat, parts.rails.length);
+    parts.rails.forEach((m, i) => rail.setMatrixAt(i, m));
+    return [post, rail];
   }
 
   private addBuilding(b: BuildingData): void {
@@ -518,7 +525,8 @@ export class GameView {
     this.paddock = [];
     if (!pen || !b?.done) return;
     pen.clear();
-    const free = this.game.state.horses.filter((h) => h.rider === undefined);
+    // Ohne Reiter und nicht mit dem Kundschafter unterwegs
+    const free = this.game.state.horses.filter((h) => h.rider === undefined && !this.game.horseOut(h.id));
     free.slice(0, PADDOCK_SPOTS.length).forEach((h, i) => {
       const m = makeHorse(h.level);
       const [x, z, rot] = PADDOCK_SPOTS[i];
@@ -629,6 +637,14 @@ export class GameView {
       const { root, body, arm, plank } = makeBuilder();
       this.dynamic.add(root);
       this.walkers.set(v.id, { root, body, arm, plank, lastPhase: 0 });
+    } else if (v.mount !== undefined) {
+      // Kundschafter auf einem Pferd aus dem Stall
+      const level = this.game.state.horses.find((h) => h.id === v.mount)?.level ?? 1;
+      const { root, body, arm, horse } = makeHorseman(v.id, { job: v.job, rank: v.jobRank, f: this.game.personOf(v)?.f }, level);
+      this.dynamic.add(root);
+      this.walkers.set(v.id, { root, body, arm, plank: null, lastPhase: 0, mount: horse });
+      root.position.set(v.pos.x, 0, v.pos.z);
+      root.rotation.y = v.heading;
     } else {
       const { root, body, arm } = makeVillager(v.id, { job: v.job, rank: v.jobRank, f: this.game.personOf(v)?.f });
       this.dynamic.add(root);
@@ -726,6 +742,7 @@ export class GameView {
     this.updateBadge(v, view, now);
     const working = this.game.isWorking(v);
     if (view.rider) gallop(view.rider.horse, now, v.walking ? 1 : 0);
+    if (view.mount) gallop(view.mount, now, v.walking ? 1 : 0);
     if (view.soldier) {
       this.animateSoldier(v, view, working, now);
       return;
@@ -740,6 +757,13 @@ export class GameView {
     }
     if (view.line) {
       this.animateFisher(v, view, working, now);
+      return;
+    }
+    if (working && v.task?.type === 'groom') {
+      // Pferdeknecht: mit der Bürste in ruhigen Strichen über das Fell
+      view.arm.rotation.x = -1.05 + Math.sin(now / 240 + v.id) * 0.45;
+      view.body.rotation.x = 0.08;
+      view.lastPhase = 0;
       return;
     }
     // Baumeister: hämmern an der Baustelle, sonst Hammer locker in der Hand
@@ -769,7 +793,7 @@ export class GameView {
     }
     view.badge.visible = !!v.ready;
     if (!v.ready) return;
-    view.badge.position.y = (view.rider ? 0.98 : 0.66) + Math.sin(now / 260 + v.id) * 0.03;
+    view.badge.position.y = (view.rider || view.mount ? 0.98 : 0.66) + Math.sin(now / 260 + v.id) * 0.03;
     view.badge.rotation.y = now / 500;
   }
 
@@ -1112,22 +1136,15 @@ export class GameView {
     this.ghost = ghost;
   }
 
-  /** Vorschau eines Zaunfelds beim Verschieben: ein kurzes Stück Zaun */
-  showFenceGhost(): void {
+  /** Vorschau eines Zaunfelds beim Verschieben: ein kurzes Stück Zaun oder ein Tor */
+  showFenceGhost(gate = false): void {
     this.hideGhost();
     const ghost = new Group();
-    for (const x of [-0.4, 0, 0.4]) {
-      const p = new Mesh(this.postGeo, this.postMat);
-      p.position.set(x, 0.22, 0);
-      ghost.add(p);
-    }
-    for (const y of [0.17, 0.32]) {
-      const r = new Mesh(this.railGeo, this.railMat);
-      r.position.set(0, y, 0);
-      r.rotation.y = Math.PI / 2;
-      r.scale.z = 0.8;
-      ghost.add(r);
-    }
+    const parts: FenceParts = { posts: [], rails: [] };
+    if (gate) gateParts(parts, 0, 0, [1, 0], []);
+    else fencePiece(parts, 0, 0);
+    // Die Netze teilen sich die Form mit den echten Zäunen: nicht als „disposable“ markieren
+    for (const mesh of this.fenceInstances(parts)) ghost.add(mesh);
     this.ghostify(ghost);
     this.scene.add(ghost);
     this.ghost = ghost;
@@ -1200,6 +1217,7 @@ export class GameView {
     this.scene.remove(this.ghost);
     this.ghost.traverse((o) => {
       if (o.userData.disposable) (o as Mesh).geometry.dispose();
+      else if ((o as InstancedMesh).isInstancedMesh) (o as InstancedMesh).dispose();
     });
     this.ghost = null;
   }
@@ -1223,6 +1241,86 @@ export class GameView {
     this.buildFences();
   }
 }
+
+/* ---------- Zäune und Tore ---------- */
+
+/** Lage der Pfosten und Latten, als Matrizen für die gemeinsamen Netze */
+interface FenceParts {
+  posts: Matrix4[];
+  rails: Matrix4[];
+}
+
+/** Abstand der Torpfosten von der Feldmitte */
+const GATE_HALF = 0.42;
+/** Höhe der Latten über dem Boden */
+const RAIL_Y = [0.17, 0.32];
+const Z_AXIS = new Vector3(0, 0, 1);
+
+/** Pfosten; tall > 1 macht ihn höher */
+const postMatrix = (x: number, z: number, tall = 1, thin = 1): Matrix4 =>
+  new Matrix4().compose(new Vector3(x, 0.22 * tall, z), new Quaternion(), new Vector3(thin, tall, thin));
+
+/** Latte von a nach b (auch schräg nach oben) */
+const railMatrix = (a: Vector3, b: Vector3, thick = 1): Matrix4 => {
+  const d = b.clone().sub(a);
+  const len = d.length();
+  return new Matrix4().compose(a.clone().add(b).multiplyScalar(0.5), new Quaternion().setFromUnitVectors(Z_AXIS, d.normalize()), new Vector3(thick, thick, len));
+};
+
+/** Zwei Latten übereinander zwischen zwei Punkten am Boden */
+const railPair = (parts: FenceParts, ax: number, az: number, bx: number, bz: number): void => {
+  for (const y of RAIL_Y) parts.rails.push(railMatrix(new Vector3(ax, y, az), new Vector3(bx, y, bz)));
+};
+
+/** Einzelnes Zaunfeld: ein kurzes Stück quer mit drei Pfosten */
+const fencePiece = (parts: FenceParts, x: number, z: number): void => {
+  for (const dx of [-0.4, 0, 0.4]) parts.posts.push(postMatrix(x + dx, z));
+  railPair(parts, x - 0.4, z, x + 0.4, z);
+};
+
+/** Richtung, in der ein Tor im Zaun steht: entlang der geraden Nachbarn, sonst der ersten Verbindung */
+const gateAxis = (links: [number, number][]): [number, number] => {
+  const along = (dx: number, dz: number) => links.some(([a, b]) => (a === dx && b === dz) || (a === -dx && b === -dz));
+  if (along(1, 0) && !along(0, 1)) return [1, 0];
+  if (along(0, 1) && !along(1, 0)) return [0, 1];
+  if (along(1, 0)) return [1, 0];
+  const first = links[0];
+  if (!first) return [1, 0];
+  const len = Math.hypot(first[0], first[1]);
+  return [first[0] / len, first[1] / len];
+};
+
+/**
+ * Ein Tor: zwei hohe Pfosten mit Querbalken, dazwischen ein offener Flügel aus zwei Brettern und
+ * einer Strebe. Verbindungen, die nicht in Torrichtung laufen, bekommen einen eigenen Pfosten.
+ */
+const gateParts = (parts: FenceParts, x: number, z: number, axis: [number, number], links: [number, number][]): void => {
+  const [ux, uz] = axis;
+  const tall = 1.55;
+  const top = 0.44 * tall;
+  for (const s of [-1, 1]) parts.posts.push(postMatrix(x + ux * GATE_HALF * s, z + uz * GATE_HALF * s, tall, 1.15));
+  parts.rails.push(railMatrix(new Vector3(x - ux * 0.5, top - 0.03, z - uz * 0.5), new Vector3(x + ux * 0.5, top - 0.03, z + uz * 0.5), 1.4));
+  // Weitere Verbindungen (Ecken, Abzweige) enden an einem eigenen Pfosten
+  for (const [dx, dz] of links) {
+    const len = Math.hypot(dx, dz);
+    const vx = dx / len;
+    const vz = dz / len;
+    if (Math.abs(vx * ux + vz * uz) > 0.99) continue;
+    parts.posts.push(postMatrix(x + vx * GATE_HALF, z + vz * GATE_HALF));
+  }
+  // Der Flügel hängt am einen Pfosten und steht weit offen
+  const open = (48 * Math.PI) / 180;
+  const fx = ux * Math.cos(open) - uz * Math.sin(open);
+  const fz = uz * Math.cos(open) + ux * Math.sin(open);
+  const hx = x - ux * (GATE_HALF - 0.05);
+  const hz = z - uz * (GATE_HALF - 0.05);
+  const leaf = 0.74;
+  const ex = hx + fx * leaf;
+  const ez = hz + fz * leaf;
+  for (const y of [0.14, 0.36]) parts.rails.push(railMatrix(new Vector3(hx, y, hz), new Vector3(ex, y, ez)));
+  parts.rails.push(railMatrix(new Vector3(hx, 0.14, hz), new Vector3(ex, 0.36, ez)));
+  parts.rails.push(railMatrix(new Vector3(ex, 0.08, ez), new Vector3(ex, 0.42, ez)));
+};
 
 /** Vierteldrehungen im Uhrzeigersinn (von oben gesehen) als Winkel um die Hochachse */
 const rotY = (rot: number): number => (-rot * Math.PI) / 2;

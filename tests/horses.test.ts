@@ -25,7 +25,7 @@ import {
 } from '../src/game/config';
 import { Game, PATH_RULE } from '../src/game/game';
 import { createSite } from '../src/game/sites';
-import type { BuildingData, BuildingType, GameEvent } from '../src/game/types';
+import type { BuildingData, BuildingType, GameEvent, PersonData } from '../src/game/types';
 import { createWorld, type World } from '../src/game/world';
 import { catchOutMs, createWorldMap } from '../src/game/worldmap';
 
@@ -124,6 +124,13 @@ function train(g: Game, k: BuildingData, kind: 'krieger' | 'reiter' = 'krieger')
   expect(k.training).toBeUndefined();
 }
 
+/** Zunfthaus bauen und Helfer zu Pferdeknechten machen (Lehrlinge) */
+function grooms(g: Game, n: number): PersonData[] {
+  if (!g.guildHall()) addDone(g, 'zunfthaus');
+  for (let i = 0; i < n; i++) expect(g.assignJob('pferdeknecht')).toBe(true);
+  return g.jobHolders('pferdeknecht');
+}
+
 /** Ganze Reise der Pferdeknechte abwarten */
 function finishCatch(g: Game): void {
   jump(g, g.catchRemainingMs() + 10);
@@ -183,6 +190,9 @@ describe('Wildpferde fangen', () => {
     expect(g.catchBlocker('weidenhang')?.short).toBe('Nicht möglich');
     addDone(g, 'kaserne');
     addDone(g, 'stall');
+    // Nur Pferdeknechte fangen Pferde; zwei Lehrlinge führen zwei Pferde nach Hause
+    expect(g.catchBlocker('pferdeau')?.short).toBe('Kein Pferdeknecht');
+    grooms(g, 2);
     g.state.res.food = HORSES.catchCost.food! - 1;
     expect(g.catchBlocker('pferdeau')?.short).toBe('Fehlt: 1 Nahrung');
     g.state.res.food = 100;
@@ -218,6 +228,7 @@ describe('Wildpferde fangen', () => {
 
   it('nur so viele, wie in den Stall passen', () => {
     const { g } = horseGame();
+    grooms(g, 2);
     addHorses(g, 1, 1);
     expect(g.stallRoom()).toBe(1);
     expect(g.catchHorses('rossheide')).toBe(true);
@@ -229,6 +240,7 @@ describe('Wildpferde fangen', () => {
 
   it('Pferde und die Reise der Pferdeknechte bleiben beim Neuladen', () => {
     const { g } = horseGame();
+    grooms(g, 1);
     addHorses(g, 2);
     expect(g.catchHorses('weidenhang')).toBe(true);
     g.save();

@@ -12,6 +12,7 @@ const PATHS = {
   left: '<path d="M15 5l-7 7 7 7"/>',
   right: '<path d="M9 5l7 7-7 7"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  gate: '<path d="M4 21V4M20 21V4M2.5 5h19"/><path d="M5 9l7 3v8l-7-3z"/><path d="M5 13l7 3"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   path: '<path d="M4 20c4-2 4-6 8-8s4-6 8-8" stroke-dasharray="3 3"/>',
   build: '<path d="M3 21l9-9"/><path d="M12 4l6 6-3 3-6-6z"/>',
@@ -78,7 +79,16 @@ export function buildingIcon(type: BuildingType): string {
     // Strohpuppe und gekreuzte Schwerter
     return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M3 25h22" stroke="#B89B62" stroke-width="2.5" stroke-linecap="round"/><path d="M10 24V8M5 13h10" stroke="#6B4A2F" stroke-width="1.8" stroke-linecap="round"/><rect x="7.5" y="10" width="5" height="8" rx="2" fill="#D9C27A" stroke="#8A7233" stroke-width="1.2"/><circle cx="10" cy="6.5" r="2.5" fill="#E2CD8A" stroke="#8A7233" stroke-width="1.2"/><path d="M17 22l8-12M25 22l-8-12" stroke="#8C9096" stroke-width="2" stroke-linecap="round"/><path d="M18 18l3 2M24 18l-3 2" stroke="#6B4A2F" stroke-width="1.6" stroke-linecap="round"/></svg>';
   }
+  if (type === 'spaeherturm') {
+    // Hölzerner Turm mit Plattform, Spitzdach und blauer Fahne
+    return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M9 26l2-14h6l2 14" fill="none" stroke="#6B4A2F" stroke-width="1.8" stroke-linejoin="round"/><path d="M10.2 20h7.6M10.8 16h6.4" stroke="#8B5E3C" stroke-width="1.3"/><rect x="7" y="10" width="14" height="2.5" fill="#A07A4F" stroke="#6B4A2F" stroke-width="1.2"/><path d="M6 10l8-6 8 6z" fill="#4F6B45" stroke="#2F4A36" stroke-width="1.2" stroke-linejoin="round"/><path d="M14 4V1" stroke="#6B4A2F" stroke-width="1.3"/><path d="M14 1.2h4l-1 1.2 1 1.2h-4z" fill="#2F5E8E"/></svg>';
+  }
   return `<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="13" width="18" height="11" fill="#F3E2C0" stroke="#6B4A2F" stroke-width="1.5"/><path d="M3 14 L14 5 L25 14 Z" fill="${ROOF[type] ?? '#A4532E'}" stroke="#6B4A2F" stroke-width="1.5" stroke-linejoin="round"/><rect x="12" y="17" width="4" height="7" fill="#6B4A2F"/></svg>`;
+}
+
+/** Kleines Bild eines Zauntors für das Zaun-Fenster */
+export function gateIcon(): string {
+  return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M2 25h24" stroke="#86AE5A" stroke-width="2.5" stroke-linecap="round"/><path d="M3 6.5h22" stroke="#7A5532" stroke-width="2.6" stroke-linecap="round"/><path d="M4 25V4.5h2.6V25zM21.4 25V4.5H24V25z" fill="#7A5532" stroke="#4A3524" stroke-width="1.1" stroke-linejoin="round"/><path d="M7 12l8 3.5M7 19l8 3.5M15 15.5v7M7 19l8-3.5" stroke="#A47A4C" stroke-width="2.2" stroke-linecap="round"/></svg>';
 }
 
 /** Kleines Bild eines Zauns für das Baumenü */

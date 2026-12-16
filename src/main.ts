@@ -11,7 +11,7 @@ import './styles.css';
 import { BUILDINGS, FENCE, HOME_PLACE, SCOUT, SITE, VILLAGE_NAME, WORLD_MAP, footprint, placeById } from './game/config';
 import { formatClock, formatDuration } from './game/format';
 import { Game, PATH_RULE } from './game/game';
-import type { BattleData, BuildingType, Cost } from './game/types';
+import type { BattleData, BuildingType, Cost, MapNews } from './game/types';
 import { createWorld, footprintCenter, worldToTile } from './game/world';
 import { Controls } from './input/controls';
 import { LabelLayer } from './render/labels';
@@ -24,6 +24,8 @@ import { Hud } from './ui/hud';
 import { icon } from './ui/icons';
 import { updateMapLabels } from './ui/mapLabels';
 import { BuildSheet, InfoPanel, LevelUpDialog, Menu, ModeBar } from './ui/panels';
+import { FencePanel } from './ui/fencePanel';
+import { Overview } from './ui/overview';
 import { PlacePanel } from './ui/placePanel';
 import { Deployment } from './ui/deploy';
 import { SiteCard, updateSiteLabels } from './ui/siteCard';
@@ -184,6 +186,18 @@ function start(): void {
     },
   );
 
+  // Zaun-Fenster: „Verschieben“ wählt das Zaunfeld im Verschiebemodus aus
+  const fencePanel = new FencePanel(
+    game,
+    (x, z) => {
+      startMove();
+      selPath({ x, z, fence: true });
+    },
+    () => {
+      if (mode?.kind !== 'move') select(null);
+    },
+  );
+
   game.on((e) => {
     if (e.type === 'toast') toast.show(e.text);
     // Aufsteigende Zahlen gehören ins Dorf; auf der Weltkarte wären sie fehl am Platz
@@ -252,6 +266,7 @@ function start(): void {
   const startPlace = (type: BuildingType): void => {
     endMode();
     info.close();
+    fencePanel.close();
     showFigure(0);
     const d = BUILDINGS[type];
     // Freien Platz suchen, der der Bildmitte am nächsten liegt
@@ -313,6 +328,7 @@ function start(): void {
   const startPath = (fence = false): void => {
     endMode();
     info.close();
+    fencePanel.close();
     showFigure(0);
     mode = { kind: 'path', add: true, last: '', fence };
     if (!fence) pathBtn.classList.add('on');
@@ -356,6 +372,7 @@ function start(): void {
   const startMove = (id = 0): void => {
     endMode();
     info.close();
+    fencePanel.close();
     mode = { kind: 'move', held: null, path: null, sel: null };
     moveBtn.classList.add('on');
     grid.visible = true;
@@ -491,7 +508,7 @@ function start(): void {
     const t = tileThing(tileAt(cx, cy));
     if (!t) return false;
     mode.path = { fx: t.x, fz: t.z, x: t.x, z: t.z, valid: true, fence: t.fence };
-    if (t.fence) view.showFenceGhost();
+    if (t.fence) view.showFenceGhost(game.hasGate(t.x, t.z));
     else view.showPathGhost();
     view.moveGhost(1, 1, t.x, t.z, true);
     hideTile(t, true);
@@ -542,10 +559,20 @@ function start(): void {
     toast.show('Tippe auf ein Gebäude, einen Weg oder einen Zaun.');
   };
 
-  /** Gedrückt halten auf einem Gebäude: anheben und gleich ziehen */
+  /** Gedrückt halten auf einem Gebäude oder Zaun: anheben und gleich ziehen */
   const quickMove = (cx: number, cy: number): boolean => {
     if (mode) return false;
     const hit = view.pick(rig.rayAt(cx, cy));
+    const t = hit ? null : tileAt(cx, cy);
+    if (t && game.hasFence(t.x, t.z)) {
+      startMove();
+      if (!liftPath(cx, cy)) {
+        endMode();
+        return false;
+      }
+      navigator.vibrate?.(15);
+      return true;
+    }
     if (hit?.kind !== 'building') return false;
     startMove();
     if (!pickUp(hit.id, true, tileAt(cx, cy))) {
@@ -583,10 +610,25 @@ function start(): void {
     select({ kind: 'building', id }, 0);
   };
   const buildSheet = new BuildSheet(game, startPlace, () => startPath(true), showBuilding);
+  // Dorf-Übersicht: „Zeigen“ führt zur Figur (oder zu ihrem Haus, wenn sie drinnen ist)
+  const overview = new Overview(game, (t) => {
+    closeMap();
+    if ('building' in t) return showBuilding(t.building);
+    const v = game.figure(t.figure);
+    if (!v) return;
+    endMode();
+    info.close();
+    fencePanel.close();
+    select(null);
+    rig.lookAt(v.pos.x, v.pos.z);
+    showFigure(t.figure);
+  });
+  byId('p-people').addEventListener('click', () => overview.open());
   const menu = new Menu(() => {
     closeMap();
     endMode();
     info.close();
+    fencePanel.close();
     labels.clear();
     game.reset();
     hud.invalidate();
@@ -611,6 +653,7 @@ function start(): void {
     if (screen === 'map' || !game.openMap()) return;
     endMode();
     info.close();
+    fencePanel.close();
     buildSheet.close();
     select(null);
     showFigure(0);
@@ -629,6 +672,8 @@ function start(): void {
     if (screen !== 'map') return;
     endPlan();
     placePanel.close();
+    // Was während des Blicks auf die Karte zurückkam, hat man gesehen
+    game.seenMapNews();
     wm?.view.setHover(null);
     wm?.labels.clear();
     screen = 'village';
@@ -788,9 +833,11 @@ function start(): void {
     if (!scoutPlan) return;
     const { x, z } = scoutPlan;
     const blocker = game.scoutBlocker(x, z);
+    const horse = game.scoutHorse();
+    const who = game.scoutName() ?? 'Kundschafter';
     const text = blocker
       ? blocker.long
-      : `Kundschafter hierher schicken? Hin und zurück ${formatDuration(game.scoutTripMs(x, z) / 1000)} · Proviant: ${SCOUT.cost.food} Nahrung`;
+      : `${who} hierher schicken?${horse ? ` Zu Pferd auf ${horse.name}:` : ''} Hin und zurück ${formatDuration(game.scoutTripMs(x, z) / 1000)} · Proviant: ${SCOUT.cost.food} Nahrung`;
     if (text === planKey) return;
     planKey = text;
     modeBar.show(text, 'Losschicken', true);
@@ -838,7 +885,9 @@ function start(): void {
     const unlocked = game.mapUnlocked();
     const away = game.scoutPhase() !== 'home';
     const remain = away ? formatClock(game.scoutRemainingMs()) : '';
-    const key = `${screen}|${unlocked}|${remain}`;
+    // Punkt am Knopf: Wer ist zurück, welche Herde lässt sich wieder fangen?
+    const news = screen === 'village' ? game.mapNews().map(newsText) : [];
+    const key = `${screen}|${unlocked}|${remain}|${news.join('/')}`;
     if (key === mapBtnKey) return;
     mapBtnKey = key;
     document.body.classList.toggle('mapready', unlocked);
@@ -848,7 +897,15 @@ function start(): void {
     else if (screen === 'map') mapBtn.innerHTML = `${icon('home', '#2B1D12')}Ins Dorf`;
     else if (!unlocked) mapBtn.innerHTML = `${icon('lock', '#D9C8A6', undefined, 16)}Weltkarte <small>ab Level ${WORLD_MAP.level}</small>`;
     else mapBtn.innerHTML = `${icon('map', '#2B1D12')}Weltkarte${away ? ` <small title="Kundschafter unterwegs">${icon('eye', '#5C4632', 'Kundschafter unterwegs', 14)}${remain}</small>` : ''}`;
+    if (news.length && screen === 'village' && unlocked) mapBtn.insertAdjacentHTML('beforeend', `<i class="newsdot" role="img" aria-label="Neu: ${news.join('. ')}"></i>`);
+    mapBtn.title = news.length ? news.join(' · ') : '';
   };
+  const newsText = (n: MapNews): string =>
+    n.kind === 'herd'
+      ? `${placeById(n.place)?.name ?? 'Wildpferde'}: Die Pferde lassen sich wieder fangen`
+      : n.kind === 'scout'
+        ? 'Dein Kundschafter ist zurück'
+        : 'Deine Pferdeknechte sind zurück';
 
   let mouse: { x: number; y: number } | null = null;
 
@@ -881,6 +938,14 @@ function start(): void {
         // Gebäude-Fenster offen: markiert, bis es geschlossen wird
         select(hit, info.buildingId === hit.id ? 0 : SELECT_MS);
       } else {
+        // Zaun: kleines Fenster wie bei einem Gebäude
+        const t = tileAt(cx, cy);
+        if (t && game.hasFence(t.x, t.z)) {
+          info.close();
+          fencePanel.open(t.x, t.z);
+          select({ kind: 'fence', x: t.x, z: t.z });
+          return;
+        }
         // Ein Tippen auf das Feld eines Baumes zählt auch; Geröll ist klein, dort ebenso
         const tree = treeAt(cx, cy);
         const rubble = rubbleAt(cx, cy);
@@ -982,7 +1047,8 @@ function start(): void {
       target = person ? null : view.pick(ray);
       if (!target && !person) {
         const t = tileAt(mouse.x, mouse.y);
-        const thing = mode?.kind === 'move' ? tileThing(t) : null;
+        // Ohne Modus lassen sich Zäune antippen (Fenster), im Verschiebemodus auch Wege
+        const thing = mode?.kind === 'move' ? tileThing(t) : !mode && t && game.hasFence(t.x, t.z) ? { ...t, fence: true } : null;
         if (thing) target = { kind: thing.fence ? 'fence' : 'path', x: thing.x, z: thing.z };
         else if (t && !mode && treeAt(mouse.x, mouse.y) >= 0) target = { kind: 'tree', index: world.tiles[t.x][t.z].tree };
         else if (t && !mode && game.isRubble(world.tiles[t.x][t.z].rock)) target = { kind: 'rock', index: world.tiles[t.x][t.z].rock };
@@ -998,11 +1064,16 @@ function start(): void {
   byId('buildBtn').addEventListener('click', () => {
     endMode();
     info.close();
+    fencePanel.close();
     buildSheet.open();
   });
   pathBtn.addEventListener('click', () => (mode?.kind === 'path' && !mode.fence ? endMode() : startPath()));
   moveBtn.addEventListener('click', () => (mode?.kind === 'move' ? endMode() : startMove()));
   byId('menuBtn').addEventListener('click', () => menu.open());
+  byId('overviewBtn').addEventListener('click', () => {
+    menu.close();
+    overview.open();
+  });
   mapBtn.addEventListener('click', () => (screen === 'site' ? closeSite() : screen === 'map' ? closeMap() : openMap()));
   document.addEventListener('keydown', (e) => {
     if (e.key === 'r' || e.key === 'R') {
@@ -1016,7 +1087,9 @@ function start(): void {
     buildSheet.close();
     menu.close();
     info.close();
+    fencePanel.close();
     placePanel.close();
+    overview.close();
     if (mode) endMode();
     endPlan();
   });
@@ -1078,9 +1151,11 @@ function start(): void {
       labels.end();
       if (buildSheet.isOpen) buildSheet.render();
       if (info.isOpen) info.render();
+      if (fencePanel.isOpen) fencePanel.render();
     }
     hud.render();
     renderMapBtn();
+    if (overview.isOpen) overview.render();
   };
   tick();
 
