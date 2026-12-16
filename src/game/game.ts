@@ -45,6 +45,10 @@ import {
   SPOILS,
   SAVE_KEY,
   SCOUT,
+  SEA,
+  SHIPS,
+  SHIPYARD,
+  SHIP_NAMES,
   START_LAYOUT,
   START_RESOURCES,
   STORAGE_BASE,
@@ -67,6 +71,7 @@ import {
   armyPower,
   atLevel,
   isHerd,
+  isSeaPlace,
   isTarget,
   promoteGold,
   winPercent,
@@ -83,6 +88,7 @@ import {
   type JobKind,
   type QuestDef,
   type RaiderKind,
+  type ShipKind,
   type TroopKind,
   type UpgradeDef,
 } from './config';
@@ -98,6 +104,7 @@ import type {
   CatchTrip,
   BuildingType,
   Cost,
+  FleetData,
   GameEvent,
   GameState,
   HorseData,
@@ -112,6 +119,8 @@ import type {
   ResKey,
   RockState,
   ScoutTrip,
+  ShipData,
+  ShipOrder,
   SoldierData,
   SpoilPile,
   Strip,
@@ -124,6 +133,7 @@ import type {
   Villager,
 } from './types';
 import { footprintCenter, tileCenter, worldToTile, type World } from './world';
+import { fleetState, sailMs, type FleetPhase } from './seachart';
 import { HOME_STRIP, catchMs, catchOutMs, catchPhase, catchPos, inStrips, onMap, scoutOutMs, scoutPhase, scoutPos, scoutRoute, tripMs, tripRoute, tripStrips, type ScoutPhase } from './worldmap';
 
 type KeyValueStore = Pick<Storage, 'getItem' | 'setItem'>;
@@ -173,7 +183,7 @@ const FULL_TOAST_MS = 15000;
 /** Hinweis, wenn ein Gebäude nicht an einem Weg stehen würde */
 export const PATH_RULE = 'Gebäude stehen nur direkt an einem Weg. Lege zuerst einen Weg an.';
 /** Hinweis, wenn ein Gebäude am Wasser stehen muss (Fischerhütte) */
-export const shoreRule = (type: BuildingType): string => `Die ${BUILDINGS[type].name} steht direkt am Wasser. Suche einen Platz am Ufer.`;
+export const shoreRule = (type: BuildingType): string => `${type === 'hafen' ? 'Der' : 'Die'} ${BUILDINGS[type].name} steht direkt am Wasser. Suche einen Platz am Ufer.`;
 /** Hinweis, wenn ein Gebäude an der Bergwand stehen muss (Mine) */
 export const cliffRule = (type: BuildingType): string => `Die ${BUILDINGS[type].name} steht direkt an der Bergwand am oberen Rand deines Dorfes.`;
 /** Hinweis, wenn man ein Gebäude an der Bergwand drehen will */
@@ -204,7 +214,7 @@ function emptyState(): GameState {
     gates: [],
     trees: {},
     rocks: {},
-    stats: { chop: 0, harvest: 0, mine: 0, path: 0, fence: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, fish: 0, wages: 0, horses: 0, riders: 0, horseUps: 0, ranked: 0, iron: 0, coal: 0, forged: 0, hunts: 0, furs: 0, spoils: 0, repelled: 0, raided: 0, robbers: 0, built: {} },
+    stats: { chop: 0, harvest: 0, mine: 0, path: 0, fence: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, fish: 0, wages: 0, horses: 0, riders: 0, horseUps: 0, ranked: 0, iron: 0, coal: 0, forged: 0, hunts: 0, furs: 0, spoils: 0, repelled: 0, raided: 0, robbers: 0, ships: 0, voyages: 0, cities: 0, built: {} },
     map: { opened: false, seen: [], known: [], looted: [], viewed: [], conquered: [], scout: null, catch: null, shy: {}, news: [], spoils: {} },
     battle: null,
     quest: 0,
@@ -214,6 +224,9 @@ function emptyState(): GameState {
     armory: {},
     raid: null,
     raidNext: 0,
+    ships: [],
+    shipyard: [],
+    fleet: null,
   };
 }
 
@@ -287,6 +300,12 @@ export function normalizeState(o: any): GameState | null {
   normalizeRiders(s);
   s.battle = normalizeBattle(o.battle, s.army);
   s.raid = normalizeRaid(o.raid, s.army);
+  // Schiffe gibt es seit Version 0.0.21, und nur mit Hafen
+  const harbor = s.buildings.some((b) => b.type === 'hafen');
+  s.ships = harbor ? normalizeShips(o.ships) : [];
+  s.shipyard = harbor ? normalizeShipyard(o.shipyard) : [];
+  s.fleet = normalizeFleet(o.fleet, s.ships, s.army, s.battle);
+  if (s.battle?.sea && !s.fleet) delete s.battle.sea;
   if (o.v === 1) migrateFromV1(s);
   else shiftQuests(s, o.qv ?? 1);
   // Vor Version 0.0.14 arbeiteten Bewohner ohne Lohn: Wer schon ein Zunfthaus hat, bekommt dessen Kasse
@@ -295,7 +314,7 @@ export function normalizeState(o: any): GameState | null {
   }
   s.qv = QUEST_VERSION;
   // Neue Nummern dürfen keiner vorhandenen gleichen
-  const ids = [...s.buildings.map((b) => b.id), ...s.army.map((a) => a.id), ...s.people.map((p) => p.id), ...s.horses.map((h) => h.id)];
+  const ids = [...s.buildings.map((b) => b.id), ...s.army.map((a) => a.id), ...s.people.map((p) => p.id), ...s.horses.map((h) => h.id), ...s.ships.map((sh) => sh.id)];
   s.nextId = Math.max(isNum(s.nextId) ? s.nextId : 1, ...ids.map((id) => id + 1));
   return s;
 }
@@ -413,7 +432,43 @@ function normalizeBattle(o: any, army: SoldierData[]): BattleData | null {
     .map((t: TroopData) => ({ soldier: t.soldier, kind: troopKind(t.kind), rank: t.rank, ...(isNum(t.horse) ? { horse: t.horse } : {}), ...(t.weapon ? { weapon: true } : {}), x: t.x, z: t.z }));
   if (!troops.length) return null;
   const fallen = Array.isArray(o.fallen) ? o.fallen.filter((id: unknown) => troops.some((t) => t.soldier === id)) : [];
-  return { place: o.place, seed: o.seed, start: o.start, dur: Math.max(0, o.dur), troops, won: !!o.won, fallen, slain: isNum(o.slain) ? o.slain : 0 };
+  return { place: o.place, seed: o.seed, start: o.start, dur: Math.max(0, o.dur), troops, won: !!o.won, fallen, slain: isNum(o.slain) ? o.slain : 0, ...(o.sea ? { sea: true as const } : {}) };
+}
+
+const isShipKind = (k: unknown): k is ShipKind => typeof k === 'string' && k in SHIPS;
+
+/** Schiffe aus einem geladenen Spielstand */
+function normalizeShips(o: unknown): ShipData[] {
+  const out: ShipData[] = [];
+  if (!Array.isArray(o)) return out;
+  for (const sh of o) {
+    if (!sh || !isNum(sh.id) || !isShipKind(sh.kind) || out.some((q) => q.id === sh.id)) continue;
+    const kind: ShipKind = sh.kind;
+    out.push({ id: sh.id, kind, name: typeof sh.name === 'string' && sh.name ? sh.name : SHIPS[kind].name });
+  }
+  return out;
+}
+
+/** Bestellte Schiffe aus einem geladenen Spielstand */
+function normalizeShipyard(o: unknown): ShipOrder[] {
+  if (!Array.isArray(o)) return [];
+  return o
+    .filter((q) => q && isShipKind(q.kind))
+    .map((q) => ({ kind: q.kind as ShipKind, work: isNum(q.work) ? Math.max(0, Math.min(SHIPS[q.kind as ShipKind].steps - 1, Math.floor(q.work))) : 0 }));
+}
+
+/** Die Flotte auf See aus einem geladenen Spielstand, oder null */
+function normalizeFleet(o: any, ships: ShipData[], army: SoldierData[], battle: BattleData | null): FleetData | null {
+  if (!o || typeof o !== 'object' || typeof o.place !== 'string' || !isSeaPlace(placeById(o.place))) return null;
+  if (!isNum(o.depart) || !isNum(o.sail) || !Array.isArray(o.ships) || !Array.isArray(o.soldiers)) return null;
+  const own = o.ships.filter((id: unknown) => ships.some((sh) => sh.id === id));
+  if (!own.length) return null;
+  const soldiers = o.soldiers.filter((id: unknown) => army.some((a) => a.id === id));
+  const f: FleetData = { place: o.place, ships: own, soldiers, depart: o.depart, sail: Math.max(0, o.sail) };
+  if (isNum(o.back)) f.back = o.back;
+  // Ohne laufenden Kampf steht die Heimkehr fest: gleich nach der Ankunft wieder zurück
+  else if (battle?.place !== o.place) f.back = o.depart + 2 * f.sail;
+  return f;
 }
 
 /** Laufender Überfall aus einem geladenen Spielstand, oder null */
@@ -578,6 +633,8 @@ export class Game {
   /** Letzter Aufruf von update (für Überfälle: Lange Pausen gelten wie neu geöffnet) */
   private lastTick = 0;
   private slowAcc = 0;
+  /** Für welche Fahrt die Ankunft schon gemeldet ist (Ort und Abfahrt) */
+  private landed = '';
   private saveAcc = 0;
   private eatAcc = 0;
   private wasHungry = false;
@@ -928,6 +985,10 @@ export class Game {
     if (b.type === 'spaeherturm' && this.state.map.scout?.who !== undefined) {
       return { short: 'Kundschafter unterwegs', long: 'Dein Kundschafter ist auf der Weltkarte unterwegs. Warte, bis er zurück ist.' };
     }
+    if (b.type === 'hafen' && this.state.fleet) return { short: 'Flotte auf See', long: 'Deine Flotte ist auf See. Warte, bis sie zurück im Hafen ist.' };
+    if (b.type === 'hafen' && (this.state.ships.length || this.state.shipyard.length)) {
+      return { short: 'Schiffe liegen hier', long: 'Im Hafen liegen Schiffe oder sind welche bestellt. Ohne Hafen hätten sie keinen Liegeplatz.' };
+    }
     return null;
   }
   buildProgress(b: BuildingData, now = this.now()): number {
@@ -1018,9 +1079,17 @@ export class Game {
     for (const sol of this.state.army) if (!kind || sol.kind === kind) counts[Math.min(sol.rank, counts.length - 1)]++;
     return counts;
   }
-  /** Ist dieser Soldat gerade im Kampf? */
+  /** Ist dieser Soldat gerade im Kampf (oder mit der Flotte auf See)? */
   inBattle(soldier: number): boolean {
-    return !!this.state.battle?.troops.some((t) => t.soldier === soldier);
+    return !!this.state.battle?.troops.some((t) => t.soldier === soldier) || this.atSea(soldier);
+  }
+  /** Ist dieser Soldat mit der Flotte unterwegs (hin, dort oder auf der Heimfahrt)? */
+  atSea(soldier: number): boolean {
+    return !!this.state.fleet?.soldiers.includes(soldier);
+  }
+  /** Wo ein Soldat gerade ist, der nicht im Dorf ist: „auf See“, solange die Flotte segelt, sonst „im Kampf“ */
+  awayWord(soldier: number): string {
+    return this.atSea(soldier) && this.fleetPhase() !== 'there' ? 'auf See' : 'im Kampf';
   }
   /** Verteidigt dieser Soldat gerade das Dorf gegen Räuber? */
   inRaid(soldier: number): boolean {
@@ -1122,6 +1191,7 @@ export class Game {
       const er = sol.f ? 'sie' : 'ihn';
       return { short: `Noch ${left} ${left === 1 ? 'Übung' : 'Übungen'}`, long: `${name} braucht noch ${left} ${left === 1 ? 'Übung' : 'Übungen'} auf dem Übungsplatz. Dann kannst du ${er} befördern.` };
     }
+    if (this.atSea(sol.id)) return { short: 'Auf See', long: `${name} ist mit der Flotte unterwegs.` };
     if (this.inBattle(sol.id)) return { short: 'Im Kampf', long: `${name} ist gerade im Kampf.` };
     if (this.inRaid(sol.id)) return { short: 'Verteidigt', long: `${name} verteidigt gerade das Dorf gegen Räuber.` };
     return this.goldBlocker(promoteGold('troop', sol.rank + 1));
@@ -1410,6 +1480,7 @@ export class Game {
     else if (t?.type === 'groom') doing = there ? 'striegelt die Pferde' : 'geht zum Stall';
     else if (t?.type === 'dig') doing = there ? 'arbeitet im Stollen' : 'geht zur Mine';
     else if (t?.type === 'forge') doing = there ? 'schmiedet eine Waffe' : 'geht zur Schmiede';
+    else if (t?.type === 'shipwork') doing = there ? `baut ${SHIPS[this.state.shipyard[0]?.kind ?? 'knarr'].a}` : 'geht zum Hafen';
     else if (v.mount !== undefined) doing = 'bringt das Pferd in den Stall';
     else if (t?.type === 'harvest') {
       const bakery = site(t.building)?.type === 'baeckerei';
@@ -1420,6 +1491,7 @@ export class Game {
     else if (k && now < (v.restUntil ?? 0)) doing = 'macht eine Pause';
     else if (k === 'kundschafter') doing = 'wartet auf die nächste Reise';
     else if (k === 'schmied' && !this.state.forge.length) doing = 'wartet auf eine Bestellung';
+    else if (k === 'schiffsbauer' && !this.state.shipyard.length) doing = 'wartet auf eine Bestellung';
     else if (k === 'bergmann' && !this.nextOre()) doing = 'wartet: Das Lager ist voll';
     else if (k === 'jaeger' && this.isFull('food') && this.isFull('furs') && !this.marketLevel()) doing = 'wartet: Das Lager ist voll';
     else if (k) doing = 'sucht Arbeit';
@@ -1694,7 +1766,9 @@ export class Game {
                 ? MINE.digMs
                 : task.type === 'forge'
                   ? FORGE.forgeMs
-                  : TIMING.harvestMs;
+                  : task.type === 'shipwork'
+                    ? SHIPYARD.workMs
+                    : TIMING.harvestMs;
     const skill = v?.job ? (JOB_RANKS[v.jobRank ?? 0]?.work ?? 1) : 1;
     return base * skill * this.bonus('brunnen', EFFECTS.wellWork) * this.toolFactor() * (this.isHungry() ? FOOD.hungerWork : 1);
   }
@@ -1747,6 +1821,7 @@ export class Game {
   }
   /** Entdeckter Ort? Eichenau kennt man immer. */
   isKnown(id: string): boolean {
+    if (isSeaPlace(placeById(id))) return this.seaUnlocked();
     return id === HOME_PLACE.id || this.state.map.known.includes(id);
   }
   isLooted(id: string): boolean {
@@ -1779,6 +1854,13 @@ export class Game {
     const p = placeById(id);
     if (!this.canViewSite(id) || !isTarget(p)) return { short: 'Nicht möglich', long: 'Diesen Ort kannst du nicht angreifen.' };
     if (this.isConquered(id)) return { short: 'Besiegt', long: `${p.name} hast du schon besiegt. Dort wehrt sich niemand mehr.` };
+    const f = this.state.fleet;
+    if (f) {
+      const where = placeById(f.place)?.name ?? 'einer fernen Stadt';
+      const phase = this.fleetPhase();
+      if (phase === 'out') return { short: 'Flotte auf See', long: `Deine Flotte segelt gerade nach ${where}. Warte, bis sie zurück ist.` };
+      if (phase === 'back') return { short: 'Flotte auf See', long: `Deine Flotte ist auf der Heimfahrt von ${where}. Warte, bis sie zurück ist.` };
+    }
     const b = this.state.battle;
     if (b) {
       const where = placeById(b.place)?.name ?? 'einen Ort';
@@ -1791,6 +1873,11 @@ export class Game {
         : { short: 'Überfall', long: 'Räuber sind im Dorf: Deine Soldaten verteidigen es gerade.' };
     }
     if (!this.state.army.length) return { short: 'Keine Soldaten', long: 'Du hast noch keine Soldaten. Bilde in der Kaserne welche aus.' };
+    if (isSeaPlace(p)) {
+      if (!this.harbor()?.done) return { short: 'Braucht Hafen', long: 'Zu fernen Städten kommst du nur mit Schiffen. Baue zuerst einen Hafen.' };
+      if (!this.shipsHome().length) return { short: 'Kein Schiff', long: 'Im Hafen liegt noch kein Schiff. Tippe auf den Hafen und bestelle eine Knarr.' };
+      return this.resourceBlocker({ food: SEA.food });
+    }
     return null;
   }
   /** Alle erkundeten Gebiete, auch das, was der Kundschafter gerade sieht */
@@ -1991,21 +2078,47 @@ export class Game {
       const weapon = sol.weapon ? { weapon: true } : {};
       troops.push({ soldier: sol.id, kind: sol.kind, rank: sol.rank, ...horse, ...weapon, x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 });
     }
+    const now = this.now();
+    // Übers Meer: Schiffe mit genug Plätzen und Proviant für alle an Bord
+    let fleet: FleetData | null = null;
+    if (isSeaPlace(placeById(id))) {
+      const need = troops.reduce((n, t) => n + SHIPYARD.seats[t.kind], 0);
+      const ships = this.pickShips(need);
+      if (!ships) return this.toast(`Auf deinen Schiffen ist Platz für ${this.seatsHome()} Soldaten, du hast ${need} Plätze verplant. Nimm Truppen zurück.`);
+      const food: Cost = { food: troops.length * SEA.food };
+      const lack = this.resourceBlocker(food);
+      if (lack) return this.toast(`Proviant für die Fahrt: ${lack.long}`);
+      this.pay(food);
+      fleet = { place: id, ships: ships.map((sh) => sh.id), soldiers: troops.map((t) => t.soldier), depart: now, sail: sailMs(id, ships.map((sh) => sh.kind)) };
+    }
     const seed = Math.floor(this.random() * 2 ** 31);
     const result = new BattleSim(layout, troops, seed).run();
     const battle: BattleData = {
       place: id,
       seed,
-      start: this.now(),
+      // Mit Schiffen beginnt der Kampf erst bei der Ankunft
+      start: now + (fleet?.sail ?? 0),
       dur: Math.round(result.seconds * 1000) + BATTLE.epilogueMs,
       troops,
       won: result.won,
       fallen: result.fallen,
       slain: result.slain,
+      ...(fleet ? { sea: true as const } : {}),
     };
     this.state.battle = battle;
-    // Die Soldaten ziehen aus dem Dorf
-    for (const t of troops) this.marchOut(t.soldier);
+    this.state.fleet = fleet;
+    // Die Soldaten ziehen aus dem Dorf oder gehen im Hafen an Bord
+    for (const t of troops) {
+      if (fleet) this.board(t.soldier);
+      else this.marchOut(t.soldier);
+    }
+    if (fleet) {
+      this.state.stats.voyages++;
+      this.landed = '';
+      const n = fleet.ships.length;
+      this.toast(`${n === 1 ? 'Dein Schiff legt' : `Deine ${n} Schiffe legen`} ab. In ${formatDuration(fleet.sail / 1000)} ${n === 1 ? 'ist es' : 'sind sie'} in ${placeById(id)?.name ?? 'der Stadt'}.`);
+      this.emit({ type: 'fleetChanged', phase: 'out' });
+    }
     this.emit({ type: 'battleStarted', battle });
     this.save();
     return true;
@@ -2018,7 +2131,8 @@ export class Game {
    */
   finishBattle(): boolean {
     const b = this.state.battle;
-    if (!b) return false;
+    // Solange die Schiffe noch segeln, hat der Kampf nicht begonnen
+    if (!b || this.now() < b.start) return false;
     this.state.battle = null;
     const p = placeById(b.place);
     let riderless = 0;
@@ -2038,9 +2152,16 @@ export class Game {
       this.state.stats.fallen++;
     }
     const k = this.barracks();
-    for (const t of b.troops) {
-      const sol = this.state.army.find((a) => a.id === t.soldier);
-      if (sol && k) this.homecoming(sol, k);
+    // Mit Schiffen segeln die Überlebenden heim; sonst kehren sie gleich ins Dorf zurück
+    const fleet = b.sea && this.state.fleet?.place === b.place ? this.state.fleet : null;
+    if (fleet) {
+      fleet.soldiers = fleet.soldiers.filter((id) => this.state.army.some((a) => a.id === id));
+      fleet.back = Math.min(this.now(), b.start + b.dur) + fleet.sail;
+    } else {
+      for (const t of b.troops) {
+        const sol = this.state.army.find((a) => a.id === t.soldier);
+        if (sol && k) this.homecoming(sol, k);
+      }
     }
     const loot: Cost = {};
     let xp = 0;
@@ -2054,6 +2175,7 @@ export class Game {
       if (!this.isConquered(p.id)) this.state.map.conquered.push(p.id);
       this.state.stats.wins++;
       if (p.kind === 'volk') this.state.stats.jarls++;
+      if (p.kind === 'stadt') this.state.stats.cities++;
     } else this.state.stats.losses++;
     // Erfahrung für den Sieg (ein Dorf bringt mehr) und für jeden besiegten Verteidiger
     if (isTarget(p)) xp = battleXp(p, b.won, b.slain).total;
@@ -2064,10 +2186,13 @@ export class Game {
     if (b.won) {
       const list = listText((Object.keys(loot) as ResKey[]).map((key) => `${loot[key]} ${RES_NAMES[key]}`));
       const spoils = list ? ` Die Beute (${list}) liegt dort bereit: Tippe sie an, um sie einzusammeln.` : '';
-      this.toast(`Sieg bei ${p?.name ?? 'dem Ort'}! +${xp} EP.${spoils}${dead || ' Alle Soldaten sind heil zurück.'}`);
+      const home = fleet ? `${dead || ' Alle Soldaten haben überlebt.'} Die Flotte segelt heim.` : dead || ' Alle Soldaten sind heil zurück.';
+      this.toast(`Sieg bei ${p?.name ?? 'dem Ort'}! +${xp} EP.${spoils}${home}`);
     } else {
       const some = xp ? ` Für die besiegten Verteidiger gibt es trotzdem +${xp} EP.` : '';
-      this.toast(`Niederlage bei ${p?.name ?? 'dem Ort'}.${n === b.troops.length ? ` Keiner deiner Soldaten hat überlebt.${horses}` : `${dead} Die anderen kehren heim.`}${some}`);
+      const back = fleet ? ' Die anderen segeln heim.' : ' Die anderen kehren heim.';
+      const none = fleet ? ' Keiner deiner Soldaten hat überlebt. Die Schiffe segeln leer heim.' : ' Keiner deiner Soldaten hat überlebt.';
+      this.toast(`Niederlage bei ${p?.name ?? 'dem Ort'}.${n === b.troops.length ? `${none}${horses}` : `${dead}${back}`}${some}`);
     }
     this.emit({ type: 'battleEnded', battle: b, loot, xp });
     // Die Erfahrung steigt über der Kaserne auf, wohin die Truppen heimkehren
@@ -2418,6 +2543,248 @@ export class Game {
     if (!sol.weapon) return;
     delete sol.weapon;
     this.state.armory[sol.kind] = this.armoryCount(sol.kind) + 1;
+  }
+
+  /* ---------------- Hafen, Schiffe und Seefahrt (seit Version 0.0.21) ---------------- */
+
+  /** Der Hafen, wenn es einen gibt (auch im Bau) */
+  harbor(): BuildingData | undefined {
+    return this.state.buildings.find((b) => b.type === 'hafen');
+  }
+  /** Mit fertigem Hafen erzählen Händler von fernen Städten: Die Seekarte öffnet sich */
+  seaUnlocked(): boolean {
+    return !!this.harbor()?.done;
+  }
+  /** Liegeplätze im fertigen Hafen */
+  berths(): number {
+    const h = this.harbor();
+    return h?.done ? atLevel(SHIPYARD.berths, h.level) : 0;
+  }
+  /** Schiffe, die im Hafen liegen (ohne die Flotte auf See) */
+  shipsHome(): ShipData[] {
+    const out = this.state.fleet?.ships ?? [];
+    return this.state.ships.filter((sh) => !out.includes(sh.id));
+  }
+  /** Plätze an Bord aller Schiffe im Hafen */
+  seatsHome(): number {
+    return this.shipsHome().reduce((n, sh) => n + SHIPS[sh.kind].seats, 0);
+  }
+  /** Plätze für einen Angriff: an Land unbegrenzt, übers Meer so viele, wie die Schiffe im Hafen haben */
+  attackSeats(id: string): number {
+    return isSeaPlace(placeById(id)) ? this.seatsHome() : Infinity;
+  }
+  /** Dauer einer Fahrt zu einer fernen Stadt mit den Schiffen, die für so viele Plätze ablegen würden */
+  voyageMs(id: string, need = 1): number {
+    const ships = this.pickShips(Math.max(1, need)) ?? this.shipsHome();
+    return sailMs(id, ships.map((sh) => sh.kind));
+  }
+  /**
+   * Schiffe für so viele Plätze: möglichst wenige, die großen zuerst; überflüssige bleiben im Hafen.
+   * null, wenn alle Schiffe im Hafen zusammen nicht reichen.
+   */
+  pickShips(need: number): ShipData[] | null {
+    // Im Hafen liegen nur wenige Schiffe (höchstens so viele wie Liegeplätze): alle Auswahlen durchprobieren
+    const home = [...this.shipsHome()].sort((a, c) => a.id - c.id).slice(0, 12);
+    let best: { ships: ShipData[]; seats: number } | null = null;
+    for (let mask = 1; mask < 1 << home.length; mask++) {
+      const ships = home.filter((_, i) => mask & (1 << i));
+      const seats = ships.reduce((n, sh) => n + SHIPS[sh.kind].seats, 0);
+      if (seats < need) continue;
+      // Möglichst wenige Schiffe, dann möglichst wenig leere Plätze
+      if (!best || ships.length < best.ships.length || (ships.length === best.ships.length && seats < best.seats)) best = { ships, seats };
+    }
+    return best ? best.ships.sort((a, c) => SHIPS[c.kind].seats - SHIPS[a.kind].seats || a.id - c.id) : null;
+  }
+  /** Wo die Flotte gerade ist, oder null, wenn sie im Hafen liegt */
+  fleetInfo(now = this.now()): { phase: FleetPhase; x: number; z: number; dir: number; leg: number } | null {
+    const f = this.state.fleet;
+    return f ? fleetState(f, this.state.battle, now) : null;
+  }
+  fleetPhase(now = this.now()): FleetPhase {
+    return this.fleetInfo(now)?.phase ?? 'home';
+  }
+  /** Millisekunden, bis die Flotte an der Stadt ankommt (unterwegs) oder wieder zu Hause ist (Heimfahrt) */
+  fleetRemainingMs(now = this.now()): number {
+    const f = this.state.fleet;
+    if (!f) return 0;
+    if (now < f.depart + f.sail) return f.depart + f.sail - now;
+    return f.back !== undefined ? Math.max(0, f.back - now) : 0;
+  }
+  /** Das Schiff, an dem gerade gebaut wird, und wie weit es ist (0 … 1), oder null */
+  shipProgress(now = this.now()): { kind: ShipKind; value: number } | null {
+    const o = this.state.shipyard[0];
+    if (!o) return null;
+    // Arbeitsgänge, die gerade laufen, zählen anteilig mit
+    const running = this.villagers.filter((v) => v.task?.type === 'shipwork' && !v.route.length).reduce((n, v) => n + this.workProgress(v, now), 0);
+    return { kind: o.kind, value: Math.min(1, (o.work + running) / SHIPS[o.kind].steps) };
+  }
+  /** Warum gerade kein Schiff dieser Art bestellt werden kann, oder null */
+  shipOrderBlocker(k: ShipKind): Blocker | null {
+    const h = this.harbor();
+    if (!h) return { short: 'Braucht Hafen', long: 'Baue zuerst einen Hafen am Fluss.' };
+    if (!h.done) return { short: 'Hafen wird gebaut', long: 'Dein Hafen wird noch gebaut.' };
+    const def = SHIPS[k];
+    if (h.level < def.minLevel) return { short: `Ab Hafen Stufe ${def.minLevel}`, long: `${def.plural} baut dein Schiffsbauer erst ab Hafen Stufe ${def.minLevel}. Werte deinen Hafen auf.` };
+    if (this.state.ships.length + this.state.shipyard.length >= this.berths()) {
+      const more = h.level < SHIPYARD.berths.length ? ' Werte den Hafen auf, dann gibt es mehr.' : '';
+      return { short: 'Kein Liegeplatz', long: `Alle ${this.berths()} Liegeplätze im Hafen sind belegt.${more}` };
+    }
+    return this.resourceBlocker(def.cost);
+  }
+  /** Lässt sich die letzte Bestellung zurücknehmen (niemand hat daran gearbeitet)? */
+  canCancelShip(): boolean {
+    const yard = this.state.shipyard;
+    const last = yard[yard.length - 1];
+    if (!last || last.work > 0) return false;
+    return yard.length > 1 || !this.villagers.some((v) => v.task?.type === 'shipwork');
+  }
+
+  /** Hafen: Ein Schiff bestellen. Es wird gleich bezahlt, der Schiffsbauer baut es Arbeitsgang für Arbeitsgang. */
+  orderShip(k: ShipKind): boolean {
+    const blocker = this.shipOrderBlocker(k);
+    if (blocker) return this.toast(blocker.long);
+    this.pay(SHIPS[k].cost);
+    this.state.shipyard.push({ kind: k, work: 0 });
+    const builders = this.villagers.some((v) => v.job === 'schiffsbauer');
+    this.toast(`${SHIPS[k].name} bestellt.${builders ? '' : ' Mache im Zunfthaus einen Helfer zum Schiffsbauer, sonst baut niemand daran.'}`);
+    this.emit({ type: 'shipsChanged' });
+    this.save();
+    return true;
+  }
+
+  /** Die letzte Bestellung zurücknehmen, an der noch niemand gebaut hat; alles kommt zurück */
+  cancelShip(): boolean {
+    if (!this.canCancelShip()) return this.toast('Es ist kein Schiff bestellt, an dem noch niemand baut.');
+    const k = (this.state.shipyard.pop() as ShipOrder).kind;
+    const cost = SHIPS[k].cost;
+    for (const key of Object.keys(cost) as ResKey[]) this.state.res[key] = Math.min(this.capacity(key), this.state.res[key] + (cost[key] ?? 0));
+    this.toast(`${SHIPS[k].name} abbestellt. Du bekommst ${costText(cost)} zurück.`);
+    this.emit({ type: 'shipsChanged' });
+    this.save();
+    return true;
+  }
+
+  /** Ein Arbeitsgang am Schiff ist fertig; nach dem letzten liegt das Schiff im Hafen */
+  private shipWorkDone(harbor: BuildingData): void {
+    const o = this.state.shipyard[0];
+    const at = this.labelAnchor(harbor);
+    o.work++;
+    if (o.work < SHIPS[o.kind].steps) {
+      this.gainXP(SHIPYARD.xpWork, at, 380);
+      this.emit({ type: 'shipsChanged' });
+      return;
+    }
+    this.state.shipyard.shift();
+    const ship: ShipData = { id: this.state.nextId++, kind: o.kind, name: this.shipName() };
+    this.state.ships.push(ship);
+    this.state.stats.ships++;
+    this.emit({ type: 'float', text: `+1 ${SHIPS[o.kind].name}`, at });
+    this.gainXP(SHIPYARD.xpShip, at, 380);
+    this.toast(`${SHIPS[o.kind].the} „${ship.name}“ ist fertig und liegt im Hafen. Platz für ${SHIPS[o.kind].seats} Soldaten.`);
+    this.emit({ type: 'shipsChanged' });
+  }
+
+  /** Name für ein neues Schiff: der erste freie aus der Liste, sonst mit Nummer */
+  private shipName(): string {
+    const used = new Set(this.state.ships.map((sh) => sh.name));
+    const free = SHIP_NAMES.find((n) => !used.has(n));
+    if (free) return free;
+    for (let i = 2; ; i++) {
+      const n = `${SHIP_NAMES[0]} ${i}`;
+      if (!used.has(n)) return n;
+    }
+  }
+
+  /** Seite des Hafens, an der das meiste Wasser liegt: Richtung (dx, dz) vom Hafen weg */
+  waterSide(b: BuildingData): { dx: number; dz: number } {
+    const { w, h } = this.dims(b);
+    const water = (x: number, z: number) => this.inBounds(x, z) && this.world.tiles[x][z].water;
+    const count = (cells: [number, number][]) => cells.filter(([x, z]) => water(x, z)).length;
+    const across = (n: number, f: (i: number) => [number, number]) => Array.from({ length: n }, (_, i) => f(i));
+    const sides = [
+      { dx: -1, dz: 0, n: count(across(h, (j) => [b.x - 1, b.z + j])) },
+      { dx: 1, dz: 0, n: count(across(h, (j) => [b.x + w, b.z + j])) },
+      { dx: 0, dz: -1, n: count(across(w, (i) => [b.x + i, b.z - 1])) },
+      { dx: 0, dz: 1, n: count(across(w, (i) => [b.x + i, b.z + h])) },
+    ];
+    const best = sides.reduce((a, c) => (c.n > a.n ? c : a));
+    return { dx: best.dx, dz: best.dz };
+  }
+  /** Die Helling: Mitte der Hafenkante zum Wasser, dort liegt das Schiff im Bau */
+  slipway(b: BuildingData): Vec2 {
+    const { w, h } = this.dims(b);
+    const c = this.centerOf(b);
+    const s = this.waterSide(b);
+    return { x: c.x + (s.dx * w) / 2, z: c.z + (s.dz * h) / 2 };
+  }
+  /** Grenzt dieses Feld direkt an Wasser? */
+  private waterNear(x: number, z: number): boolean {
+    const t = this.world.tiles;
+    return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => this.inBounds(x + dx, z + dz) && t[x + dx][z + dz].water);
+  }
+  /** Felder am Hafen, von denen man an Bord geht: am Wasser, sonst irgendwo rundherum */
+  private quayCells(b: BuildingData): Cell[] {
+    const d = this.dims(b);
+    const ring = this.ring(b.x, b.z, d.w, d.h);
+    const shore = ring.filter((c) => this.waterNear(c.x, c.z));
+    return shore.length ? shore : ring;
+  }
+
+  /** Ein Soldat geht im Hafen an Bord: Er läuft zum Kai und verschwindet dort */
+  private board(id: number): void {
+    const harbor = this.harbor();
+    const v = this.soldiers.find((w) => w.soldier === id);
+    if (!v) return;
+    if (!harbor) return this.marchOut(id);
+    this.soldiers.splice(this.soldiers.indexOf(v), 1);
+    if (v.task) this.release(v.task);
+    v.task = null;
+    v.face = null;
+    v.inside = false;
+    v.entering = false;
+    v.leaving = true;
+    const r = findPath(this.gridOf(v), this.cellOf(v.pos), this.quayCells(harbor));
+    if (!r) {
+      this.emit({ type: 'villagerRemoved', id: v.id });
+      return;
+    }
+    const last = r.cells[r.cells.length - 1];
+    v.route = [...(r.cells.length > 1 ? this.routeFrom(r.cells, tileCenter(last.x, last.z, this.size)) : []), this.slipway(harbor)];
+    v.idleUntil = Infinity;
+    this.leavers.push(v);
+  }
+
+  /** Einmal pro Bild: Ankunft der Flotte melden und sie heimkehren lassen */
+  private updateFleet(now: number): void {
+    const f = this.state.fleet;
+    if (!f) return;
+    const key = `${f.place}@${f.depart}`;
+    if (now >= f.depart + f.sail && this.landed !== key) {
+      this.landed = key;
+      const where = placeById(f.place)?.name ?? 'der Stadt';
+      if (this.state.battle?.place === f.place && now < this.state.battle.start + this.state.battle.dur) {
+        this.toast(`Deine Flotte ist in ${where} gelandet. Der Kampf beginnt!`);
+      }
+      this.emit({ type: 'fleetChanged', phase: 'landed' });
+    }
+    if (f.back !== undefined && now >= f.back) this.fleetHome();
+  }
+
+  /** Die Flotte ist zurück: Die Schiffe liegen wieder im Hafen, die Soldaten gehen zur Kaserne */
+  private fleetHome(): void {
+    const f = this.state.fleet;
+    if (!f) return;
+    this.state.fleet = null;
+    const k = this.barracks();
+    const harbor = this.harbor();
+    for (const id of f.soldiers) {
+      const sol = this.state.army.find((a) => a.id === id);
+      if (sol && k) this.homecoming(sol, k, harbor ? this.slipway(harbor) : undefined);
+    }
+    const n = f.soldiers.length;
+    this.toast(`Deine Flotte ist zurück im Hafen${n ? ` mit ${n === 1 ? 'einem Soldaten' : `${n} Soldaten`}` : ''}.`);
+    this.emit({ type: 'fleetChanged', phase: 'home' });
+    this.save();
   }
 
   /**
@@ -2969,6 +3336,7 @@ export class Game {
       if (b.training && b.done && now >= b.training.start + this.trainMs(b)) this.finishTraining(b);
     }
     if (this.state.battle && now >= this.state.battle.start + this.state.battle.dur) this.finishBattle();
+    this.updateFleet(now);
     this.updateRaid(now);
     this.eat(dt);
     this.migrate(dt);
@@ -3354,6 +3722,12 @@ export class Game {
       return;
     }
     if (now < s.raidNext) return;
+    // Ist die Flotte auf See, warten die Räuber, bis sie wieder im Hafen ist
+    if (s.fleet) {
+      const f = s.fleet;
+      s.raidNext = (f.back ?? (s.battle ? s.battle.start + s.battle.dur : now) + f.sail) + RAID.afterBattleMs;
+      return;
+    }
     // Während eines Kampfes um einen fremden Ort warten die Räuber, bis die Soldaten zurück sind
     if (s.battle) {
       s.raidNext = s.battle.start + s.battle.dur + RAID.afterBattleMs;
@@ -3771,6 +4145,10 @@ export class Game {
       // Jeder Schmied schmiedet eine eigene bestellte Waffe
       if (!work.done || this.state.forge.length <= this.forgingCount()) return null;
       tasks = [{ type: 'forge', building: work.id }];
+    } else if (k === 'schiffsbauer') {
+      // Alle Schiffsbauer arbeiten zusammen am ersten bestellten Schiff
+      if (!work.done || !this.state.shipyard.length) return null;
+      tasks = [{ type: 'shipwork', building: work.id }];
     } else {
       if (this.isFull('food') && !this.marketLevel()) return null;
       const now = this.now();
@@ -3858,14 +4236,20 @@ export class Game {
     else this.emit({ type: 'villagerRemoved', id: v.id });
   }
 
-  /** Ein Soldat kommt aus dem Kampf zurück: vom Kartenrand zur Kaserne */
-  private homecoming(sol: SoldierData, barracks: BuildingData): void {
+  /** Ein Soldat kommt aus dem Kampf zurück: vom Kartenrand (oder vom Hafen, from) zur Kaserne */
+  private homecoming(sol: SoldierData, barracks: BuildingData, from?: Vec2): void {
     // Ist er noch auf dem Weg hinaus (Kampf übersprungen), kehrt er gleich um
     const out = this.leavers.findIndex((w) => w.soldier === sol.id);
     if (out >= 0) this.emit({ type: 'villagerRemoved', id: this.leavers.splice(out, 1)[0].id });
     this.spawnSoldier(sol, barracks, true);
     const v = this.soldiers[this.soldiers.length - 1];
     const home = this.homeCell(v);
+    if (from && home) {
+      v.pos = { ...from };
+      this.goHome(v, this.now());
+      this.emit({ type: 'villagerAdded', villager: v });
+      return;
+    }
     const r = home ? findPath(this.gridOf(v), home, this.edgeCells()) : null;
     if (home && r) {
       v.pos = this.beyondEdge(r.cells[r.cells.length - 1]);
@@ -4017,6 +4401,13 @@ export class Game {
       const d = this.dims(b);
       const doors = Array.from({ length: d.w }, (_, i) => this.doorCell(b, i)).filter((c): c is Cell => !!c);
       return { goals: doors.length ? doors : this.ring(b.x, b.z, d.w, d.h), face: this.centerOf(b) };
+    }
+    if (task.type === 'shipwork') {
+      // An der Helling am Wasser, Blick auf das Schiff
+      const slip = this.slipway(b);
+      const d = this.dims(b);
+      const shore = this.ring(b.x, b.z, d.w, d.h).filter((c) => this.waterNear(c.x, c.z));
+      return { goals: shore.length ? shore : this.ring(b.x, b.z, d.w, d.h), face: slip };
     }
     if (task.type === 'groom' || task.type === 'haul') {
       // Vor dem Stall an der Koppel, Blick auf die Pferde; der Jäger lädt vor seiner Hütte ab
@@ -4628,6 +5019,10 @@ export class Game {
       const b = this.getBuilding(task.building);
       if (!b || b.type !== 'schmiede' || !b.done || !this.state.forge.length) return false;
       this.finishWeapon(this.state.forge.shift() as TroopKind, b);
+    } else if (task.type === 'shipwork') {
+      const b = this.getBuilding(task.building);
+      if (!b || b.type !== 'hafen' || !b.done || !this.state.shipyard.length) return false;
+      this.shipWorkDone(b);
     } else if (task.type === 'groom') {
       // Pflegen bringt keine Rohstoffe, nur Erfahrung; ohne Stall oder Pferde gibt es nichts zu tun
       const b = this.getBuilding(task.building);

@@ -90,7 +90,7 @@ const barBack = new MeshBasicMaterial({ color: '#1A120B', transparent: true, opa
 const barOwn = new MeshBasicMaterial({ color: '#5BC236', transparent: true, depthTest: false });
 const barFoe = new MeshBasicMaterial({ color: '#D9452B', transparent: true, depthTest: false });
 /** Höhe des Balkens über den Füßen */
-export const BAR_Y: Partial<Record<string, number>> = { jarl: 1.02, baer: 0.95, wolf: 0.62, hauptmann: 0.86, reiter: 1.0 };
+export const BAR_Y: Partial<Record<string, number>> = { jarl: 1.02, herr: 1.06, baer: 0.95, wolf: 0.62, hauptmann: 0.86, reiter: 1.0 };
 
 export interface Bar {
   root: Group;
@@ -392,7 +392,7 @@ export class SiteView {
       group.add(fig.root);
       const e = { u, fig, phase: i * 1.37, y };
       units.push(e);
-      if (u.kind === 'jarl' || u.kind === 'hauptmann') leader = e;
+      if (u.kind === 'jarl' || u.kind === 'hauptmann' || u.kind === 'herr') leader = e;
     });
     return { layout: L, group, anim, units, pickables, leader, loot, walls, towers, ground: groundTex, overlay: null, conquered, smoke: [] };
   }
@@ -420,7 +420,7 @@ export class SiteView {
       fig.root.add(hit);
       tag(fig.root, { kind: 'unit', unit: u.kind, fallen: true });
       group.add(fig.root);
-      if (u.kind === 'jarl' || u.kind === 'hauptmann') flagAt = { x: u.x + 0.7, z: u.z + 0.5 };
+      if (u.kind === 'jarl' || u.kind === 'hauptmann' || u.kind === 'herr') flagAt = { x: u.x + 0.7, z: u.z + 0.5 };
     }
     // Ohne Anführer (Tiere): mitten im Ort
     if (!flagAt) flagAt = { x: (L.core.x0 + L.core.x1 + 1) / 2 + 0.6, z: (L.core.z0 + L.core.z1 + 1) / 2 + 0.6 };

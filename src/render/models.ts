@@ -313,6 +313,8 @@ export interface ModelInfo {
   /** Katapult: Wurfarm (dreht sich an der Achse um x) und der Stein im Löffel */
   throwArm?: Group;
   stone?: Object3D;
+  /** Hafen: Platz auf der Helling für das Schiff im Bau (vorne = +z, zum Wasser) */
+  slip?: Group;
 }
 
 /** Katapult: Wurfarm in Ruhe (nach hinten gelegt) und nach dem Wurf (an den Anschlag) */
@@ -476,6 +478,7 @@ export const JOB_COLORS = {
   schmied: '#7A3B2C',
   // Jäger am Ende, damit die Fahnen am Zunfthaus (die ersten fünf Farben) bleiben, wie sie waren
   jaeger: '#5C6B3C',
+  schiffsbauer: '#2E5A7A',
 } as const;
 
 /** Schmales Tuch, das von einer Stange hängt (Zunftfahnen) */
@@ -1278,6 +1281,92 @@ const MAKERS: Partial<Record<BuildingType, Maker>> = {
     }
     return g;
   },
+  hafen(info, level) {
+    const g = new Group();
+    const plank = '#7A5A3C';
+    const dark = '#4A3524';
+    const stone = '#9A948A';
+    const wall = '#D9C49A';
+    const tiles = '#6E4A35';
+    // Boden aus Erde, vorne die Kaimauer am Wasser (+z) mit zwei Pollern
+    g.add(part(box(1.94, 0.04, 1.94), '#9C8A70', 0, 0.02, 0));
+    g.add(part(box(1.94, 0.12, 0.12), stone, 0, 0.05, 0.91));
+    for (const x of [-0.82, 0.82]) {
+      g.add(part(cyl(0.045, 0.055, 0.14, 7), dark, x, 0.17, 0.9));
+      g.add(part(cyl(0.06, 0.06, 0.02, 7), dark, x, 0.24, 0.9));
+    }
+    // Werkhalle hinten: Fachwerk, Satteldach längs und ein großes Tor zur Helling
+    g.add(part(box(1.8, 0.44, 0.48), wall, 0, 0.24, -0.7));
+    const front = -0.455;
+    for (const x of [-0.88, -0.5, 0.5, 0.88]) g.add(part(box(0.045, 0.44, 0.02), dark, x, 0.24, front));
+    g.add(part(box(1.82, 0.04, 0.02), dark, 0, 0.44, front));
+    for (const [x, r] of [[-0.69, 0.7], [0.69, -0.7]]) {
+      const brace = part(box(0.03, 0.42, 0.02), dark, x, 0.24, front + 0.002);
+      brace.rotation.z = r;
+      g.add(brace);
+    }
+    g.add(part(box(0.62, 0.38, 0.03), '#3B2A1C', 0, 0.21, front + 0.01));
+    for (const x of [-0.16, 0.16]) g.add(part(box(0.02, 0.36, 0.02), '#6B4A2F', x, 0.2, front + 0.03));
+    const rf = part(roof(0.66, 0.36, 1.92), tiles, 0, 0.46, -0.7);
+    rf.rotation.y = Math.PI / 2;
+    g.add(rf);
+    g.add(part(box(1.94, 0.04, 0.04), '#4A3226', 0, 0.82, -0.7));
+    // Ein Anker lehnt an der Halle
+    g.add(part(box(0.03, 0.26, 0.03), '#55504A', -0.7, 0.15, front + 0.05));
+    g.add(part(box(0.16, 0.03, 0.03), '#55504A', -0.7, 0.04, front + 0.05));
+    g.add(part(box(0.1, 0.02, 0.02), '#55504A', -0.7, 0.26, front + 0.05));
+    // Helling: zwei Gleitbalken mit Querhölzern, die schräg ins Wasser führen
+    const tilt = 0.06;
+    for (const x of [-0.2, 0.2]) {
+      const rail = part(box(0.05, 0.05, 1.7), dark, x, 0.045, 0.5);
+      rail.rotation.x = tilt;
+      g.add(rail);
+    }
+    for (const z of [-0.2, 0.15, 0.5, 0.85, 1.2]) g.add(part(box(0.62, 0.03, 0.07), plank, 0, 0.03 - (z - 0.5) * tilt, z));
+    const slip = new Group();
+    slip.position.set(0, 0.08, 0.45);
+    slip.rotation.x = tilt;
+    info.slip = slip;
+    g.add(slip);
+    // Kran rechts vorne: Pfosten, schräger Ausleger und ein Balken am Seil
+    g.add(part(box(0.07, 0.95, 0.07), dark, 0.72, 0.48, 0.45));
+    g.add(part(box(0.16, 0.05, 0.16), dark, 0.72, 0.04, 0.45));
+    const jib = part(box(0.05, 0.05, 0.62), plank, 0.62, 0.9, 0.62);
+    jib.rotation.set(0.35, -0.45, 0);
+    g.add(jib);
+    g.add(part(box(0.008, 0.34, 0.008), '#CDBE93', 0.5, 0.86, 0.85));
+    g.add(part(box(0.32, 0.05, 0.05), '#C8A06A', 0.5, 0.68, 0.85));
+    const strut = part(box(0.035, 0.4, 0.035), dark, 0.72, 0.64, 0.6);
+    strut.rotation.x = 0.7;
+    g.add(strut);
+    // Holzstapel links vorne und ein Teerkessel
+    for (let i = 0; i < 3; i++) {
+      for (let k = 0; k < 3 - i; k++) {
+        const log = part(cyl(0.05, 0.05, 0.5, 7), i % 2 ? '#8B5E3C' : '#9A6A3E', -0.72, 0.07 + i * 0.085, 0.12 + (k - (2 - i) / 2) * 0.1);
+        log.rotation.x = Math.PI / 2;
+        log.rotation.z = Math.PI / 2;
+        g.add(log);
+      }
+    }
+    for (let i = 0; i < 3; i++) g.add(part(box(0.5, 0.025, 0.09), i % 2 ? '#B8905E' : '#C8A06A', -0.66, 0.055 + i * 0.026, 0.58));
+    g.add(part(cyl(0.09, 0.07, 0.12, 8), '#2B2826', -0.4, 0.1, -0.25));
+    g.add(part(cyl(0.095, 0.095, 0.015, 8), '#111111', -0.4, 0.165, -0.25));
+    for (const x of [-0.49, -0.31]) g.add(part(box(0.02, 0.1, 0.02), '#55504A', x, 0.05, -0.25));
+    // Seilrollen am Kai
+    for (const x of [0.4, 0.88]) {
+      const coil = part(cyl(0.07, 0.07, 0.04, 9), '#CDBE93', x, 0.06, 0.15);
+      g.add(coil);
+      g.add(part(cyl(0.03, 0.03, 0.045, 7), '#9C8A70', x, 0.065, 0.15));
+    }
+    if (level >= 2) {
+      // Zweiter Ausleger auf dem Dach, Schnitzwerk am Tor und der Wimpel der Stufe
+      g.add(part(box(0.06, 0.12, 0.06), '#E8C547', 0, 0.48, front + 0.03));
+      g.add(part(box(0.26, 0.04, 0.03), '#B23A2E', 0, 0.44, front + 0.025));
+      for (let i = 0; i < 4; i++) g.add(part(box(0.09, 0.09, 0.09), i % 2 ? '#B9A27A' : '#9A7A52', 0.32 + (i % 2) * 0.1, 0.05 + Math.floor(i / 2) * 0.09, -0.22));
+      g.add(pennant(level, -0.9, -0.3));
+    }
+    return g;
+  },
   spaeherturm(_info, level) {
     const g = new Group();
     const post = '#6B4A2F';
@@ -1343,7 +1432,7 @@ export function makeBuilding(type: BuildingType, level = 1): { model: Group; inf
 }
 
 /** Höhe des Baugerüsts je Gebäude; beim Aufwerten etwas höher, weil das Gebäude wächst */
-const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0, kaserne: 1.15, uebungsplatz: 0.5, zunfthaus: 1.2, fischerhuette: 0.85, jaegerhuette: 0.9, stall: 0.85, spaeherturm: 1.7, mine: 0.9, bogenturm: 1.4, katapult: 0.8 };
+const SCAFFOLD_HEIGHT: Partial<Record<BuildingType, number>> = { haus: 0.95, feld: 0.15, lager: 0.9, brunnen: 0.85, saege: 0.85, muehle: 1.25, steinbruch: 1.05, markt: 0.95, baeckerei: 1.05, schmiede: 1.0, kaserne: 1.15, uebungsplatz: 0.5, zunfthaus: 1.2, fischerhuette: 0.85, jaegerhuette: 0.9, stall: 0.85, spaeherturm: 1.7, mine: 0.9, bogenturm: 1.4, katapult: 0.8, hafen: 1.0 };
 const SCAFFOLD_UPGRADE_EXTRA: Partial<Record<BuildingType, number>> = { haus: 0.4, feld: 0.15 };
 const scaffoldMat = new LineBasicMaterial({ color: '#4A3524' });
 
@@ -1483,6 +1572,14 @@ function tool(job: JobKind): Group | null {
     t.add(part(box(0.05, 0.055, 0.11), '#4B4B50', 0, -0.28, 0.02));
     return t;
   }
+  if (job === 'schiffsbauer') {
+    // Dechsel: Stiel mit einer quer stehenden Klinge, mit der man Planken glatt haut
+    t.add(part(box(0.022, 0.2, 0.022), '#7A5233', 0, -0.18, 0));
+    const blade = part(box(0.05, 0.018, 0.1), '#8C9096', 0, -0.285, 0.04);
+    blade.rotation.x = 0.35;
+    t.add(blade);
+    return t;
+  }
   if (job === 'pferdeknecht') {
     // Striegelbürste mit kurzem Griff
     t.add(part(box(0.02, 0.1, 0.02), '#7A5233', 0, -0.14, 0));
@@ -1550,6 +1647,12 @@ function headwear(body: Group, job: JobKind | undefined, color: string): void {
     const feather = part(box(0.012, 0.13, 0.03), '#8C9096', -0.08, 0.5, -0.02);
     feather.rotation.z = 0.5;
     body.add(feather);
+  } else if (job === 'schiffsbauer') {
+    // Rote Wollmütze mit umgeschlagenem Rand
+    body.add(part(cyl(0.09, 0.092, 0.035, 9), '#7E2F26', 0, 0.41, 0));
+    const top = part(ico(0.085), '#9E3B2E', 0, 0.45, -0.01);
+    top.scale.y = 0.75;
+    body.add(top);
   } else if (job === 'schmied') {
     // Lederkappe
     body.add(part(geo('cap', () => new SphereGeometry(0.09, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2)), '#3E2A1E', 0, 0.39, 0));
@@ -1580,6 +1683,12 @@ export function makeVillager(seed: number, look: VillagerLook = {}): { root: Gro
   if (job === 'pferdeknecht') body.add(part(box(0.13, 0.17, 0.02), '#5B3A22', 0, 0.12, f ? 0.105 : 0.095));
   // Schmied: lange Lederschürze bis über die Brust; Bergmann: Arschleder hinten und ein Gürtel
   if (job === 'schmied') body.add(part(box(0.14, 0.24, 0.02), '#3E2A1E', 0, 0.15, f ? 0.105 : 0.093));
+  // Schiffsbauer: kurze Lederschürze und ein Gürtel mit Nagelbeutel
+  if (job === 'schiffsbauer') {
+    body.add(part(box(0.13, 0.13, 0.02), '#8B6A3E', 0, 0.09, f ? 0.105 : 0.095));
+    body.add(part(box(0.15, 0.03, 0.15), '#4A3524', 0, 0.15, 0));
+    body.add(part(box(0.05, 0.06, 0.04), '#6B4A2F', 0.1, 0.11, 0.04));
+  }
   if (job === 'bergmann') {
     body.add(part(box(0.16, 0.11, 0.02), '#3E2A1E', 0, 0.08, f ? -0.115 : -0.1));
     body.add(part(box(0.15, 0.03, 0.15), '#2B2826', 0, 0.13, 0));

@@ -129,7 +129,7 @@ beforeEach(() => {
 
 describe('Level 12 und 13', () => {
   it('gibt es jetzt: Die Mine kommt mit Level 12, ihre zweite Stufe mit Level 13', () => {
-    expect(XP_LEVELS).toHaveLength(13);
+    expect(XP_LEVELS.length).toBeGreaterThanOrEqual(13);
     expect(XP_LEVELS[11]).toBeGreaterThan(XP_LEVELS[10]);
     expect(XP_LEVELS[12]).toBeGreaterThan(XP_LEVELS[11]);
     expect(BUILDINGS.mine.level).toBe(12);

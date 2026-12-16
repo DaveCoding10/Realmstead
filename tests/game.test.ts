@@ -1305,9 +1305,10 @@ describe('Erfahrung und Aufgaben', () => {
     expect(g.state.xp).toBe(3 * YIELD.xpChop + QUESTS[0].xp);
   });
 
-  it('die Aufgaben führen bis Level 12 (dem letzten Level mit einer Aufgabe)', () => {
+  it('die Aufgaben führen bis zum letzten Level', () => {
     const levels = QUESTS.filter((q) => q.title.startsWith('Erreiche Level')).map((q) => q.goal);
-    expect(levels).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    expect(levels).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(levels.at(-1)).toBe(XP_LEVELS.length);
     expect(new Set(QUESTS.map((q) => q.title)).size).toBe(QUESTS.length);
     // Nach „Erreiche Level 10“ geht es auf der Weltkarte weiter
     const level10 = QUESTS.findIndex((q) => q.title === 'Erreiche Level 10');
