@@ -143,10 +143,12 @@ describe('Späherturm', () => {
   });
 
   it('die neue Aufgabe kommt direkt nach „Öffne die Weltkarte“, auch in älteren Spielständen', () => {
-    const ins = QUEST_INSERTS[QUEST_INSERTS.length - 1];
-    expect(QUESTS[ins.at - 1].title).toBe('Öffne die Weltkarte');
-    expect(QUESTS[ins.at].title).toBe('Baue einen Späherturm');
-    expect(QUESTS[ins.at + 1].title).toBe('Schicke einen Kundschafter los');
+    const ins = QUEST_INSERTS.find((i) => i.version === 7)!;
+    // Seit Version 0.0.20 stehen weiter vorn zwei Jäger-Aufgaben; die Stelle zählt in der Liste von damals
+    const at = QUESTS.findIndex((q) => q.title === 'Baue einen Späherturm');
+    expect(at).toBe(ins.at + 2);
+    expect(QUESTS[at - 1].title).toBe('Öffne die Weltkarte');
+    expect(QUESTS[at + 1].title).toBe('Schicke einen Kundschafter los');
     // Wer schon beim Kundschafter war, bekommt zuerst den Späherturm
     const g = newGame();
     g.save();
@@ -158,7 +160,7 @@ describe('Späherturm', () => {
     // Wer schon weiter war, überspringt sie
     raw.quest = ins.at + 2;
     storage.setItem(SAVE_KEY, JSON.stringify(raw));
-    expect(newGame().currentQuest()?.title).toBe(QUESTS[ins.at + 3].title);
+    expect(newGame().currentQuest()?.title).toBe(QUESTS[at + 3].title);
   });
 
   it('solange ein Kundschafter unterwegs ist, lässt er sich nicht abreißen', () => {

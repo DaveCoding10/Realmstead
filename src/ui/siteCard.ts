@@ -7,7 +7,7 @@
  * Dazu die Namensschilder über dem Anführer und der Beute.
  */
 import { BATTLE, TROOPS, TROOP_ORDER, battleXp, isTarget, placeById, winPercent, type TroopKind } from '../game/config';
-import { formatClock, formatDuration } from '../game/format';
+import { formatClock } from '../game/format';
 import type { Game } from '../game/game';
 import type { BattleData, Cost } from '../game/types';
 import type { LabelLayer } from '../render/labels';
@@ -118,15 +118,25 @@ export class SiteCard {
     const g = this.game;
     const p = placeById(this.id);
     if (!isTarget(p)) return ['', ''];
+    const spoils = g.spoilsAt(p.id).length ? lootHtml(g.spoilsTotal(p.id)) : '';
+    const spoilNote = `<p class="sc-note spoil">Hier liegt noch deine Beute: <span class="loot">${spoils}</span> Tippe die Säcke und Haufen an, um sie einzusammeln.</p>`;
+    if (g.isConquered(p.id)) {
+      // Besiegt: keine Siegchance und kein Angriff mehr, nur noch die Beute, falls etwas liegt
+      return [
+        `<div class="sc-h"><h2>${p.name}</h2><span class="sc-pct good">${icon('flag', '#3F7A3A', undefined, 15)}<b>Besiegt</b></span></div>` +
+          `<div class="sc-sub">${p.leader ? `<b>${p.leader}</b> · ` : ''}${placeKindText(p)}</div>` +
+          (spoils ? spoilNote : `<p class="sc-note">${p.leader ? `${p.leader} ist geschlagen. ` : ''}Hier wehrt sich niemand mehr, und die Beute ist eingesammelt.</p>`),
+        `<div class="two">` +
+          `<button type="button" class="btn gold" id="siteBack">${icon('map', '#2B1D12')}Zur Karte</button>` +
+          `<button type="button" class="btn" id="siteHome">${icon('home', '#2B1D12')}Ins Dorf</button>` +
+          `</div>`,
+      ];
+    }
     const percent = g.winPercent(p.id);
     const cls = chanceClass(percent);
     const blocker = g.attackBlocker(p.id);
-    const raided = g.raidedUntil(p.id);
-    const spoils = g.spoilsAt(p.id).length ? lootHtml(g.spoilsTotal(p.id)) : '';
     const note = spoils
-      ? `<p class="sc-note spoil">Hier liegt noch deine Beute: <span class="loot">${spoils}</span> Tippe die Säcke und Haufen an, um sie einzusammeln.</p>`
-      : raided
-      ? `<p class="sc-note">Geplündert: In ${formatDuration(Math.ceil((raided - g.now()) / 60000) * 60)} sind Verteidiger und Beute wieder da.</p>`
+      ? spoilNote
       : blocker && blocker.short !== 'Nicht möglich'
         ? `<p class="sc-note">${blocker.long}</p>`
         : '';
@@ -246,14 +256,15 @@ export class SiteCard {
 }
 
 /** Namensschild über dem Jarl (oder Räuberhauptmann) und ein Zeichen über der Beute */
-export function updateSiteLabels(view: SiteView, labels: LabelLayer, id: string): void {
+export function updateSiteLabels(view: SiteView, labels: LabelLayer, id: string, conquered = false): void {
   const p = placeById(id);
   if (!p) return;
   const leader = view.leaderAnchor();
   if (leader && p.leader) labels.set('site-leader', leader, `<b>${p.leader}</b>`, 'leader');
-  // Liegt nach einem Sieg Beute herum, zeigt das Schild darauf; sonst steht es über dem Lager
+  // Liegt nach einem Sieg Beute herum, zeigt das Schild darauf; sonst steht es über dem Lager.
+  // Ist der Ort besiegt, gibt es dort nichts mehr zu holen: dann kein Schild über dem Lager
   const spoil = view.spoilAnchor();
   const loot = view.lootAnchor();
   if (spoil) labels.set('site-spoils', spoil, `${icon('gold', '#B8861C', undefined, 13)}<b>Einsammeln</b>`, 'loot');
-  else if (loot) labels.set('site-loot', loot, `${icon('gold', '#B8861C', undefined, 13)}<b>Beute</b>`, 'loot');
+  else if (loot && !conquered) labels.set('site-loot', loot, `${icon('gold', '#B8861C', undefined, 13)}<b>Beute</b>`, 'loot');
 }

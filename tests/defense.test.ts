@@ -3,7 +3,7 @@
  * und Überfälle von Räubern auf das eigene Dorf.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BATTLE, BUILDINGS, QUESTS, QUEST_VERSION, RAID, SAVE_KEY, SCOUT, SPOILS, WORLD_MAP, XP_LEVELS, YIELD, rankOf, raidBand, type RaiderKind, type TroopKind } from '../src/game/config';
+import { BUILDINGS, QUESTS, QUEST_VERSION, RAID, SAVE_KEY, SCOUT, SPOILS, WORLD_MAP, XP_LEVELS, YIELD, rankOf, raidBand, type RaiderKind, type TroopKind } from '../src/game/config';
 import { blockedCells } from '../src/game/battle';
 import { RaidSim, type RaidSetup } from '../src/game/raid';
 import { createSite } from '../src/game/sites';
@@ -213,10 +213,10 @@ describe('Beute einsammeln', () => {
     for (const c of cells) expect(blocked[c]).toBe(0);
     expect(toasts().at(-1)).toContain('liegt dort bereit: Tippe sie an');
     expect(g.mapNews()).toContainEqual({ kind: 'spoils' });
-    expect(g.raidedUntil('felsenheim')).toBe(clock + BATTLE.recoverMs);
+    expect(g.isConquered('felsenheim')).toBe(true);
   });
 
-  it('Gold passt immer, Vorräte nur so viel, wie im Lager Platz ist; der Rest bleibt liegen', () => {
+  it('Gold passt immer; was nicht ins Lager passt, wird sofort verkauft, und der Haufen ist weg', () => {
     const g = newGame();
     win(g, 'felsenheim');
     const gold = g.state.res.gold;
@@ -225,22 +225,35 @@ describe('Beute einsammeln', () => {
     expect(g.state.stats.spoils).toBe(1);
     expect(events.some((e) => e.type === 'spoilCollected' && e.k === 'gold' && e.n === 40 && e.left === 0)).toBe(true);
     expect(g.spoilsAt('felsenheim')).toHaveLength(7);
-    // Das Lager ist voll: Der Holzhaufen bleibt liegen
-    const wood = g.spoilsAt('felsenheim').findIndex((q) => q.k === 'wood');
+    // Das Lager ist voll: Der ganze Holzhaufen geht zum Marktpreis weg (auch ohne Markt), nichts bleibt liegen
+    const piles = () => g.spoilsAt('felsenheim').length;
+    let wood = g.spoilsAt('felsenheim').findIndex((q) => q.k === 'wood');
     g.state.res.wood = g.capacity('wood');
-    expect(g.collectSpoil('felsenheim', wood)).toBe(0);
-    expect(toasts().at(-1)).toContain('Die Beute bleibt hier liegen');
-    expect(g.spoilsAt('felsenheim')[wood].n).toBe(75);
-    // Platz für 30: Der Rest bleibt liegen
-    g.state.res.wood = g.capacity('wood') - 30;
-    expect(g.collectSpoil('felsenheim', wood)).toBe(30);
+    expect(g.collectSpoil('felsenheim', wood)).toBe(75);
+    expect(piles()).toBe(6);
     expect(g.state.res.wood).toBe(g.capacity('wood'));
-    expect(g.spoilsAt('felsenheim')[wood].n).toBe(45);
+    expect(g.state.res.gold).toBe(gold + 40 + 7);
+    expect(g.state.surplus.wood).toBe(5);
+    expect(toasts().at(-1)).toBe('Lager voll: 75 Holz verkauft (+7 Gold).');
+    expect(events.filter((e) => e.type === 'spoilCollected').at(-1)).toMatchObject({ type: 'spoilCollected', k: 'wood', n: 0, sold: 75, gold: 7 });
+    // Platz für 30: 30 ins Lager, der Rest wird verkauft (der Überschuss von eben zählt mit)
+    wood = g.spoilsAt('felsenheim').findIndex((q) => q.k === 'wood');
+    g.state.res.wood = g.capacity('wood') - 30;
+    expect(g.collectSpoil('felsenheim', wood)).toBe(75);
+    expect(piles()).toBe(5);
+    expect(g.state.res.wood).toBe(g.capacity('wood'));
+    expect(g.state.res.gold).toBe(gold + 40 + 7 + 5);
+    expect(g.state.surplus.wood).toBe(0);
+    expect(toasts().at(-1)).toBe('Lager voll: 30 Holz ins Lager, 45 Holz verkauft (+5 Gold).');
+    // Mit Platz landet alles im Lager; tippt man den Haufen immer wieder an, zählt jeder nur einmal
     g.state.res.wood = 0;
     g.state.res.stone = 0;
-    while (g.spoilsAt('felsenheim').length) expect(g.collectSpoil('felsenheim', 0)).toBeGreaterThan(0);
-    expect(g.state.res.gold).toBe(gold + 120);
+    const spoils = g.state.stats.spoils;
+    while (piles()) expect(g.collectSpoil('felsenheim', 0)).toBeGreaterThan(0);
+    expect(g.state.stats.spoils).toBe(spoils + 5);
+    expect(g.state.res.gold).toBe(gold + 120 + 12);
     expect(g.state.res.stone).toBe(300);
+    expect(g.state.res.wood).toBe(0);
     expect(g.spoilPlaces()).toEqual([]);
     expect(toasts().at(-1)).toBe('Die ganze Beute von Felsenheim ist eingesammelt.');
     expect(g.collectSpoil('felsenheim', 0)).toBe(0);
@@ -283,7 +296,7 @@ describe('Aufgaben', () => {
       'Baue ein Katapult',
       'Wehre 5 Überfälle ab',
     ]);
-    expect(QUEST_VERSION).toBe(7);
+    expect(QUEST_VERSION).toBe(8);
   });
 });
 

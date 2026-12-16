@@ -28,6 +28,9 @@ von oben auf das Dorf.
   - **Steinhauer** (Steinbruch): baut Stein an den Felsen ab.
   - **Fischer** (Fischerhütte): angelt am Ufer bis 6 Felder um die Hütte. Ein Fang dauert
     8 Sekunden und bringt 4 Nahrung (Hütte auf Stufe 2: 6).
+  - **Jäger / Jägerin** (Jägerhütte): zieht am nächsten erreichbaren Waldrand aus dem Dorf
+    hinaus und verschwindet dort. Nach 40 Sekunden kommt er mit einem Reh über den Schultern
+    zurück und lädt es an der Hütte ab: 12 Nahrung und 1 Fell (Hütte auf Stufe 2: 18 und 2).
   - **Bäcker** (Bäckerei, 1 Platz): holt das fertige Brot.
   - **Pferdeknecht** (Stall): striegelt die Pferde im Stall
     (eine Arbeit dauert 7 Sekunden) und fängt Wildpferde auf der Weltkarte.
@@ -69,6 +72,13 @@ von oben auf das Dorf.
 - **Fischerhütte** (ab Level 3, braucht das Zunfthaus, 60 Holz): steht direkt am Fluss und an
   einem Weg. Davor liegt ein Steg mit Ruderboot. Fischer in blauer Kleidung mit Strickmütze und
   Fischkorb setzen sich mit der Angel ans Ufer; die rote Pose wippt, bis etwas anbeißt.
+- **Jägerhütte** (ab Level 4, braucht das Zunfthaus, 80 Holz und 30 Stein): Blockhütte mit
+  Geweih über der Tür, daneben trocknen Felle im Rahmen. Stufe 2 ab Level 6 (150 Holz, 80 Stein,
+  20 Gold) mit Räucherkammer. Jäger tragen Lodengrün, einen Filzhut mit Feder, einen Langbogen und
+  einen Köcher. Waldrand ist ein Feld am Kartenrand, bei dem mindestens 3 Bäume in der Nähe
+  stehen; versperren Bäume oder der Fluss jeden Waldrand, geht der Jäger irgendwo am Rand hinaus.
+  **Felle** liegen im Lager (gleiche Obergrenze wie Holz) und stehen in der Kopfleiste, sobald es
+  eine Jägerhütte gibt. Der Markt kauft sie für 1 Gold je Fell, verkauft aber keine.
 - **Felsen:** Ein Felsen reicht für 5 Gänge und wird dabei kleiner. Danach bleibt Geröll liegen,
   über das man laufen kann. Wer darauf baut oder einen Weg legt, räumt den Platz für immer frei;
   sonst wächst nach 4 Minuten ein neuer Felsen nach.
@@ -209,14 +219,17 @@ von oben auf das Dorf.
     nach 2 Minuten zieht dort ein neuer Bewohner ein.
   - **Beute einsammeln:** Nach einem Sieg liegt die Beute als Goldsäcke, Holzbündel, Körbe und
     Steinhaufen zwischen den Hütten des Ortes (höchstens 3 Haufen je Rohstoff). Tippe sie an, um
-    sie einzusammeln. Gold passt immer; von den anderen Rohstoffen nur so viel, wie im Lager Platz
-    ist, der Rest bleibt liegen. Solange noch Beute liegt, steht auf der Weltkarte „Beute holen“
-    am Ort, und das Ortsfenster zeigt, was dort bereitliegt.
+    sie einzusammeln. Gold passt immer; von Holz, Nahrung und Stein kommt so viel ins Lager, wie
+    Platz ist, der Rest wird sofort zum Marktpreis verkauft (auch ohne Markt, dann zum Preis der
+    Stufe 1). Ein angetippter Haufen ist also immer weg. Nur Eisen und Kohle bleiben liegen, bis
+    wieder Platz ist. Solange noch Beute liegt, steht auf der Weltkarte „Beute holen“ am Ort, und
+    das Ortsfenster zeigt, was dort bereitliegt.
   - **Sieg:** Ein Sieg bringt die Beute des Ortes und Erfahrung: 30 bis 180 EP je nach
     Schwierigkeit, bei einem Dorf mit Jarl doppelt so viel (100 bis 360 EP). Dazu gibt es 2 EP
     für jeden besiegten Verteidiger. Die EP stehen schon im Fenster des Ortes, im Ergebnis und
-    in der Meldung und steigen über der Kaserne auf. Danach ist der Ort 30 Minuten geplündert,
-    erst dann sind Verteidiger und Beute wieder da.
+    in der Meldung und steigen über der Kaserne auf. Danach bleibt der Ort für immer besiegt: Die
+    Gefallenen liegen zwischen rauchenden Hütten, auf dem Platz weht die Fahne von Eichenau, und
+    angreifen kann man ihn nicht noch einmal. Seine Beute gibt es also nur einmal.
   - **Niederlage:** Nach 3 Minuten ohne Sieg ziehen sich die Überlebenden zurück. Für jeden
     besiegten Verteidiger gibt es trotzdem 2 EP.
 - **Räuber-Überfälle** (ab Level 11): Etwa alle 18 bis 30 Minuten überfallen Räuber das Dorf,
@@ -246,7 +259,7 @@ von oben auf das Dorf.
   Menge (gedrückt halten zählt schneller) und bestätige mit „Verkaufen“ oder „Kaufen“. Erst dann
   wird gehandelt. Ist das Lager voll, verkauft der Markt den Überschuss von selbst, statt dass er verloren
   geht. Gold brauchst du für die großen Aufwertungen ab Level 6 und für die Kaserne.
-  Ein ausgebauter Markt zahlt bessere Preise.
+  Ein ausgebauter Markt zahlt bessere Preise. Felle vom Jäger kann man nur verkaufen (1 Fell, 1 Gold).
 - **Wegfindung:** Bewohner laufen um Häuser, Bäume und Wasser herum und nehmen gern die Wege,
   weil sie dort schneller sind. Wer nichts zu tun hat, spaziert gemütlich über die Wege des
   Dorfes; wer zur Arbeit geht (Baum, Feld, Felsen), läuft zügig.
@@ -397,6 +410,7 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Stufen im Beruf: ab wie viel Erfahrung, Arbeitstempo, Pause | `JOB_RANKS` |
 | Zunfthaus: Helfer, die immer bleiben, Lerntempo, Reichweite der Holzfäller | `GUILD` |
 | Fischer: Dauer eines Fangs, Nahrung je Fang, Reichweite am Ufer | `FISHING` |
+| Jäger: Dauer einer Jagd, Nahrung und Felle je Jagd, was als Waldrand zählt | `HUNTING` |
 | Lohn: wie oft, wie viel je Stufe, Kasse des ersten Zunfthauses | `WAGES` |
 | Zäune: Holz je Feld, ab welchem Level, wie ungern Bewohner darüber steigen | `FENCE` |
 | Namen der Bewohner und der Baumeister | `NAMES`, `BUILDER_NAMES` |
@@ -453,7 +467,10 @@ eines Sieges in `map.spoils` (je Ort eine Liste von Haufen), das Späherpferd is
 `horses[].scout` markiert, und ein laufender Überfall steht in `state.raid` (Warnung oder Kampf,
 mit Startwert, Eingang, Räubern und den Startpunkten der Soldaten), der nächste in
 `state.raidNext`. Ältere Stände bekommen leere Werte; eine Beute aus älteren Siegen gibt es
-nicht, die war schon im Lager.
+nicht, die war schon im Lager. Seit Version 0.0.20 stehen besiegte Orte für immer in
+`map.conquered`; die halbstündige Plünderung `map.raided` älterer Stände wird beim Laden zu einem
+Eintrag dort. Dazu kommen `res.furs` und die Zähler `stats.hunts` und `stats.furs`; ältere Stände
+bekommen 0.
 
 Gespeichert wird nur die Nummer der aktuellen Aufgabe. Wer neue Aufgaben mitten in die Liste
 einfügt, trägt sie in `QUEST_INSERTS` (`config.ts`) ein, damit alte Spielstände weiter auf die
@@ -482,6 +499,8 @@ richtige Aufgabe zeigen.
 - [x] Späherturm und Kundschafter mit Pferd, Zäune antippen, Dorf-Übersicht
 - [x] Bergwand und Mine, Eisen und Kohle, Bergleute und Schmiede, Eisenwaffen für Soldaten
 - [x] Räuber-Überfälle, Bogenschützenturm und Katapult, Beute selbst einsammeln, Späherpferd
+- [x] Besiegte Orte bleiben besiegt, Beute bei vollem Lager wird zu Gold, Jägerhütte, Jäger und Felle
+- [ ] Kleidung aus Fellen
 - [ ] Weitere Erze tief im Berg (zum Beispiel Silber und Gold)
 - [ ] Befehle im Kampf und weitere Truppenarten
 - [ ] Stil-Test für echte 3D-Modelle, danach Modelle nach und nach austauschen

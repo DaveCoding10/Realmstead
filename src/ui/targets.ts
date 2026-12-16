@@ -9,7 +9,7 @@ import type { Cost, ResKey } from '../game/types';
 import type { SitePick } from '../render/siteView';
 import { icon } from './icons';
 
-const RES_COLORS: Record<ResKey, string> = { wood: '#8B5A35', food: '#9A7A12', stone: '#6B665E', gold: '#B8861C', iron: '#5E6670', coal: '#2E2B29' };
+const RES_COLORS: Record<ResKey, string> = { wood: '#8B5A35', food: '#9A7A12', stone: '#6B665E', gold: '#B8861C', iron: '#5E6670', coal: '#2E2B29', furs: '#8A5E3A' };
 
 /** Untertitel: Art des Ortes */
 export function placeKindText(p: PlaceDef): string {
@@ -102,7 +102,13 @@ const THINGS: Record<SiteThing, string> = {
 };
 
 /** Satz zu dem, was man aus der Nähe antippt */
-export function siteTapText(p: PlaceDef, pick: SitePick): string {
+export function siteTapText(p: PlaceDef, pick: SitePick, conquered = false): string {
+  if (pick.kind === 'unit' && (pick.fallen || conquered)) {
+    if (pick.unit === 'jarl') return `${p.leader ?? 'Der Jarl'} ist im Kampf gefallen. ${p.name} gehört jetzt dir.`;
+    if (pick.unit === 'hauptmann') return `${p.leader ?? 'Der Hauptmann'} ist besiegt. Seine Räuber überfallen niemanden mehr.`;
+    if (pick.unit === 'wolf' || pick.unit === 'baer') return `Ein besiegter ${DEFENDERS[pick.unit].name}. Die Bauern können wieder ruhig schlafen.`;
+    return `${DEFENDERS[pick.unit].name} · gefallen im Kampf gegen deine Truppen.`;
+  }
   if (pick.kind === 'unit') {
     const d = DEFENDERS[pick.unit];
     const power = `Kampfkraft ${d.power}`;
@@ -112,6 +118,13 @@ export function siteTapText(p: PlaceDef, pick: SitePick): string {
     return `${d.name} · ${power}.`;
   }
   const loot = p.loot ? lootText(p.loot) : '';
+  if (conquered) {
+    if (pick.thing === 'lager') return 'Vorratslager. Leer: Die Beute hast du schon.';
+    if (pick.thing === 'hoehle') return p.id === 'baerenhoehle' ? 'Die Höhle des Bären ist leer.' : 'Die Höhle der Wölfe ist leer.';
+    if (pick.thing === 'halle') return `Langhaus von ${p.leader ?? 'dem Jarl'}. Jetzt weht hier deine Fahne.`;
+    if (pick.thing === 'turm') return 'Wachturm. Oben steht niemand mehr.';
+    if (pick.thing === 'burg') return 'Bergfried. Hier versteckt sich niemand mehr.';
+  }
   switch (pick.thing) {
     case 'halle':
       return `Langhaus von ${p.leader ?? 'dem Jarl'}. Hier lebt die ganze Sippe des Jarls.`;

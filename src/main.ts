@@ -210,8 +210,10 @@ function start(): void {
     else if (e.type === 'inspect') info.open(e.building.id);
     else if (e.type === 'battleEnded') showResult(e.battle, e.loot, e.xp);
     else if (e.type === 'spoilCollected' && screen === 'site' && siteId === e.place && sp) {
-      // Der Haufen staubt, die Menge steigt auf
-      sp.labels.float(`+${e.n} ${RES_NAMES[e.k]}`, sp.view.spoilFx(e.x, e.z, e.k));
+      // Der Haufen staubt, die Menge steigt auf (und das Gold für das, was nicht ins Lager passte)
+      const at = sp.view.spoilFx(e.x, e.z, e.k);
+      if (e.n) sp.labels.float(`+${e.n} ${RES_NAMES[e.k]}`, at);
+      if (e.gold) sp.labels.float(`+${e.gold} Gold`, at, e.n ? 300 : 0);
     }
   });
 
@@ -725,7 +727,7 @@ function start(): void {
     const first = !game.state.map.viewed.includes(id);
     if (!game.viewSite(id)) return;
     const s = sitePart();
-    const layout = s.view.show(id);
+    const layout = s.view.show(id, game.isConquered(id) && game.state.battle?.place !== id);
     if (!layout) return;
     endPlan();
     placePanel.close();
@@ -853,7 +855,7 @@ function start(): void {
     }
     const pick = siteView.pick(ray);
     const p = placeById(siteId);
-    if (pick && p) toast.show(siteTapText(p, pick));
+    if (pick && p) toast.show(siteTapText(p, pick, game.isConquered(siteId)));
   };
 
   /** Ziel für den Kundschafter wählen: Fähnchen setzen und in der Leiste nachfragen */
@@ -1174,7 +1176,7 @@ function start(): void {
       s.view.update(now);
       if (siteCard.mode === 'battle') siteCard.status = s.view.fightStatus();
       s.labels.begin();
-      updateSiteLabels(s.view, s.labels, siteId);
+      updateSiteLabels(s.view, s.labels, siteId, game.isConquered(siteId));
       renderer.render(s.view.scene, s.view.camera);
       s.labels.end();
       siteCard.render();

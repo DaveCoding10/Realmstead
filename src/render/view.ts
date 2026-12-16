@@ -106,6 +106,8 @@ interface WalkerView {
   chipMat?: Material;
   /** Nur Fischer: Schnur mit Pose an der Rutenspitze */
   line?: Object3D | null;
+  /** Nur Jäger: das Reh über den Schultern, das er heimträgt */
+  game?: Object3D | null;
   /** Nur Krieger: Ausrüstung je Rang */
   soldier?: SoldierModel;
   /** Nur Bogenschützen: Bogen und der Pfeil, der zur Strohpuppe fliegt */
@@ -661,7 +663,7 @@ export class GameView {
       this.dynamic.add(root);
       // Späne beim Arbeiten: Steinsplitter, Körner oder (beim Schmied) Funken vom Amboss
       const chipMat = v.job === 'steinhauer' ? mat(COLORS.rock) : v.job === 'bauer' ? mat(COLORS.cropGold) : v.job === 'schmied' ? this.forgeSparkMat : undefined;
-      this.walkers.set(v.id, { root, body, arm, plank: null, lastPhase: 0, chipMat, line: arm?.getObjectByName('line') ?? null });
+      this.walkers.set(v.id, { root, body, arm, plank: null, lastPhase: 0, chipMat, line: arm?.getObjectByName('line') ?? null, game: body.getObjectByName('game') ?? null });
       // Gleich an die richtige Stelle, damit die neue Kleidung nicht kurz in der Mitte erscheint
       root.position.set(v.pos.x, 0, v.pos.z);
       root.rotation.y = v.heading;
@@ -770,6 +772,14 @@ export class GameView {
     }
     if (view.line) {
       this.animateFisher(v, view, working, now);
+      return;
+    }
+    if (view.game) {
+      // Jäger: Den Bogen locker in der Hand; auf dem Heimweg trägt er das Reh, an der Hütte legt er es ab
+      const hauling = v.task?.type === 'haul';
+      view.game.visible = hauling;
+      view.body.rotation.x = working && hauling ? 0.35 : hauling ? 0.08 : 0;
+      view.arm.rotation.x = v.walking ? -0.25 + Math.sin(now / 90) * (hauling ? 0.15 : 0.3) : -0.3;
       return;
     }
     if (working && v.task?.type === 'groom') {

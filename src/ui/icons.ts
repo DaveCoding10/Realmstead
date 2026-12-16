@@ -10,6 +10,8 @@ const PATHS = {
   iron: '<path d="M3 18h18l-3-7H6z"/><path d="M6 11l2-4h8l2 4"/>',
   // Kohlebrocken mit Bruchkante
   coal: '<path d="M5 18l-2-5 4-5 5 1 4-3 5 5-2 6-7 2z"/><path d="M9 13l3 1 2-3"/>',
+  // Aufgespanntes Fell mit vier Läufen
+  furs: '<path d="M9 3.5c1.5 1 4.5 1 6 0l1 3.5 3.5-1-1.5 4 1 5 2 3-3.5.5-1.5 2.5h-8L6.5 18.5 3 18l2-3 1-5-1.5-4 3.5 1z"/><path d="M10 10.5c1 .7 3 .7 4 0"/>',
   // Spitzhacke
   pick: '<path d="M3 9c5-5 13-5 18 0"/><path d="M12 6.5V21"/>',
   // Amboss
@@ -35,6 +37,7 @@ const PATHS = {
   horse: '<path d="M7 21l1.5-6.5L5 12l3.5-7.5 2 1.5 5 .5 3.5 4.5-1.5 2-3.5-1-1 9"/><path d="M10.5 6l-1-3"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.6v.2"/>',
   up: '<path d="M12 19V6"/><path d="M6.5 11.5L12 6l5.5 5.5"/>',
+  flag: '<path d="M5 21V4"/><path d="M5 4.5h12.5l-3 4 3 4H5"/>',
 };
 export type IconName = keyof typeof PATHS;
 
@@ -86,6 +89,10 @@ export function buildingIcon(type: BuildingType): string {
   if (type === 'fischerhuette') {
     // Hütte mit Schilfdach am Wasser, davor ein Fisch
     return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M2 22c3-1.5 5-1.5 8 0s5 1.5 8 0 5-1.5 8 0v4H2z" fill="#5E9BC0"/><rect x="5" y="11" width="13" height="9" fill="#8A6542" stroke="#4A3524" stroke-width="1.5"/><path d="M3 12l8.5-7 8.5 7z" fill="#D2B05E" stroke="#8A7233" stroke-width="1.5" stroke-linejoin="round"/><rect x="10" y="15" width="3.5" height="5" fill="#4A3524"/><path d="M18 17h7M21 13v7" stroke="#6B4A2F" stroke-width="1.5" stroke-linecap="round"/><path d="M19.5 9.5c1.5-1.6 3.6-1.6 5 0-1.4 1.6-3.5 1.6-5 0zM19.5 9.5l-1.6-1.2v2.4z" fill="#A9B8C2" stroke="#55606A" stroke-width="0.9" stroke-linejoin="round"/></svg>';
+  }
+  if (type === 'jaegerhuette') {
+    // Blockhütte mit Geweih über der Tür, daneben ein Fell im Rahmen
+    return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><rect x="3" y="13" width="13" height="10" fill="#8A5E3A" stroke="#4A3524" stroke-width="1.5"/><path d="M3 16.5h13M3 20h13" stroke="#5B3A22" stroke-width="1.1"/><path d="M1.5 14L9.5 7l8 7z" fill="#5E4B36" stroke="#3E3226" stroke-width="1.5" stroke-linejoin="round"/><rect x="8" y="17" width="3.5" height="6" fill="#3E2A1E"/><path d="M7.5 12.5l2.2 1.8 2.2-1.8M7.3 11l.7 1.3M12 11l-.7 1.3" stroke="#E6D8B8" stroke-width="1.1" stroke-linecap="round" fill="none"/><path d="M18 9v15M26 9v15M17.5 9.5h9" stroke="#6B4A2F" stroke-width="1.5" stroke-linecap="round"/><path d="M19.5 11.5c1 .6 3 .6 5 0l.4 2.5 1 .3-.8 2 .5 3.5-1.6.6h-4l-1.6-.6.5-3.5-.8-2 1-.3z" fill="#A0703F" stroke="#6B4A2F" stroke-width="0.9" stroke-linejoin="round"/></svg>';
   }
   if (type === 'uebungsplatz') {
     // Strohpuppe und gekreuzte Schwerter

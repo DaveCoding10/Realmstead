@@ -90,10 +90,10 @@ export class PlacePanel {
     if (!p) return;
     const s = g.state;
     const now = g.now();
-    const raided = g.raidedUntil(p.id);
+    const won = g.isConquered(p.id);
     const sec = (ms: number) => Math.ceil(ms / 1000);
     const key = [
-      this.id, g.armyPower(), s.army.length, g.isLooted(p.id), g.isCarried(p.id), s.map.known.length, s.level, s.battle?.place, raided && Math.ceil((raided - now) / 60000),
+      this.id, g.armyPower(), s.army.length, g.isLooted(p.id), g.isCarried(p.id), s.map.known.length, s.level, s.battle?.place, won,
       // Nur ganze Zahlen: Das Fenster wird mit innerHTML neu gezeichnet, Knöpfe sollen stehen bleiben
       this.tips.key, JSON.stringify(g.spoilsTotal(p.id)), s.horses.length, g.stallCapacity(), Math.floor(s.res.food), s.map.catch?.place, g.catchPhase(now), sec(g.catchRemainingMs(now)), sec(Math.max(0, g.shyUntil(p.id, now) - now)),
       g.catchCrew().length, g.catchCount(p.id), g.catchBlocker(p.id)?.short,
@@ -126,7 +126,11 @@ export class PlacePanel {
     if (p.mood) facts.push(`<span>Haltung</span><b class="mood ${p.mood}">${MOOD_NAMES[p.mood]}</b>`);
     if (isTarget(p)) facts.push(`<span>Schwierigkeit</span><b>${difficultyHtml(p.difficulty)}</b>`);
     facts.push(`<span>Entfernung</span><b>${formatDuration(scoutOutMs(p.x, p.z) / 1000)} zu Fuß</b>`);
-    if (isTarget(p)) {
+    if (isTarget(p) && won) {
+      // Besiegt: Niemand wehrt sich mehr, die Beute gab es einmal
+      facts.push(`<span>Zustand</span><b class="won">${icon('flag', '#3F7A3A', undefined, 14)} Besiegt</b>`);
+      facts.push(`<span>Verteidiger</span><b>keine mehr</b>`);
+    } else if (isTarget(p)) {
       facts.push(`<span>Verteidiger</span><b>${defenseText(p)}</b>`);
       facts.push(`<span>Beute</span><b class="loot">${lootHtml(p.loot)}</b>`);
       facts.push(`<span>Erfahrung</span><b>+${battleXp(p, true, 0).win} EP, +${BATTLE.xpSlain} je Verteidiger</b>`);
@@ -139,13 +143,22 @@ export class PlacePanel {
       facts.push(`<span>Schatz</span><b>${icon('gold', '#B8861C', undefined, 14)} ${what}${where}</b>`);
     }
     const more = [
-      isTarget(p) ? 'Beim Angriff stellst du deine Truppen selbst rund um den Ort auf, dann kämpfen sie von selbst.' : '',
+      isTarget(p) && won ? `Du hast ${p.name} besiegt. Der Ort bleibt dein, angreifen kannst du ihn nicht noch einmal.` : '',
+      isTarget(p) && !won ? 'Beim Angriff stellst du deine Truppen selbst rund um den Ort auf, dann kämpfen sie von selbst.' : '',
       p.treasure && !g.isLooted(p.id) ? 'Führt der Weg deines Kundschafters hier vorbei, bringt er den Schatz mit.' : '',
       !isTarget(p) ? `Ein Kundschafter braucht ${SCOUT.cost.food} Nahrung Proviant.` : '',
     ].filter(Boolean);
     out.push(lead(facts, more.map((m) => `<p>${m}</p>`).join('')));
 
-    if (isTarget(p)) {
+    if (isTarget(p) && won) {
+      const note = spoils
+        ? 'Hier liegt noch deine Beute. Sieh dir den Ort an und tippe sie an, um sie einzusammeln.'
+        : `${p.leader ? `${p.leader} ist geschlagen. ` : ''}Hier wehrt sich niemand mehr, und die Beute ist eingesammelt.`;
+      out.push(
+        `<button type="button" class="btn${spoils ? ' gold' : ''}" id="placeView">${icon(spoils ? 'gold' : 'eye', '#2B1D12')}${spoils ? 'Beute holen' : viewLabel(p)}</button>`,
+        `<p class="note">${note}</p>`,
+      );
+    } else if (isTarget(p)) {
       const blocker = g.attackBlocker(p.id);
       const here = s.battle?.place === p.id;
       const attack = here
@@ -157,8 +170,6 @@ export class PlacePanel {
         ? 'Deine Truppen kämpfen gerade hier.'
         : spoils
           ? 'Nach deinem Sieg liegt hier noch Beute. Sieh dir den Ort an und tippe sie an, um sie einzusammeln.'
-          : raided
-          ? `Geplündert: In ${formatDuration(Math.ceil((raided - now) / 60000) * 60)} sind Verteidiger und Beute wieder da.`
           : blocker && s.army.length && blocker.short !== 'Nicht möglich'
             ? blocker.long
             : '';

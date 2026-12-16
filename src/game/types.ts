@@ -1,11 +1,11 @@
 import type { JobKind, RaiderKind, TroopKind } from './config';
 
-/** Rohstoffe, die der Spieler sammelt (Eisen und Kohle seit Version 0.0.18, aus der Mine) */
-export type ResKey = 'wood' | 'food' | 'stone' | 'gold' | 'iron' | 'coal';
+/** Rohstoffe, die der Spieler sammelt (Eisen und Kohle seit Version 0.0.18, aus der Mine; Felle seit 0.0.20, vom Jäger) */
+export type ResKey = 'wood' | 'food' | 'stone' | 'gold' | 'iron' | 'coal' | 'furs';
 export type Resources = Record<ResKey, number>;
 export type Cost = Partial<Resources>;
-/** Waren, die man am Markt gegen Gold handeln kann */
-export type TradeKey = 'wood' | 'food' | 'stone';
+/** Waren, die man am Markt gegen Gold handeln kann (Felle nur verkaufen) */
+export type TradeKey = 'wood' | 'food' | 'stone' | 'furs';
 /** Erze aus der Mine */
 export type OreKey = 'iron' | 'coal';
 
@@ -19,6 +19,7 @@ export type BuildingType =
   | 'steinbruch'
   | 'zunfthaus'
   | 'fischerhuette'
+  | 'jaegerhuette'
   | 'markt'
   | 'baeckerei'
   | 'schmiede'
@@ -220,6 +221,9 @@ export interface Stats {
   iron: number;
   coal: number;
   forged: number;
+  /** Jagden, von denen ein Jäger heimgekommen ist, und die Felle, die er mitgebracht hat */
+  hunts: number;
+  furs: number;
   /** Eingesammelte Haufen Beute, abgewehrte und verlorene Überfälle, besiegte Räuber im eigenen Dorf */
   spoils: number;
   repelled: number;
@@ -286,8 +290,8 @@ export interface MapState {
   looted: string[];
   /** Fremde Orte, die man sich schon aus der Nähe angesehen hat */
   viewed: string[];
-  /** Geplünderte Orte: bis zu diesem Zeitpunkt sind Verteidiger und Beute fort */
-  raided: Record<string, number>;
+  /** Besiegte Orte (seit Version 0.0.20 für immer): keine Verteidiger mehr, nicht mehr angreifbar */
+  conquered: string[];
   /** Der Kundschafter, solange er unterwegs ist */
   scout: ScoutTrip | null;
   /** Die Pferdeknechte, solange sie unterwegs sind */
@@ -393,6 +397,10 @@ export type Task =
   | { type: 'mine'; rock: number }
   /** Nur Fischer: am Ufer neben diesem Wasserfeld angeln */
   | { type: 'fish'; x: number; z: number }
+  /** Nur Jäger: an diesem Randfeld hinaus in den Wald ziehen und dort jagen */
+  | { type: 'hunt'; x: number; z: number }
+  /** Nur Jäger: die Jagdbeute (Fleisch und Felle) zur Jägerhütte tragen */
+  | { type: 'haul'; building: number }
   /** Nur Baumeister: an einer Baustelle oder Aufwertung arbeiten */
   | { type: 'build'; building: number }
   /** Nur Soldaten: auf einem Übungsplatz an einem Platz üben (bow = als Bogenschütze) */
@@ -415,7 +423,7 @@ export interface Villager {
   leaving?: boolean;
   /** Ist gerade drinnen im Wohnhaus (unsichtbar, aber frei für Aufträge) */
   inside?: boolean;
-  /** Bergmann im Stollen: Hier vor der Mine kommt er wieder heraus */
+  /** Bergmann im Stollen oder Jäger im Wald: Hier kommt er wieder heraus */
   exit?: Vec2;
   /** Ist auf dem Weg zur eigenen Haustür, um hineinzugehen */
   entering?: boolean;
@@ -502,5 +510,5 @@ export type GameEvent =
   /** Räuber sind im Anmarsch (warn), im Dorf (fight) oder fort (end, mit Ergebnis) */
   | { type: 'raidChanged'; phase: 'warn' | 'fight' | 'end'; result?: RaidResult }
   /** Ein Haufen Beute am Kampfort wurde (ganz oder zum Teil) eingesammelt */
-  | { type: 'spoilCollected'; place: string; k: ResKey; n: number; x: number; z: number; left: number }
+  | { type: 'spoilCollected'; place: string; k: ResKey; n: number; x: number; z: number; left: number; sold?: number; gold?: number }
   | { type: 'reset' };

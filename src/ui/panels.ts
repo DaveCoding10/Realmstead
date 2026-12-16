@@ -21,6 +21,7 @@ import {
   ORE_KEYS,
   RES_NAMES,
   TRADE_GOODS,
+  resName,
   TROOPS,
   TROOP_ORDER,
   WEAPONS,
@@ -604,7 +605,10 @@ export class InfoPanel {
       return (
         `<span class="tname">${ware}<span><b>${name}</b><small>${s.res[k]} / ${g.capacity(k)}</small></span></span>` +
         `<button type="button" class="btn tbtn" data-deal="sell" data-k="${k}" ${g.canSell(k) ? '' : 'disabled'} aria-label="${name} verkaufen: ${sell} ${name} für 1 Gold">${sell}${ware}→ 1${coin}</button>` +
-        `<button type="button" class="btn tbtn" data-deal="buy" data-k="${k}" ${g.canBuy(k) ? '' : 'disabled'} aria-label="${name} kaufen: 1 Gold für ${buy} ${name}">1${coin}→ ${buy}${ware}</button>`
+        // Felle kauft man nicht, die bringt nur der Jäger
+        (g.buyable(k)
+          ? `<button type="button" class="btn tbtn" data-deal="buy" data-k="${k}" ${g.canBuy(k) ? '' : 'disabled'} aria-label="${name} kaufen: 1 Gold für ${buy} ${name}">1${coin}→ ${buy}${ware}</button>`
+          : `<span class="tnone" title="${name} bringt nur der Jäger">nur vom Jäger</span>`)
       );
     }).join('');
     return (
@@ -624,9 +628,9 @@ export class InfoPanel {
     const max = this.dealMax();
     const lots = this.dealLots();
     const goods = lots * g.rate(d.k, d.side);
-    const ware = `<span class="amt"><b>${goods}</b>${icon(d.k, 'currentColor', undefined, 20)}<small>${name}</small></span>`;
+    const ware = `<span class="amt"><b>${goods}</b>${icon(d.k, 'currentColor', undefined, 20)}<small>${resName(d.k, goods)}</small></span>`;
     const gold = `<span class="amt"><b>${lots}</b>${icon('gold', GOLD_COLOR, undefined, 20)}<small>Gold</small></span>`;
-    const have = sell ? `Du hast ${s.res[d.k]} ${name}.` : `Du hast ${s.res.gold} Gold, im Lager ${s.res[d.k]} / ${g.capacity(d.k)} ${name}.`;
+    const have = sell ? `Du hast ${s.res[d.k]} ${resName(d.k, s.res[d.k])}.` : `Du hast ${s.res.gold} Gold, im Lager ${s.res[d.k]} / ${g.capacity(d.k)} ${name}.`;
     const note = max
       ? `${have} Höchstens ${sell ? `${max} Gold` : `${max * g.rate(d.k, 'buy')} ${name}`}.`
       : sell
@@ -637,7 +641,7 @@ export class InfoPanel {
     const verb = sell ? 'Verkaufen' : 'Kaufen';
     return (
       `<div class="deal" role="group" aria-label="${name} ${verb.toLowerCase()}">` +
-      `<div class="deal-h"><b>${name} ${verb.toLowerCase()}</b><small>Preis: ${sell ? `${g.rate(d.k, 'sell')} ${name} → 1 Gold` : `1 Gold → ${g.rate(d.k, 'buy')} ${name}`}</small></div>` +
+      `<div class="deal-h"><b>${name} ${verb.toLowerCase()}</b><small>Preis: ${sell ? `${g.rate(d.k, 'sell')} ${resName(d.k, g.rate(d.k, 'sell'))} → 1 Gold` : `1 Gold → ${g.rate(d.k, 'buy')} ${name}`}</small></div>` +
       `<div class="stepper">` +
       `<button type="button" class="btn step" id="dealLess" data-step="-1" aria-label="Weniger" ${lots <= 1 ? 'disabled' : ''}>${icon('left', 'currentColor', undefined, 22)}</button>` +
       `<div class="give" aria-live="polite">${sell ? ware : gold}<span class="to">→</span>${sell ? gold : ware}</div>` +
@@ -1035,7 +1039,7 @@ export class InfoPanel {
     const d = BUILDINGS[b.type];
     const s = g.state;
     const sec = (ms: number) => Math.ceil(ms / 1000);
-    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), JSON.stringify(s.army), JSON.stringify(s.horses), b.training?.horse, s.map.catch?.start, g.catchPhase(now), sec(g.catchRemainingMs(now)), s.map.scout?.start, g.scoutPhase(now), sec(g.scoutRemainingMs(now)), g.villagers.length, g.leavers.length, this.armedRelease, this.tips.key, s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : '', JSON.stringify(s.people), g.learnFactor(), g.unpaidWorkers(now).length, s.res.iron, s.res.coal, s.forge.join('.'), JSON.stringify(s.armory), g.forging(now).map((f) => sec(g.workDurationMs(f.v.task!, f.v) * (1 - f.progress))).join('.'), g.forgingCount(), g.diggers().length].join();
+    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), JSON.stringify(s.army), JSON.stringify(s.horses), b.training?.horse, s.map.catch?.start, g.catchPhase(now), sec(g.catchRemainingMs(now)), s.map.scout?.start, g.scoutPhase(now), sec(g.scoutRemainingMs(now)), g.villagers.length, g.leavers.length, this.armedRelease, this.tips.key, s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : '', JSON.stringify(s.people), g.learnFactor(), g.unpaidWorkers(now).length, s.res.iron, s.res.coal, s.res.furs, s.forge.join('.'), JSON.stringify(s.armory), g.forging(now).map((f) => sec(g.workDurationMs(f.v.task!, f.v) * (1 - f.progress))).join('.'), g.forgingCount(), g.diggers().length].join();
     if (key === this.key) return;
     this.key = key;
 
@@ -1090,9 +1094,10 @@ export class InfoPanel {
     if (b.type === 'schmiede' && b.done) parts.push(this.forgeHtml());
     if (b.type === 'mine' && b.done) parts.push(this.mineHtml());
     if (b.type === 'lager') {
-      // Eisen und Kohle erst, wenn es eine Mine gibt
+      // Eisen und Kohle erst, wenn es eine Mine gibt, Felle erst mit einer Jägerhütte
       const ore = g.mine() || s.res.iron > 0 || s.res.coal > 0 ? ORE_KEYS : [];
-      parts.push(`<div class="sum">${(['wood', 'food', 'stone', ...ore] as ResKey[]).map((k) => kv(k, `${s.res[k]}/${g.capacity(k)}`, RES_NAMES[k])).join('')}</div>`);
+      const furs: ResKey[] = s.buildings.some((q) => q.type === 'jaegerhuette') || s.res.furs > 0 ? ['furs'] : [];
+      parts.push(`<div class="sum">${(['wood', 'food', 'stone', ...ore, ...furs] as ResKey[]).map((k) => kv(k, `${s.res[k]}/${g.capacity(k)}`, RES_NAMES[k])).join('')}</div>`);
     }
 
     const next = g.nextUpgrade(b);
