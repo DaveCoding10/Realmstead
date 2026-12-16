@@ -3,6 +3,7 @@
  * Level-Aufstieg und die Leiste für den Bau- oder Wegemodus.
  */
 import {
+  workUnit,
   BAKERY,
   BUILDINGS,
   BUILD_CATEGORIES,
@@ -720,6 +721,9 @@ export class InfoPanel {
     const unpaid = !g.isPaid(p);
     const pay = unpaid ? `<i class="nopay">${icon('gold', SHORT, 'Wartet auf Lohn', 12)}</i>` : '';
     const next = JOB_RANKS[r + 1];
+    if (g.onTrip(p.id)) {
+      return `<span class="pc away"><b>${p.name}</b><small>${title} · unterwegs</small>${next ? miniBar(g.jobProgress(p, k)) : ''}</span>`;
+    }
     if (next && g.jobReady(p, k)) {
       const bl = g.promoteWorkerBlocker(p);
       const gold = promoteGold('job', r + 1);
@@ -737,7 +741,7 @@ export class InfoPanel {
     const lines = holders.map((p) => {
       const next = JOB_RANKS[g.jobRank(p, k) + 1];
       const left = g.worksToNextRank(p, k);
-      const step = !next ? 'hat ausgelernt' : left ? `noch ${left} ${left === 1 ? 'Arbeit' : 'Arbeiten'} bis ${titleFor(next.name, p.f)}` : `kann ${titleFor(next.name, p.f)} werden`;
+      const step = !next ? 'hat ausgelernt' : left ? `noch ${left} ${workUnit(k, left)} bis ${titleFor(next.name, p.f)}` : `kann ${titleFor(next.name, p.f)} werden`;
       const wage = g.wageOf(p, k);
       return `<b>${p.name}:</b> ${step} · ${g.isPaid(p) ? `Lohn ${wage} Gold` : `wartet auf Lohn (${wage} Gold)`}`;
     });
@@ -825,6 +829,32 @@ export class InfoPanel {
     return out.join('');
   }
 
+  /** Späherturm: Ist der Kundschafter unterwegs, wie weit sieht er, reitet er? */
+  private towerHtml(): string {
+    const g = this.game;
+    const s = g.state;
+    const now = g.now();
+    const trip = s.map.scout;
+    if (trip) {
+      const phase = g.scoutPhase(now);
+      const name = g.scoutName() ?? 'Dein Kundschafter';
+      const what = phase === 'out' ? 'ist unterwegs' : phase === 'look' ? 'schaut sich um' : 'kehrt heim';
+      const horse = g.scoutMount();
+      const total = g.scoutTotalMs();
+      const left = g.scoutRemainingMs(now);
+      return `<div class="stat">${icon(horse ? 'horse' : 'map', INK)} ${name} ${what}${horse ? ` auf ${horse.name}` : ''} · noch ${formatClock(left)}</div>${progressBar(total ? 1 - left / total : 0)}`;
+    }
+    const p = g.scoutReady();
+    if (!p) return '';
+    const horse = g.scoutHorse();
+    const { sight } = g.scoutSight(p);
+    const faster = Math.round((1 / g.scoutFactor(p, horse) - 1) * 100);
+    return (
+      `<div class="sum">${kv('eye', sight, 'Felder Sicht am Ziel')}${faster > 0 ? kv('clock', `+${faster} %`, 'schneller', 'gold') : ''}</div>` +
+      `<p class="note">${horse ? `Reitet auf ${horse.name} (${HORSE_LEVELS[horse.level - 1].name}).` : g.stall()?.done ? 'Kein freies Pferd im Stall: Er geht zu Fuß.' : 'Mit einem Stall und einem freien Pferd wäre er schneller.'} Schicke ihn auf der Weltkarte los.</p>`
+    );
+  }
+
   /** Stall: Pferde mit Stufe und Reiter, Verbessern und Freilassen */
   private stallHtml(): string {
     const g = this.game;
@@ -838,7 +868,7 @@ export class InfoPanel {
       const where = placeById(trip.place)?.name ?? 'den Wildpferden';
       const phase = g.catchPhase(now);
       const what = phase === 'out' ? `unterwegs zu ${where}` : phase === 'look' ? `fangen bei ${where}` : `kommen von ${where} zurück`;
-      const total = g.catchTripMs(trip.place);
+      const total = g.catchTotalMs();
       const left = g.catchRemainingMs(now);
       out.push(`<div class="stat">${icon('map', INK)} Pferdeknechte ${what} · noch ${formatClock(left)}</div>${progressBar(total ? 1 - left / total : 0)}`);
     }
@@ -902,7 +932,7 @@ export class InfoPanel {
     const d = BUILDINGS[b.type];
     const s = g.state;
     const sec = (ms: number) => Math.ceil(ms / 1000);
-    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), JSON.stringify(s.army), JSON.stringify(s.horses), b.training?.horse, s.map.catch?.start, g.catchPhase(now), sec(g.catchRemainingMs(now)), this.armedRelease, this.tips.key, s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : '', JSON.stringify(s.people), g.learnFactor(), g.unpaidWorkers(now).length].join();
+    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), JSON.stringify(s.army), JSON.stringify(s.horses), b.training?.horse, s.map.catch?.start, g.catchPhase(now), sec(g.catchRemainingMs(now)), s.map.scout?.start, g.scoutPhase(now), sec(g.scoutRemainingMs(now)), g.villagers.length, g.leavers.length, this.armedRelease, this.tips.key, s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : '', JSON.stringify(s.people), g.learnFactor(), g.unpaidWorkers(now).length].join();
     if (key === this.key) return;
     this.key = key;
 
@@ -953,6 +983,7 @@ export class InfoPanel {
     if (b.type === 'kaserne' && b.done) parts.push(this.barracksHtml());
     if (b.type === 'uebungsplatz' && b.done) parts.push(this.yardHtml());
     if (b.type === 'stall' && b.done) parts.push(this.stallHtml());
+    if (b.type === 'spaeherturm' && b.done) parts.push(this.towerHtml());
     if (b.type === 'lager') {
       parts.push(`<div class="sum">${(['wood', 'food', 'stone'] as ResKey[]).map((k) => kv(k, `${s.res[k]}/${g.capacity(k)}`, RES_NAMES[k])).join('')}</div>`);
     }

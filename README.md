@@ -29,6 +29,10 @@ von oben auf das Dorf.
   - **Fischer** (Fischerhütte): angelt am Ufer bis 6 Felder um die Hütte. Ein Fang dauert
     8 Sekunden und bringt 4 Nahrung (Hütte auf Stufe 2: 6).
   - **Bäcker** (Bäckerei, 1 Platz): holt das fertige Brot.
+  - **Pferdeknecht** (Stall): striegelt die Pferde im Stall
+    (eine Arbeit dauert 7 Sekunden) und fängt Wildpferde auf der Weltkarte.
+  - **Kundschafter** (Späherturm, 1 Platz): erkundet die Weltkarte, aber nur, wenn du ihn
+    losschickst. Er geht nie von selbst los; zu Hause wartet er auf die nächste Reise.
 
   Jede Arbeitsstätte hat 2 Plätze (Stufe 2: 3). Leute mit Beruf arbeiten von selbst, ganz
   gemächlich: Nach jeder Arbeit machen sie eine Pause (Lehrling 20 Sekunden). Ist das Lager
@@ -51,9 +55,15 @@ von oben auf das Dorf.
   Beruf wechselt, behält seine Erfahrung und bekommt den alten Beruf beim nächsten Mal zuerst.
   Wird das Zunfthaus oder die Arbeitsstätte abgerissen, werden die Leute wieder Helfer.
 - **Zäune** (ab Level 2, 2 Holz je Feld): Im Baumenü unter „Wohnen“ den „Zaun“ wählen und über freie Felder tippen
-  oder ziehen; Tippen auf einen Zaun baut ihn ab. Nebeneinander (auch über Eck) verbinden sich
+  oder ziehen; solange man Zäune baut, entfernt Tippen auf einen Zaun ihn wieder. Nebeneinander (auch über Eck) verbinden sich
   die Zäune mit Latten. Auf einem Zaun steht kein Gebäude und kein Weg. Bewohner gehen außen
   herum; nur wenn es gar nicht anders geht, steigen sie darüber. So sperrt kein Zaun jemanden ein.
+  - **Zaun antippen:** Wie bei einem Gebäude öffnet sich ein kleines Fenster mit „Verschieben“,
+    „Abbauen“, „Tor einbauen“ und dem Info-Knopf. Gedrückt halten hebt den Zaun gleich an,
+    dann zieht man ihn an eine neue Stelle.
+  - **Zauntor:** Aus jedem Zaunfeld wird kostenlos ein Tor (zwei hohe Pfosten mit Querbalken und
+    ein offener Flügel). Durch ein Tor gehen die Bewohner hindurch, als stünde dort kein Zaun.
+    „Tor schließen“ macht wieder einen Zaun daraus. Beim Verschieben zieht das Tor mit.
 - **Fischerhütte** (ab Level 3, braucht das Zunfthaus, 60 Holz): steht direkt am Fluss und an
   einem Weg. Davor liegt ein Steg mit Ruderboot. Fischer in blauer Kleidung mit Strickmütze und
   Fischkorb setzen sich mit der Angel ans Ufer; die rote Pose wippt, bis etwas anbeißt.
@@ -110,18 +120,41 @@ von oben auf das Dorf.
   - **Schlachtross** (50 Gold, ab Stall Stufe 2): +2 Kampfkraft, 40 % besser, 20 % schneller,
     mit Rüstung.
 - **Wildpferde fangen:** Auf der Weltkarte grasen drei Herden (Wildpferde am Weidenhang,
-  Pferdeweide in der Au, Rossheide); sie werden wie andere Orte vom Kundschafter entdeckt. Tippe auf eine Herde und auf „Pferde fangen“ (30 Nahrung Proviant). Die
-  Pferdeknechte ziehen los, fangen so viele Pferde, wie die Herde hat und im Stall Platz ist, und
-  führen sie heim. Danach ist die Herde 20 Minuten scheu. Die Reise läuft auch weiter, wenn das
-  Spiel geschlossen ist.
+  Pferdeweide in der Au, Rossheide); sie werden wie andere Orte vom Kundschafter entdeckt. Tippe auf eine Herde und auf „Pferde fangen“ (30 Nahrung Proviant). Nur
+  **Pferdeknechte** fangen Pferde: Gib im Zunfthaus einem Helfer diesen Beruf (2 Plätze, Stall
+  Stufe 2: 3). Alle Pferdeknechte, die gerade im Dorf sind, ziehen los und sind solange nicht im
+  Dorf. Der Beste unter ihnen bestimmt, wie viele Pferde sie heimführen (Lehrling 1, Geselle 2,
+  Meister 3, höchstens so viele, wie die Herde hat und im Stall Platz ist) und wie schnell sie
+  sind (Geselle 10 %, Meister 20 % schneller). Jedes heimgeführte Pferd bringt jedem 4 Erfahrung.
+  Danach ist die Herde 20 Minuten scheu. Die Reise läuft auch weiter, wenn das Spiel geschlossen
+  ist. Eine Reise aus einem älteren Spielstand endet wie früher und bringt die ganze Herde.
+- **Späherturm** (ab Level 10, braucht das Zunfthaus, nur einmal, 120 Holz, 60 Stein,
+  20 Nahrung): ein hoher Holzturm mit Leiter, Plattform und blauer Fahne. Hier arbeitet der
+  Kundschafter. Auf Stufe 2 (200 Holz, 140 Stein, 30 Gold) bekommt der Turm einen Steinsockel,
+  und der Kundschafter sieht am Ziel 1 Feld weiter. Solange er unterwegs ist, lässt sich der
+  Turm nicht abreißen. Dazu gibt es die Aufgabe „Baue einen Späherturm“.
+- **Dorf-Übersicht:** Tippe oben auf die Zahl der Bewohner (oder im Menü auf „Dorf-Übersicht“).
+  Das Fenster zeigt alle Bewohner mit Beruf, Stufe und was sie gerade tun, dazu alle Soldaten und
+  Pferde. Wer aufsteigen kann, steht ganz oben unter „Bereit zum Aufstieg“ und lässt sich gleich
+  dort befördern. Ein goldener Punkt an der Bewohner-Zahl zeigt, dass jemand so weit ist. Das Auge
+  springt zur Figur im Dorf, das Haus-Symbol zu ihrem Haus, wenn sie gerade drinnen ist.
+- **Roter Punkt an „Weltkarte“:** Er erscheint, wenn der Kundschafter oder die Pferdeknechte
+  zurück sind oder eine Herde nicht mehr scheu ist, und verschwindet, sobald man auf die Karte
+  schaut. Er bleibt auch beim Neuladen.
 - **Weniger Text, Info-Knopf:** Die Fenster zeigen das Wichtigste als kleine Zahlen und Knöpfe.
   Das kleine „i“ klappt die ausführliche Erklärung zu einem Gebäude, einem Beruf oder einem Ort
   auf.
 - **Weltkarte** (ab Level 10): Der Knopf „Weltkarte“ zeigt das Land rund um Eichenau. Nur die
   nähere Umgebung ist bekannt, alles andere liegt unter Nebel. Tippe in den Nebel und schicke
-  einen **Kundschafter** los (25 Nahrung Proviant, immer nur einer). Er läuft in Echtzeit hin
+  deinen **Kundschafter** los (25 Nahrung Proviant). Dafür brauchst du einen Späherturm und im
+  Zunfthaus einen Bewohner mit dem Beruf Kundschafter, der Lohn bekommt und im Dorf ist. Er
+  verlässt das Dorf am Kartenrand, läuft in Echtzeit hin
   (3,5 Sekunden pro Kartenfeld), schaut sich um und kommt zurück; auch dann, wenn das Spiel
-  geschlossen ist. Was er unterwegs sieht, bleibt aufgedeckt. Um fremde Dörfer, Räuberlager und
+  geschlossen ist. Steht ein freies Pferd im Stall, reitet er auf dem besten davon: auf einem
+  Wildpferd 1,5-mal so schnell, auf einem Reitpferd 1,75-mal, auf einem Schlachtross doppelt so
+  schnell. Auf der Karte sieht man ihn dann reiten, und das Pferd ist solange nicht im Stall.
+  Als Geselle ist er 10 % schneller und sieht am Ziel 1 Feld weiter, als Meister 20 % und 2 Felder.
+  Jede Reise bringt ihm Erfahrung (6 Reisen bis zum Gesellen). Was er unterwegs sieht, bleibt aufgedeckt. Um fremde Dörfer, Räuberlager und
   Tierhöhlen läuft er im Abstand von 2 Feldern herum (nur das Ziel selbst betritt er); die
   gepunktete Linie zeigt den Umweg schon vorher, und die Reisezeit zählt ihn mit. Auf der Karte gibt es 4 fremde
   Völker, 3 Räuberlager, 2 Lager wilder Tiere und 3 Fundorte. Jeder entdeckte Ort bringt 15 EP;
@@ -211,7 +244,7 @@ von oben auf das Dorf.
   die Taste R) dreht ein Gebäude um eine Vierteldrehung. Die Tür zeigt dann in eine andere
   Richtung, und die Bewohner stehen vor der neuen Tür.
 - **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
-- **Level und Aufgaben:** 69 Aufgaben führen bis Level 10 und weiter über die Weltkarte. Erfahrung gibt es vor allem für
+- **Level und Aufgaben:** 70 Aufgaben führen bis Level 10 und weiter über die Weltkarte. Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
 
 Ziel ist eine App für iPhone (und Android). Bis dahin läuft das Spiel im Browser.

@@ -136,9 +136,12 @@ export function scoutRoute(x: number, z: number): Vec2[] {
   return route.map((p) => ({ ...p }));
 }
 
-/** Dauer des Hinwegs zu einem Ziel in Millisekunden (auf dem Weg um fremde Orte herum) */
-export function scoutOutMs(x: number, z: number): number {
-  return Math.round(routeLength(scoutRoute(x, z)) * SCOUT.msPerUnit);
+/**
+ * Dauer des Hinwegs zu einem Ziel in Millisekunden (auf dem Weg um fremde Orte herum);
+ * factor < 1 für einen erfahrenen Kundschafter oder einen zu Pferd
+ */
+export function scoutOutMs(x: number, z: number, factor = 1): number {
+  return Math.round(routeLength(scoutRoute(x, z)) * SCOUT.msPerUnit * factor);
 }
 
 /** Weg einer Reise; ältere Reisen ohne gespeicherten Weg gehen geradeaus */
@@ -185,22 +188,23 @@ export function tripStrips(t: ScoutTrip, now: number): Strip[] {
     const b = line[i];
     const len = Math.hypot(b.x - a.x, b.z - a.z);
     const k = len > 0 ? Math.min(1, rest / len) : 1;
-    out.push([a.x, a.z, round2(a.x + (b.x - a.x) * k), round2(a.z + (b.z - a.z) * k), SCOUT.trailSight]);
+    out.push([a.x, a.z, round2(a.x + (b.x - a.x) * k), round2(a.z + (b.z - a.z) * k), t.trail ?? SCOUT.trailSight]);
     rest -= len;
     if (rest <= 0) break;
   }
   if (e >= t.out) {
     const look = Math.min(1, (e - t.out) / SCOUT.lookMs);
-    out.push([t.x, t.z, t.x, t.z, round2(SCOUT.trailSight + (SCOUT.sight - SCOUT.trailSight) * look)]);
+    const trail = t.trail ?? SCOUT.trailSight;
+    out.push([t.x, t.z, t.x, t.z, round2(trail + ((t.sight ?? SCOUT.sight) - trail) * look)]);
   }
   return out;
 }
 
 /* ---------- Pferdeknechte ---------- */
 
-/** Dauer des Hinwegs der Pferdeknechte zu einer Herde in Millisekunden */
-export function catchOutMs(x: number, z: number): number {
-  return Math.round(routeLength(scoutRoute(x, z)) * HORSES.catchMsPerUnit);
+/** Dauer des Hinwegs der Pferdeknechte zu einer Herde in Millisekunden; factor < 1 für erfahrene */
+export function catchOutMs(x: number, z: number, factor = 1): number {
+  return Math.round(routeLength(scoutRoute(x, z)) * HORSES.catchMsPerUnit * factor);
 }
 
 /** Hin, Pferde einfangen und zurück */

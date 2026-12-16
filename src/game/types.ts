@@ -7,7 +7,7 @@ export type Cost = Partial<Resources>;
 /** Waren, die man am Markt gegen Gold handeln kann */
 export type TradeKey = Exclude<ResKey, 'gold'>;
 
-export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'zunfthaus' | 'fischerhuette' | 'markt' | 'baeckerei' | 'schmiede' | 'kaserne' | 'uebungsplatz' | 'stall';
+export type BuildingType = 'haus' | 'feld' | 'lager' | 'brunnen' | 'saege' | 'muehle' | 'steinbruch' | 'zunfthaus' | 'fischerhuette' | 'markt' | 'baeckerei' | 'schmiede' | 'kaserne' | 'uebungsplatz' | 'stall' | 'spaeherturm';
 
 /** Punkt auf dem Boden (Welt-Koordinaten, 1 Einheit = 1 Feld) */
 export interface Vec2 {
@@ -213,6 +213,13 @@ export interface ScoutTrip {
   seen: boolean;
   /** Fundorte, deren Schätze er mit nach Hause bringt */
   carry: string[];
+  /** Seit Version 0.0.17: der Kundschafter (Id in state.people); fehlt bei älteren Reisen */
+  who?: number;
+  /** Das Pferd, auf dem er reitet (Id in state.horses) */
+  horse?: number;
+  /** So weit sieht er am Ziel und links und rechts vom Weg (fehlt: SCOUT.sight und SCOUT.trailSight) */
+  sight?: number;
+  trail?: number;
 }
 
 /** Pferdeknechte unterwegs zu einer Herde Wildpferde */
@@ -225,6 +232,10 @@ export interface CatchTrip {
   out: number;
   /** Weg von Eichenau zur Herde */
   route: Vec2[];
+  /** Seit Version 0.0.17: die Pferdeknechte (Ids in state.people); fehlt bei älteren Reisen */
+  who?: number[];
+  /** So viele Pferde können sie höchstens nach Hause führen (fehlt: die ganze Herde) */
+  max?: number;
 }
 
 /** Stand der Weltkarte */
@@ -247,7 +258,12 @@ export interface MapState {
   catch: CatchTrip | null;
   /** Herden, die bis zu diesem Zeitpunkt scheu sind und sich nicht fangen lassen */
   shy: Record<string, number>;
+  /** Wer seit dem letzten Blick auf die Weltkarte zurückgekommen ist (Punkt am Knopf „Weltkarte“) */
+  news: ('scout' | 'catch')[];
 }
+
+/** Neuigkeit auf der Weltkarte: jemand ist zurück oder eine Herde ist nicht mehr scheu */
+export type MapNews = { kind: 'scout' | 'catch' } | { kind: 'herd'; place: string };
 
 /** Alles, was gespeichert wird */
 export interface GameState {
@@ -275,6 +291,8 @@ export interface GameState {
   paths: [number, number][];
   /** Zaunfelder */
   fences: [number, number][];
+  /** Zaunfelder mit Tor: Hier gehen Bewohner hindurch, statt darüber zu steigen */
+  gates: [number, number][];
   trees: Record<number, TreeState>;
   rocks: Record<number, RockState>;
   stats: Stats;
@@ -295,7 +313,9 @@ export type Task =
   /** Nur Baumeister: an einer Baustelle oder Aufwertung arbeiten */
   | { type: 'build'; building: number }
   /** Nur Soldaten: auf einem Übungsplatz an einem Platz üben (bow = als Bogenschütze) */
-  | { type: 'drill'; building: number; spot: number; bow?: boolean };
+  | { type: 'drill'; building: number; spot: number; bow?: boolean }
+  /** Nur Pferdeknechte: vor dem Stall die Pferde striegeln und füttern */
+  | { type: 'groom'; building: number };
 
 /** Bewohner arbeiten für Rohstoffe, Baumeister bauen, Soldaten üben */
 export type Role = 'worker' | 'builder' | 'soldier';
@@ -320,6 +340,8 @@ export interface Villager {
   troop?: TroopKind;
   /** Nur Reiter: Stufe seines Pferdes, damit die Grafik das Pferd zeigt */
   horse?: number;
+  /** Bewohner auf einem Pferd aus dem Stall (Id in state.horses), etwa der Kundschafter auf dem Weg hinaus */
+  mount?: number;
   /** Bewohner und Soldaten: bereit für den nächsten Aufstieg (kostet Gold) */
   ready?: boolean;
   /** Soldaten und Berufstätige: Pause nach einer Übung oder Arbeit bis zu diesem Zeitpunkt */

@@ -19,7 +19,8 @@ export class Hud {
   constructor(private readonly game: Game) {
     byId('res').innerHTML =
       RES_ORDER.map((k) => `<div class="pill" id="p-${k}" title="${RES_NAMES[k]}">${icon(k, undefined, RES_NAMES[k])}<span id="v-${k}">0</span><small class="cap" id="c-${k}"></small><small class="nm">${RES_NAMES[k]}</small></div>`).join('') +
-      `<div class="pill" id="p-people" title="Freie Helfer">${icon('people', undefined, 'Freie Helfer')}<span id="v-people">0</span><small class="nm">frei</small></div>`;
+      // Tippen öffnet die Dorf-Übersicht; der goldene Punkt zeigt, dass jemand aufsteigen kann
+      `<button type="button" class="pill" id="p-people" title="Freie Helfer">${icon('people', undefined, 'Freie Helfer')}<span id="v-people">0</span><small class="nm">frei</small><i class="rdot" hidden></i></button>`;
   }
 
   /** Erzwingt beim nächsten render() ein vollständiges Neuzeichnen */
@@ -37,7 +38,8 @@ export class Hud {
     const hungry = this.game.isHungry();
     const unpaid = this.game.unpaidWorkers().length;
     const wages = this.game.wageTotal();
-    const key = [s.res.wood, s.res.food, s.res.stone, s.res.gold, free, total, jobs, s.xp, s.level, this.game.capacity('wood'), hungry, unpaid, wages].join();
+    const ready = this.game.readyWorkers().length + this.game.readySoldiers().length;
+    const key = [s.res.wood, s.res.food, s.res.stone, s.res.gold, free, total, jobs, s.xp, s.level, this.game.capacity('wood'), hungry, unpaid, wages, ready].join();
     if (key !== this.key) {
       this.key = key;
       for (const k of RES_ORDER) {
@@ -62,7 +64,11 @@ export class Hud {
       gold.classList.toggle('warn', unpaid > 0);
       gold.title = `Gold: ${s.res.gold}${wages ? ` · Lohn: ${wages} Gold alle ${WAGE_MINUTES} Minuten` : ''}${unpaid ? ` · ${unpaid} ${unpaid === 1 ? 'Bewohner wartet' : 'Bewohner warten'} auf Lohn!` : ''}`;
       byId('v-people').textContent = `${free}/${total}`;
-      byId('p-people').title = `Freie Helfer: ${free} von ${total}${jobs ? ` · ${jobs} ${jobs === 1 ? 'Bewohner arbeitet' : 'Bewohner arbeiten'} im Beruf von selbst` : ''}`;
+      const people = byId('p-people');
+      const up = ready ? ` · ${ready} ${ready === 1 ? 'kann' : 'können'} aufsteigen` : '';
+      people.title = `Freie Helfer: ${free} von ${total}${jobs ? ` · ${jobs} ${jobs === 1 ? 'Bewohner arbeitet' : 'Bewohner arbeiten'} im Beruf von selbst` : ''}${up} · Tippen: Dorf-Übersicht`;
+      people.setAttribute('aria-label', `Dorf-Übersicht. Freie Helfer: ${free} von ${total}${up}`);
+      (people.querySelector('.rdot') as HTMLElement).hidden = !ready;
       byId('lvl').textContent = String(s.level);
       const { lo, hi } = this.game.xpRange();
       if (hi === null) {

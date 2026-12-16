@@ -49,6 +49,7 @@ import {
   WAGE_MINUTES,
   WORLD_MAP,
   XP_LEVELS,
+  workUnit,
   YIELD,
   armyPower,
   atLevel,
@@ -86,6 +87,7 @@ import type {
   GameState,
   HorseData,
   Identity,
+  MapNews,
   MapState,
   PersonData,
   ResKey,
@@ -173,10 +175,11 @@ function emptyState(): GameState {
     people: [],
     paths: [],
     fences: [],
+    gates: [],
     trees: {},
     rocks: {},
     stats: { chop: 0, harvest: 0, mine: 0, path: 0, fence: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, fish: 0, wages: 0, horses: 0, riders: 0, horseUps: 0, ranked: 0, built: {} },
-    map: { opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null, catch: null, shy: {} },
+    map: { opened: false, seen: [], known: [], looted: [], viewed: [], raided: {}, scout: null, catch: null, shy: {}, news: [] },
     battle: null,
     quest: 0,
     qv: QUEST_VERSION,
@@ -210,7 +213,9 @@ export function normalizeState(o: any): GameState | null {
     trees: o.trees ?? {},
     rocks: o.rocks ?? {},
     // Zäune gibt es seit Version 0.0.14
-    fences: Array.isArray(o.fences) ? o.fences.filter((f: unknown) => Array.isArray(f) && f.length === 2 && isNum(f[0]) && isNum(f[1])).map(([x, z]: [number, number]) => [x, z]) : [],
+    fences: cellPairs(o.fences),
+    // Tore seit Version 0.0.17; nur auf Feldern, auf denen noch ein Zaun steht
+    gates: cellPairs(o.gates).filter(([x, z]) => cellPairs(o.fences).some(([a, b]) => a === x && b === z)),
     surplus: { ...(o.surplus ?? {}) },
     stats: { ...base.stats, ...(o.stats ?? {}), built: { ...(o.stats?.built ?? {}) } },
     buildings: o.buildings
@@ -328,6 +333,9 @@ export const expIn = (p: Identity | undefined, k: JobKind): number => p?.exp?.[k
 const totalExp = (p: Identity): number => Object.values(p.exp ?? {}).reduce((n: number, e) => n + (e ?? 0), 0);
 
 const isNum = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+/** Liste von Feldern [x, z] aus einem alten Spielstand; Ungültiges fällt weg */
+const cellPairs = (list: unknown): [number, number][] =>
+  Array.isArray(list) ? list.filter((f: unknown) => Array.isArray(f) && f.length === 2 && isNum(f[0]) && isNum(f[1])).map(([x, z]: [number, number]) => [x, z]) : [];
 /** „zum Krieger“, „zur Bogenschützin“, „zum Reiter“ */
 const toTroop = (k: TroopKind, f?: boolean): string => (f ? `zur ${titleFor(TROOPS[k].name, true)}` : `zum ${k === 'bogner' ? 'Bogenschützen' : TROOPS[k].name}`);
 /** „zum Kämpfer“, „zur Meisterschützin“ */
@@ -360,16 +368,36 @@ function normalizeMap(o: any): MapState {
     if (!Array.isArray(r) || r.length < 2 || !r.every((p) => p && isNum(p.x) && isNum(p.z))) return {};
     return { route: r.map((p: Vec2) => ({ x: p.x, z: p.z })) };
   };
+  // Kundschafter mit Namen, Pferd und Sichtweite gibt es seit Version 0.0.17; ältere Reisen enden wie bisher
   const scout: ScoutTrip | null =
     t && isNum(t.x) && isNum(t.z) && isNum(t.start) && isNum(t.out)
-      ? { x: t.x, z: t.z, start: t.start, out: Math.max(0, t.out), seen: !!t.seen, carry: ids(t.carry), ...route(t.route) }
+      ? {
+          x: t.x,
+          z: t.z,
+          start: t.start,
+          out: Math.max(0, t.out),
+          seen: !!t.seen,
+          carry: ids(t.carry),
+          ...route(t.route),
+          ...(isNum(t.who) ? { who: t.who } : {}),
+          ...(isNum(t.horse) ? { horse: t.horse } : {}),
+          ...(isNum(t.sight) && t.sight > 0 ? { sight: t.sight } : {}),
+          ...(isNum(t.trail) && t.trail > 0 ? { trail: t.trail } : {}),
+        }
       : null;
   // Pferdeknechte gibt es seit Version 0.0.16
   const c = m.catch;
   const herd = c && typeof c.place === 'string' ? placeById(c.place) : undefined;
   const trip: CatchTrip | null =
     c && isHerd(herd) && isNum(c.start) && isNum(c.out)
-      ? { place: herd.id, start: c.start, out: Math.max(0, c.out), route: route(c.route).route ?? [{ x: HOME_PLACE.x, z: HOME_PLACE.z }, { x: herd.x, z: herd.z }] }
+      ? {
+          place: herd.id,
+          start: c.start,
+          out: Math.max(0, c.out),
+          route: route(c.route).route ?? [{ x: HOME_PLACE.x, z: HOME_PLACE.z }, { x: herd.x, z: herd.z }],
+          ...(Array.isArray(c.who) ? { who: [...new Set<number>(c.who.filter(isNum))] } : {}),
+          ...(isNum(c.max) && c.max >= 0 ? { max: Math.floor(c.max) } : {}),
+        }
       : null;
   return {
     opened: !!m.opened,
@@ -381,6 +409,8 @@ function normalizeMap(o: any): MapState {
     scout,
     catch: trip,
     shy: Object.fromEntries(Object.entries(m.shy && typeof m.shy === 'object' ? m.shy : {}).filter(([id, t]) => isHerd(placeById(id)) && isNum(t))) as Record<string, number>,
+    // Seit Version 0.0.17
+    news: Array.isArray(m.news) ? [...new Set<'scout' | 'catch'>(m.news.filter((n: unknown) => n === 'scout' || n === 'catch'))] : [],
   };
 }
 
@@ -438,6 +468,8 @@ export class Game {
   private bid: number[][] = [];
   private path: boolean[][] = [];
   private fence: boolean[][] = [];
+  /** Zaunfelder mit Tor */
+  private gate: boolean[][] = [];
   private villagerSeq = 1;
   private slowAcc = 0;
   private saveAcc = 0;
@@ -466,8 +498,8 @@ export class Game {
       size: world.size,
       minCost: 1 / TIMING.pathBonus,
       walkable: (x, z) => this.walkable(x, z),
-      // Über Zäune steigen sie nur, wenn es nicht anders geht
-      cost: (x, z) => (this.fence[x][z] ? FENCE.climb : this.path[x][z] ? 1 / TIMING.pathBonus : 1),
+      // Über Zäune steigen sie nur, wenn es nicht anders geht; durch ein Tor gehen sie wie über die Wiese
+      cost: (x, z) => (this.fence[x][z] && !this.gate[x][z] ? FENCE.climb : this.path[x][z] ? 1 / TIMING.pathBonus : 1),
     };
     this.soldierGrid = { ...this.grid, walkable: (x, z) => this.walkable(x, z) || this.isYard(x, z) };
     const loaded = this.load();
@@ -505,6 +537,11 @@ export class Game {
   }
   hasFence(x: number, z: number): boolean {
     return this.inBounds(x, z) && this.fence[x][z];
+  }
+
+  /** Steht auf diesem Zaunfeld ein Tor? */
+  hasGate(x: number, z: number): boolean {
+    return this.inBounds(x, z) && this.gate[x][z];
   }
   buildingIdAt(x: number, z: number): number {
     return this.inBounds(x, z) ? this.bid[x][z] : 0;
@@ -754,6 +791,9 @@ export class Game {
     if (b.type === 'stall' && this.state.map.catch) {
       return { short: 'Pferdeknechte unterwegs', long: 'Deine Pferdeknechte bringen gleich Pferde. Warte, bis sie zurück sind.' };
     }
+    if (b.type === 'spaeherturm' && this.state.map.scout?.who !== undefined) {
+      return { short: 'Kundschafter unterwegs', long: 'Dein Kundschafter ist auf der Weltkarte unterwegs. Warte, bis er zurück ist.' };
+    }
     return null;
   }
   buildProgress(b: BuildingData, now = this.now()): number {
@@ -964,7 +1004,11 @@ export class Game {
   /** Pferde ohne Reiter, die auch keinem Reiter in Ausbildung versprochen sind; die besten zuerst */
   freeHorses(): HorseData[] {
     const promised = this.barracks()?.training?.horse;
-    return this.state.horses.filter((h) => h.rider === undefined && h.id !== promised).sort((a, c) => c.level - a.level || a.id - c.id);
+    return this.state.horses.filter((h) => h.rider === undefined && h.id !== promised && !this.horseOut(h.id)).sort((a, c) => c.level - a.level || a.id - c.id);
+  }
+  /** Ist dieses Pferd gerade nicht im Stall, weil der Kundschafter darauf reitet? */
+  horseOut(id: number): boolean {
+    return this.state.map.scout?.horse === id || this.villagers.some((v) => v.mount === id) || this.leavers.some((v) => v.mount === id);
   }
   /** Das Pferd, auf dem dieser Soldat reitet */
   horseOf(soldier: number): HorseData | undefined {
@@ -972,12 +1016,14 @@ export class Game {
   }
   /** Pferde im Dorf (ohne die, deren Reiter gerade im Kampf ist) */
   homeHorses(): HorseData[] {
-    return this.state.horses.filter((h) => h.rider === undefined || !this.inBattle(h.rider));
+    const out = this.state.map.scout?.horse;
+    return this.state.horses.filter((h) => h.id !== out && (h.rider === undefined || !this.inBattle(h.rider)));
   }
   /** Warum dieses Pferd gerade nicht verbessert werden kann, oder null */
   horseUpgradeBlocker(h: HorseData): Blocker | null {
     const next = HORSE_LEVELS[h.level];
     if (!next) return { short: 'Bestes Pferd', long: `${h.name} ist schon ein ${HORSE_LEVELS[h.level - 1].name}. Besser wird kein Pferd.` };
+    if (this.horseOut(h.id)) return { short: 'Unterwegs', long: `${h.name} ist mit deinem Kundschafter unterwegs.` };
     const stall = this.stall();
     if (!stall?.done) return { short: 'Stall wird gebaut', long: 'Dein Stall wird noch gebaut.' };
     if (stall.level < next.stall) {
@@ -1004,10 +1050,37 @@ export class Game {
     const t = this.state.map.catch;
     return t ? Math.max(0, t.start + catchMs(t) - now) : 0;
   }
-  /** Ganze Reise zu einer Herde: hin, einfangen und zurück */
+  /** Ganze Reise zu einer Herde: hin, einfangen und zurück (mit den Pferdeknechten, die jetzt losziehen würden) */
   catchTripMs(id: string): number {
     const p = placeById(id);
-    return isHerd(p) ? catchOutMs(p.x, p.z) * 2 + HORSES.catchMs : 0;
+    return isHerd(p) ? catchOutMs(p.x, p.z, this.catchFactor()) * 2 + HORSES.catchMs : 0;
+  }
+  /** Ganze Dauer der laufenden Reise der Pferdeknechte; 0 = zu Hause */
+  catchTotalMs(): number {
+    const t = this.state.map.catch;
+    return t ? catchMs(t) : 0;
+  }
+  /** Namen der Pferdeknechte, die gerade unterwegs sind (leer bei älteren Reisen) */
+  catchNames(): string[] {
+    const ids = this.state.map.catch?.who ?? [];
+    return ids.map((id) => this.state.people.find((p) => p.id === id)?.name).filter((n): n is string => !!n);
+  }
+  /** Pferdeknechte, die jetzt zu einer Herde losziehen würden (alle, die im Dorf sind und Lohn bekommen) */
+  catchCrew(): PersonData[] {
+    return this.readyFor('pferdeknecht');
+  }
+  /** So viele Pferde können diese Pferdeknechte nach Hause führen */
+  catchLead(crew = this.catchCrew()): number {
+    return crew.reduce((n, p) => n + atLevel(HORSES.lead, this.jobRank(p, 'pferdeknecht') + 1), 0);
+  }
+  /** Faktor auf die Reisezeit: Der erfahrenste Pferdeknecht führt die anderen */
+  catchFactor(crew = this.catchCrew()): number {
+    return crew.reduce((f, p) => Math.min(f, JOB_RANKS[this.jobRank(p, 'pferdeknecht')].work), 1);
+  }
+  /** Wie viele Pferde die Pferdeknechte gerade von dieser Herde mitbringen würden */
+  catchCount(id: string): number {
+    const p = placeById(id);
+    return isHerd(p) ? Math.min(p.herd, this.stallRoom(), this.catchLead()) : 0;
   }
   /** Bis zu diesem Zeitpunkt ist eine Herde scheu; 0 = nicht scheu */
   shyUntil(id: string, now = this.now()): number {
@@ -1034,7 +1107,7 @@ export class Game {
     }
     const shy = this.shyUntil(id);
     if (shy) return { short: 'Herde ist scheu', long: `Die Pferde sind noch scheu. In ${formatDuration((shy - this.now()) / 1000)} kannst du hier wieder welche fangen.` };
-    return this.resourceBlocker(HORSES.catchCost);
+    return this.travelBlocker('pferdeknecht') ?? this.resourceBlocker(HORSES.catchCost);
   }
 
   /* ---------------- Abfragen: Bewohner und Berufe ---------------- */
@@ -1089,7 +1162,7 @@ export class Game {
     const left = this.worksToNextRank(p, k) ?? 0;
     if (left > 0) {
       const er = p.f ? 'sie' : 'er';
-      return { short: `Noch ${left} ${left === 1 ? 'Arbeit' : 'Arbeiten'}`, long: `${p.name} braucht noch ${left} ${left === 1 ? 'Arbeit' : 'Arbeiten'}. Dann kann ${er} ${titleFor(next.name, p.f)} werden.` };
+      return { short: `Noch ${left} ${workUnit(k, left)}`, long: `${p.name} braucht noch ${left} ${workUnit(k, left)}. Dann kann ${er} ${titleFor(next.name, p.f)} werden.` };
     }
     if (p.away) return { short: 'Fortgezogen', long: `${p.name} ist gerade nicht im Dorf.` };
     return this.goldBlocker(promoteGold('job', this.jobRank(p, k) + 1));
@@ -1161,6 +1234,8 @@ export class Game {
     else if (t?.type === 'chop') doing = there ? 'hackt Holz' : 'geht Holz hacken';
     else if (t?.type === 'mine') doing = there ? 'haut Stein' : 'geht zum Felsen';
     else if (t?.type === 'fish') doing = there ? 'angelt' : 'geht angeln';
+    else if (t?.type === 'groom') doing = there ? 'striegelt die Pferde' : 'geht zum Stall';
+    else if (v.mount !== undefined) doing = 'bringt das Pferd in den Stall';
     else if (t?.type === 'harvest') {
       const bakery = site(t.building)?.type === 'baeckerei';
       doing = there ? (bakery ? 'holt Brot' : 'erntet das Feld') : bakery ? 'geht zur Bäckerei' : 'geht zum Feld';
@@ -1168,6 +1243,7 @@ export class Game {
     else if (v.inside) doing = 'ist zu Hause';
     else if (v.entering) doing = 'geht nach Hause';
     else if (k && now < (v.restUntil ?? 0)) doing = 'macht eine Pause';
+    else if (k === 'kundschafter') doing = 'wartet auf die nächste Reise';
     else if (k) doing = 'sucht Arbeit';
     else doing = v.route.length ? 'spaziert durchs Dorf' : 'wartet auf deinen Auftrag';
     const name = p?.name ?? 'Bewohner';
@@ -1181,7 +1257,7 @@ export class Game {
         ? { value: 1, text: 'Hat ausgelernt' }
         : left === 0
           ? { value: 1, text: `Bereit: ${titleFor(next.name, f)} für ${promoteGold('job', r + 1)} Gold`, ready: true }
-          : { value: Math.max(0, Math.min(1, (expIn(p, k) - JOB_RANKS[r].exp) / (next.exp - JOB_RANKS[r].exp))), text: `Noch ${left} ${left === 1 ? 'Arbeit' : 'Arbeiten'} bis ${titleFor(next.name, f)}` };
+          : { value: Math.max(0, Math.min(1, (expIn(p, k) - JOB_RANKS[r].exp) / (next.exp - JOB_RANKS[r].exp))), text: `Noch ${left} ${workUnit(k, left)} bis ${titleFor(next.name, f)}` };
     return { id, name, title, doing, progress };
   }
   /** Warum gerade niemand diesen Beruf bekommen kann */
@@ -1362,7 +1438,7 @@ export class Game {
       const b = this.getBuilding(task.building);
       return atLevel(ARMY.drillMs, b?.level ?? 1);
     }
-    const base = task.type === 'chop' ? TIMING.chopMs : task.type === 'mine' ? TIMING.mineMs : task.type === 'fish' ? FISHING.fishMs : TIMING.harvestMs;
+    const base = task.type === 'chop' ? TIMING.chopMs : task.type === 'mine' ? TIMING.mineMs : task.type === 'fish' ? FISHING.fishMs : task.type === 'groom' ? HORSES.groomMs : TIMING.harvestMs;
     const skill = v?.job ? (JOB_RANKS[v.jobRank ?? 0]?.work ?? 1) : 1;
     return base * skill * this.bonus('brunnen', EFFECTS.wellWork) * this.toolFactor() * (this.isHungry() ? FOOD.hungerWork : 1);
   }
@@ -1490,9 +1566,86 @@ export class Game {
     const t = this.state.map.scout;
     return t ? Math.max(0, t.start + tripMs(t) - now) : 0;
   }
-  /** Ganze Reise zu einem Ziel: hin, umschauen und zurück */
+  /** Ganze Reise zu einem Ziel: hin, umschauen und zurück (mit dem Kundschafter und Pferd, die jetzt losziehen würden) */
   scoutTripMs(x: number, z: number): number {
-    return scoutOutMs(x, z) * 2 + SCOUT.lookMs;
+    return scoutOutMs(x, z, this.scoutFactor()) * 2 + SCOUT.lookMs;
+  }
+  /** Ganze Dauer der laufenden Reise des Kundschafters; 0 = zu Hause */
+  scoutTotalMs(): number {
+    const t = this.state.map.scout;
+    return t ? tripMs(t) : 0;
+  }
+  /** Der fertige Späherturm (es gibt höchstens einen) */
+  spyTower(): BuildingData | undefined {
+    return this.state.buildings.find((b) => b.type === 'spaeherturm' && b.done);
+  }
+  /** Ist dieser Bewohner gerade auf der Weltkarte unterwegs? */
+  onTrip(person: number): 'scout' | 'catch' | null {
+    const m = this.state.map;
+    if (m.scout?.who === person) return 'scout';
+    if (m.catch?.who?.includes(person)) return 'catch';
+    return null;
+  }
+  /** Bewohner mit diesem Beruf, die im Dorf sind und Lohn bekommen: Sie können auf Reisen gehen */
+  private readyFor(k: JobKind): PersonData[] {
+    const now = this.now();
+    return this.jobHolders(k).filter((p) => !this.onTrip(p.id) && this.isPaid(p, now) && this.villagers.some((v) => v.person === p.id && !v.leaving));
+  }
+  /** Der Kundschafter, der jetzt losziehen würde (der erfahrenste), oder undefined */
+  scoutReady(): PersonData | undefined {
+    return this.readyFor('kundschafter')[0];
+  }
+  /** Das Pferd, auf dem der Kundschafter reiten würde: das beste freie im Stall */
+  scoutHorse(): HorseData | undefined {
+    return this.stall()?.done ? this.freeHorses()[0] : undefined;
+  }
+  /** Faktor auf die Reisezeit: Erfahrung im Beruf und ein Pferd machen ihn schneller */
+  scoutFactor(p = this.scoutReady(), horse = this.scoutHorse()): number {
+    const rank = p ? JOB_RANKS[this.jobRank(p, 'kundschafter')].work : 1;
+    return rank / (horse ? atLevel(SCOUT.ride, horse.level) : 1);
+  }
+  /** So weit sieht der Kundschafter am Ziel und links und rechts vom Weg */
+  scoutSight(p = this.scoutReady()): { sight: number; trail: number } {
+    const r = p ? this.jobRank(p, 'kundschafter') + 1 : 1;
+    const tower = this.spyTower();
+    return {
+      sight: SCOUT.sight + atLevel(SCOUT.rankSight, r) + (tower ? atLevel(SCOUT.towerSight, tower.level) : 0),
+      trail: SCOUT.trailSight + atLevel(SCOUT.rankTrail, r),
+    };
+  }
+  /** Name des Kundschafters, der gerade unterwegs ist (oder der als Nächstes losziehen würde) */
+  scoutName(): string | undefined {
+    const id = this.state.map.scout?.who;
+    const p = id === undefined ? this.scoutReady() : this.state.people.find((q) => q.id === id);
+    return p?.name;
+  }
+  /** Das Pferd, auf dem der Kundschafter gerade unterwegs ist */
+  scoutMount(): HorseData | undefined {
+    const id = this.state.map.scout?.horse;
+    return id === undefined ? undefined : this.state.horses.find((h) => h.id === id);
+  }
+  /** Warum gerade kein Kundschafter losziehen kann (Späherturm, Beruf, Lohn), oder null */
+  private scoutPersonBlocker(): Blocker | null {
+    if (!this.spyTower()) {
+      const site = this.state.buildings.some((b) => b.type === 'spaeherturm');
+      return site
+        ? { short: 'Späherturm wird gebaut', long: 'Dein Späherturm wird noch gebaut. Danach machst du im Zunfthaus einen Bewohner zum Kundschafter.' }
+        : { short: 'Braucht Späherturm', long: 'Baue zuerst einen Späherturm. Im Zunfthaus machst du dann einen Bewohner zum Kundschafter.' };
+    }
+    return this.travelBlocker('kundschafter');
+  }
+  /** Gemeinsam für Kundschafter und Pferdeknechte: Gibt es jemanden mit dem Beruf, der jetzt los kann? */
+  private travelBlocker(k: JobKind): Blocker | null {
+    if (this.readyFor(k).length) return null;
+    const def = JOBS[k];
+    const list = this.jobHolders(k);
+    if (!list.length) {
+      const how = this.guildHall() ? 'Mache im Zunfthaus einen Bewohner' : 'Baue ein Zunfthaus und mache dort einen Bewohner';
+      return { short: `Kein ${def.name}`, long: `${how} zum ${def.name}. Nur ${def.plural} ${k === 'kundschafter' ? 'erkunden die Weltkarte' : 'fangen Wildpferde'}.` };
+    }
+    const now = this.now();
+    if (list.every((p) => !this.isPaid(p, now))) return { short: 'Kein Lohn', long: `${list.length === 1 ? `${list[0].name} bekommt` : `Deine ${def.plural} bekommen`} gerade keinen Lohn und ${list.length === 1 ? 'bleibt' : 'bleiben'} zu Hause. ${this.goldHint()}` };
+    return { short: 'Nicht im Dorf', long: `${list.length === 1 ? `${list[0].name} ist` : `Deine ${def.plural} sind`} gerade nicht im Dorf.` };
   }
   /** Warum der Kundschafter gerade nicht (zu diesem Ziel) aufbrechen kann */
   scoutBlocker(x?: number, z?: number): Blocker | null {
@@ -1504,7 +1657,7 @@ export class Game {
       if (!onMap(x, z, SCOUT.margin)) return { short: 'Zu weit', long: 'Dort endet die bekannte Welt.' };
       if (this.isRevealed(x, z)) return { short: 'Schon erkundet', long: 'Diese Gegend kennst du schon. Tippe in den Nebel, dorthin schickst du deinen Kundschafter.' };
     }
-    return this.costBlocker(SCOUT.cost);
+    return this.scoutPersonBlocker() ?? this.costBlocker(SCOUT.cost);
   }
 
   /* ---------------- Aktionen des Spielers ---------------- */
@@ -1516,7 +1669,32 @@ export class Game {
       this.state.map.opened = true;
       this.save();
     }
+    this.seenMapNews();
     return true;
+  }
+
+  /**
+   * Neuigkeiten für den Punkt am Knopf „Weltkarte“: Kundschafter oder Pferdeknechte sind zurück,
+   * oder eine Herde lässt sich wieder fangen. Sie verschwinden, sobald man auf die Karte schaut.
+   */
+  mapNews(now = this.now()): MapNews[] {
+    if (!this.mapUnlocked()) return [];
+    const m = this.state.map;
+    const herds = Object.entries(m.shy)
+      .filter(([, t]) => t <= now)
+      .map(([place]): MapNews => ({ kind: 'herd', place }));
+    return [...m.news.map((kind): MapNews => ({ kind })), ...herds];
+  }
+
+  /** Die Weltkarte wurde angesehen: Neuigkeiten sind bekannt */
+  seenMapNews(now = this.now()): void {
+    const m = this.state.map;
+    const old = Object.keys(m.shy).filter((id) => m.shy[id] <= now);
+    if (!m.news.length && !old.length) return;
+    m.news = [];
+    // Herden, die nicht mehr scheu sind, brauchen keinen Eintrag mehr
+    for (const id of old) delete m.shy[id];
+    this.save();
   }
 
   /** Einen entdeckten fremden Ort aus der Nähe ansehen (Dorf, Räuberlager, Höhle) */
@@ -1641,15 +1819,106 @@ export class Game {
   sendScout(x: number, z: number): boolean {
     const blocker = this.scoutBlocker(x, z);
     if (blocker) return this.toast(blocker.long);
+    const p = this.scoutReady();
+    if (!p) return false;
     this.pay(SCOUT.cost);
+    // Ein freies Pferd aus dem Stall macht ihn schneller, die Erfahrung im Beruf auch
+    const horse = this.scoutHorse();
     const route = scoutRoute(x, z);
     const end = route[route.length - 1];
-    this.state.map.scout = { x: end.x, z: end.z, start: this.now(), out: scoutOutMs(x, z), seen: false, carry: [], route };
+    const { sight, trail } = this.scoutSight(p);
+    const out = scoutOutMs(x, z, this.scoutFactor(p, horse));
+    this.state.map.scout = { x: end.x, z: end.z, start: this.now(), out, seen: false, carry: [], route, who: p.id, sight, trail, ...(horse ? { horse: horse.id } : {}) };
     this.state.stats.scouts++;
+    this.setOut([p.id], horse);
+    if (horse) this.emit({ type: 'horsesChanged' });
     this.emit({ type: 'scoutChanged' });
-    this.toast(`Dein Kundschafter bricht auf. In ${formatDuration(this.scoutRemainingMs() / 1000)} ist er zurück.`);
+    const er = p.f ? 'sie' : 'er';
+    const how = horse ? `reitet auf ${horse.name} los` : 'bricht auf';
+    this.toast(`${p.name} ${how}. In ${formatDuration(this.scoutRemainingMs() / 1000)} ist ${er} zurück.`);
     this.save();
     return true;
+  }
+
+  /** Bewohner ziehen auf die Weltkarte: Die Figuren gehen (oder reiten) zum Kartenrand und verschwinden dort */
+  private setOut(ids: number[], mount?: HorseData): void {
+    for (const id of ids) {
+      const v = this.villagers.find((w) => w.person === id);
+      if (!v) continue;
+      this.villagers.splice(this.villagers.indexOf(v), 1);
+      if (v.task) this.release(v.task);
+      v.task = null;
+      v.face = null;
+      v.inside = false;
+      v.entering = false;
+      v.leaving = true;
+      if (mount) {
+        // Er sitzt auf: neue Figur mit Pferd
+        v.mount = mount.id;
+        this.emit({ type: 'villagerChanged', villager: v });
+      }
+      if (this.exitRoute(v)) this.leavers.push(v);
+      else this.emit({ type: 'villagerRemoved', id: v.id });
+    }
+  }
+
+  /** Reisende kommen zurück: vom Kartenrand nach Hause; wer ein Pferd hat, reitet zuerst zum Stall */
+  private comeHome(ids: number[], mount?: HorseData): void {
+    for (const id of ids) {
+      // Ist er noch auf dem Weg hinaus (Reise übersprungen), kehrt er gleich um
+      const out = this.leavers.findIndex((w) => w.person === id);
+      if (out >= 0) this.emit({ type: 'villagerRemoved', id: this.leavers.splice(out, 1)[0].id });
+      const p = this.state.people.find((q) => q.id === id);
+      const house = p ? this.getBuilding(p.house) : undefined;
+      if (!p || p.away || !house?.done || this.villagers.some((w) => w.person === id)) continue;
+      const v = this.newWalker('worker', house.id);
+      this.applyPerson(v, p);
+      const stall = mount && this.state.horses.includes(mount) ? this.stall() : undefined;
+      const door = stall?.done ? this.doorCell(stall) : null;
+      const goal = door ?? this.homeCell(v);
+      const r = goal ? findPath(this.gridOf(v), goal, this.edgeCells()) : null;
+      if (!goal || !r) {
+        v.pos = goal ? tileCenter(goal.x, goal.z, this.size) : this.centerOf(house);
+        this.villagers.push(v);
+        this.emit({ type: 'villagerAdded', villager: v });
+        continue;
+      }
+      v.pos = this.beyondEdge(r.cells[r.cells.length - 1]);
+      this.villagers.push(v);
+      if (door && stall && mount) {
+        v.mount = mount.id;
+        v.route = this.routeFrom([...r.cells].reverse(), this.doorSpot(stall, door, v.jitter));
+        v.idleUntil = Infinity;
+      } else this.goHome(v, this.now());
+      this.emit({ type: 'villagerAdded', villager: v });
+    }
+  }
+
+  /** Am Stall angekommen: Er steigt ab, das Pferd geht auf die Koppel */
+  private unmount(v: Villager, now: number): void {
+    delete v.mount;
+    this.emit({ type: 'villagerChanged', villager: v });
+    this.emit({ type: 'horsesChanged' });
+    v.idleUntil = now + IDLE.pauseMinMs + this.random() * (IDLE.pauseMaxMs - IDLE.pauseMinMs);
+  }
+
+  /** Erfahrung im Beruf ohne Figur im Dorf (etwa nach einer Reise); kann ihn bereit zum Aufstieg machen */
+  private jobExp(p: PersonData, k: JobKind, amount: number, at?: Vec3): void {
+    const was = this.jobReady(p, k);
+    const rank = this.jobRank(p, k);
+    const next = JOB_RANKS[rank + 1];
+    // Mehr Erfahrung als für die nächste Stufe sammelt niemand, bevor er aufgestiegen ist
+    const exp = expIn(p, k) + amount * this.learnFactor();
+    p.exp = { ...p.exp, [k]: Math.round((next ? Math.min(next.exp, exp) : exp) * 10) / 10 };
+    if (was || !next || !this.jobReady(p, k)) return;
+    const v = this.villagers.find((w) => w.person === p.id);
+    if (v) {
+      v.ready = true;
+      this.emit({ type: 'villagerChanged', villager: v });
+    }
+    if (at) this.emit({ type: 'float', text: 'Aufstieg möglich', at, delay: 350 });
+    const er = p.f ? 'sie' : 'er';
+    this.toast(`${p.name} hat genug gelernt: Im Zunfthaus kann ${er} für ${promoteGold('job', rank + 1)} Gold ${titleFor(next.name, p.f)} werden.`);
   }
 
   tapTree(i: number): boolean {
@@ -1889,8 +2158,11 @@ export class Game {
 
   /** Zunfthaus: Wer in diesem Beruf am wenigsten kann, wird wieder Helfer. Seine Erfahrung behält er. */
   unassignJob(k: JobKind): boolean {
-    const list = this.jobHolders(k);
-    if (!list.length) return this.toast(`Es gibt gerade keine ${JOBS[k].plural}.`);
+    const all = this.jobHolders(k);
+    if (!all.length) return this.toast(`Es gibt gerade keine ${JOBS[k].plural}.`);
+    // Wer auf der Weltkarte unterwegs ist, behält seinen Beruf, bis er zurück ist
+    const list = all.filter((q) => !this.onTrip(q.id));
+    if (!list.length) return this.toast(`${all.length === 1 ? `${all[0].name} ist` : `Deine ${JOBS[k].plural} sind`} gerade unterwegs. Warte, bis ${all.length === 1 ? (all[0].f ? 'sie' : 'er') : 'sie'} zurück ${all.length === 1 ? 'ist' : 'sind'}.`);
     const busy = (p: PersonData) => Number(this.villagers.some((v) => v.person === p.id && !!v.task));
     const p = [...list].sort((a, c) => expIn(a, k) - expIn(c, k) || busy(a) - busy(c))[0];
     delete p.job;
@@ -1991,6 +2263,7 @@ export class Game {
     const h = this.state.horses.find((x) => x.id === id);
     if (!h) return false;
     if (!this.freeHorses().includes(h)) {
+      if (this.horseOut(h.id)) return this.toast(`${h.name} ist mit deinem Kundschafter unterwegs.`);
       return this.toast(h.rider !== undefined ? `${h.name} hat einen Reiter. Entlasse zuerst den Reiter in der Kaserne.` : `${h.name} ist einem Reiter in Ausbildung versprochen.`);
     }
     this.state.horses.splice(this.state.horses.indexOf(h), 1);
@@ -2006,10 +2279,20 @@ export class Game {
     if (blocker) return this.toast(blocker.long);
     const p = placeById(id);
     if (!isHerd(p)) return false;
+    const crew = this.catchCrew();
+    if (!crew.length) return false;
     this.pay(HORSES.catchCost);
-    this.state.map.catch = { place: id, start: this.now(), out: catchOutMs(p.x, p.z), route: scoutRoute(p.x, p.z) };
+    const max = this.catchLead(crew);
+    this.state.map.catch = { place: id, start: this.now(), out: catchOutMs(p.x, p.z, this.catchFactor(crew)), route: scoutRoute(p.x, p.z), who: crew.map((c) => c.id), max };
+    this.setOut(crew.map((c) => c.id));
     this.emit({ type: 'catchChanged' });
-    this.toast(`Deine Pferdeknechte ziehen los zu ${p.name}. In ${formatDuration(this.catchRemainingMs() / 1000)} sind sie mit den Pferden zurück.`);
+    const names = listText(crew.map((c) => c.name));
+    const back = formatDuration(this.catchRemainingMs() / 1000);
+    this.toast(
+      crew.length === 1
+        ? `${names} zieht los zu ${p.name}. In ${back} ist ${crew[0].f ? 'sie' : 'er'} mit ${max === 1 ? 'einem Pferd' : `bis zu ${max} Pferden`} zurück.`
+        : `${names} ziehen los zu ${p.name}. In ${back} sind sie mit bis zu ${max} Pferden zurück.`,
+    );
     this.save();
     return true;
   }
@@ -2159,8 +2442,27 @@ export class Game {
     if (!this.hasFence(x, z)) return false;
     this.fence[x][z] = false;
     this.state.fences = this.state.fences.filter(([a, b]) => a !== x || b !== z);
+    this.setGate(x, z, false);
     this.emit({ type: 'fenceChanged' });
     return true;
+  }
+
+  /** Tor in einen Zaun einbauen oder wieder schließen; kostet nichts. Ergebnis: ob jetzt ein Tor dort ist */
+  toggleGate(x: number, z: number): boolean {
+    if (!this.hasFence(x, z)) return false;
+    const open = !this.gate[x][z];
+    this.setGate(x, z, open);
+    this.toast(open ? 'Hier ist jetzt ein Tor: Die Bewohner gehen hindurch.' : 'Das Tor ist wieder ein Zaun.');
+    this.emit({ type: 'fenceChanged' });
+    this.save();
+    return open;
+  }
+
+  private setGate(x: number, z: number, on: boolean): void {
+    if (this.gate[x][z] === on) return;
+    this.gate[x][z] = on;
+    if (on) this.state.gates.push([x, z]);
+    else this.state.gates = this.state.gates.filter(([a, b]) => a !== x || b !== z);
   }
 
   /** Ein Zaunfeld auf ein freies Feld versetzen; kostet nichts */
@@ -2174,6 +2476,11 @@ export class Game {
     f[1] = tz;
     this.fence[fx][fz] = false;
     this.fence[tx][tz] = true;
+    // Ein Tor zieht mit um
+    if (this.gate[fx][fz]) {
+      this.setGate(fx, fz, false);
+      this.setGate(tx, tz, true);
+    }
     this.clearRemains(tx, tz);
     this.emit({ type: 'fenceChanged' });
     this.save();
@@ -2456,6 +2763,11 @@ export class Game {
 
   /** Bewohner verlässt das Dorf und läuft zum Kartenrand */
   private sendAway(v: Villager): void {
+    if (v.mount !== undefined) {
+      delete v.mount;
+      this.emit({ type: 'villagerChanged', villager: v });
+      this.emit({ type: 'horsesChanged' });
+    }
     if (v.task) this.release(v.task);
     v.task = null;
     v.face = null;
@@ -2715,6 +3027,14 @@ export class Game {
         .filter((w) => !this.busyWater.has(w.x * this.size + w.z))
         .slice(0, 4)
         .map((w) => ({ type: 'fish', x: w.x, z: w.z }));
+    } else if (k === 'kundschafter') {
+      // Der Kundschafter zieht nie von selbst los: Du schickst ihn auf der Weltkarte
+      return null;
+    } else if (k === 'pferdeknecht') {
+      // Jedes Pferd im Stall wird von höchstens einem Pferdeknecht zugleich gepflegt
+      const grooming = this.villagers.filter((w) => w.task?.type === 'groom').length;
+      if (grooming >= this.homeHorses().length) return null;
+      tasks = [{ type: 'groom', building: work.id }];
     } else {
       if (this.isFull('food') && !this.marketLevel()) return null;
       const now = this.now();
@@ -2751,20 +3071,9 @@ export class Game {
     const p = this.personOf(v);
     const k = p?.job;
     if (!p || !k) return;
-    const was = this.jobReady(p, k);
-    const rank = this.jobRank(p, k);
-    const next = JOB_RANKS[rank + 1];
-    // Mehr Erfahrung als für die nächste Stufe sammelt niemand, bevor er aufgestiegen ist
-    const exp = expIn(p, k) + JOBS[k].exp * this.learnFactor();
-    p.exp = { ...p.exp, [k]: Math.round((next ? Math.min(next.exp, exp) : exp) * 10) / 10 };
-    v.restUntil = now + JOB_RANKS[rank].restMs;
+    v.restUntil = now + JOB_RANKS[this.jobRank(p, k)].restMs;
+    this.jobExp(p, k, JOBS[k].exp, { x: v.pos.x, y: 1.15, z: v.pos.z });
     this.save();
-    if (was || !next || !this.jobReady(p, k)) return;
-    v.ready = true;
-    this.emit({ type: 'villagerChanged', villager: v });
-    this.emit({ type: 'float', text: 'Aufstieg möglich', at: { x: v.pos.x, y: 1.15, z: v.pos.z }, delay: 350 });
-    const er = p.f ? 'sie' : 'er';
-    this.toast(`${p.name} hat genug gelernt: Im Zunfthaus kann ${er} für ${promoteGold('job', rank + 1)} Gold ${titleFor(next.name, p.f)} werden.`);
   }
 
   /** Ein Soldat zieht in den Kampf: Er geht zum Kartenrand und verschwindet dort */
@@ -2930,6 +3239,13 @@ export class Game {
       // Soldaten stellen sich auf den Übungsplatz (nur sie dürfen ihn betreten)
       const spot = this.drillSpot(b, task.spot, task.bow);
       return { goals: [this.cellOf(spot.pos)], face: spot.face };
+    }
+    if (task.type === 'groom') {
+      // Vor dem Stall an der Koppel, Blick auf die Pferde
+      const { w } = this.dims(b);
+      const doors = Array.from({ length: w }, (_, i) => this.doorCell(b, i)).filter((c): c is Cell => !!c);
+      const d = this.dims(b);
+      return { goals: doors.length ? doors : this.ring(b.x, b.z, d.w, d.h), face: this.centerOf(b) };
     }
     const d = this.dims(b);
     return { goals: this.ring(b.x, b.z, d.w, d.h), face: this.centerOf(b) };
@@ -3251,6 +3567,9 @@ export class Game {
         } else if (v.task) {
           v.workStart = now;
           if (v.face) v.heading = Math.atan2(v.face.x - v.pos.x, v.face.z - v.pos.z);
+        } else if (v.mount !== undefined && !v.leaving) {
+          // Zurück von der Reise: am Stall absteigen
+          this.unmount(v, now);
         } else if (v.entering) {
           // An der Haustür angekommen: eine Weile drinnen bleiben
           v.entering = false;
@@ -3442,6 +3761,11 @@ export class Game {
       this.emit({ type: 'fishCaught', x: task.x, z: task.z });
       this.showGain('food', r, at);
       this.gainXP(YIELD.xpHarvest, at, 380);
+    } else if (task.type === 'groom') {
+      // Pflegen bringt keine Rohstoffe, nur Erfahrung; ohne Stall oder Pferde gibt es nichts zu tun
+      const b = this.getBuilding(task.building);
+      if (!b || b.type !== 'stall' || !this.homeHorses().length) return false;
+      return true;
     } else {
       const b = this.getBuilding(task.building);
       if (!b) return false;
@@ -3511,10 +3835,17 @@ export class Game {
   private catchReturned(t: CatchTrip): void {
     const m = this.state.map;
     m.catch = null;
+    if (!m.news.includes('catch')) m.news.push('catch');
     const p = placeById(t.place);
     // Danach ist die Herde eine Weile scheu
     m.shy[t.place] = t.start + catchMs(t) + HORSES.shyMs;
-    const n = Math.min(isHerd(p) ? p.herd : 1, this.stallRoom());
+    const n = Math.min(isHerd(p) ? p.herd : 1, this.stallRoom(), t.max ?? Infinity);
+    const crew = (t.who ?? []).map((id) => this.state.people.find((q) => q.id === id)).filter((q): q is PersonData => !!q);
+    this.comeHome(t.who ?? []);
+    const stallAt = this.stall() ? this.labelAnchor(this.stall()!) : undefined;
+    for (const q of crew) if (q.job === 'pferdeknecht' && n > 0) this.jobExp(q, 'pferdeknecht', HORSES.catchExp * n, stallAt);
+    const who = crew.length === 1 ? crew[0].name : 'Deine Pferdeknechte';
+    const are = crew.length === 1 ? 'ist' : 'sind';
     const names: string[] = [];
     for (let i = 0; i < n; i++) {
       const id = this.state.nextId++;
@@ -3525,7 +3856,7 @@ export class Game {
     this.state.stats.horses += n;
     this.emit({ type: 'catchChanged' });
     if (!n) {
-      this.toast('Deine Pferdeknechte sind zurück, aber im Stall war kein Platz mehr. Sie haben die Pferde wieder laufen lassen.');
+      this.toast(`${who} ${are} zurück, aber im Stall war kein Platz mehr. Die Pferde laufen wieder frei.`);
       this.save();
       return;
     }
@@ -3533,7 +3864,7 @@ export class Game {
     const stall = this.stall();
     const at = stall ? this.labelAnchor(stall) : undefined;
     if (at) this.emit({ type: 'float', text: `+${n} ${n === 1 ? 'Pferd' : 'Pferde'}`, at });
-    this.toast(`Deine Pferdeknechte sind zurück und bringen ${listText(names)} mit! ${n === 1 ? 'Das Pferd steht' : 'Die Pferde stehen'} jetzt im Stall.`);
+    this.toast(`${who} ${are} zurück und ${crew.length === 1 ? 'bringt' : 'bringen'} ${listText(names)} mit! ${n === 1 ? 'Das Pferd steht' : 'Die Pferde stehen'} jetzt im Stall.`);
     this.gainXP(HORSES.xpCatch * n, at, 300);
     this.save();
   }
@@ -3580,6 +3911,12 @@ export class Game {
   private scoutReturned(t: ScoutTrip): void {
     const m = this.state.map;
     m.scout = null;
+    if (!m.news.includes('scout')) m.news.push('scout');
+    const scout = t.who === undefined ? undefined : this.state.people.find((q) => q.id === t.who);
+    const horse = t.horse === undefined ? undefined : this.state.horses.find((h) => h.id === t.horse);
+    if (t.who !== undefined) this.comeHome([t.who], horse);
+    if (scout?.job === 'kundschafter') this.jobExp(scout, 'kundschafter', JOBS.kundschafter.exp, this.spyTower() ? this.labelAnchor(this.spyTower()!) : undefined);
+    if (horse) this.emit({ type: 'horsesChanged' });
     const brought: string[] = [];
     let lost = false;
     for (const id of t.carry) {
@@ -3599,9 +3936,8 @@ export class Game {
     }
     this.emit({ type: 'scoutChanged' });
     const list = brought.length > 1 ? `${brought.slice(0, -1).join(', ')} und ${brought[brought.length - 1]}` : brought[0];
-    this.toast(
-      list ? `Dein Kundschafter ist zurück und bringt ${list} mit!${lost ? ' Leider passte nicht alles ins Lager.' : ''}` : 'Dein Kundschafter ist wieder zu Hause.',
-    );
+    const who = scout?.name ?? 'Dein Kundschafter';
+    this.toast(list ? `${who} ist zurück und bringt ${list} mit!${lost ? ' Leider passte nicht alles ins Lager.' : ''}` : `${who} ist wieder zu Hause.`);
     this.save();
   }
 
@@ -3723,6 +4059,9 @@ export class Game {
     for (const [x, z] of this.state.paths) if (this.inBounds(x, z)) this.path[x][z] = true;
     this.fence = Array.from({ length: n }, () => new Array<boolean>(n).fill(false));
     for (const [x, z] of this.state.fences) if (this.inBounds(x, z) && !this.path[x][z]) this.fence[x][z] = true;
+    this.gate = Array.from({ length: n }, () => new Array<boolean>(n).fill(false));
+    this.state.gates = this.state.gates.filter(([x, z]) => this.inBounds(x, z) && this.fence[x][z]);
+    for (const [x, z] of this.state.gates) this.gate[x][z] = true;
     for (const b of this.state.buildings) {
       this.forFootprint(b, (x, z) => {
         this.bid[x][z] = b.id;
@@ -3744,7 +4083,7 @@ export class Game {
     this.wasHungry = false;
     this.syncPeople();
     for (const b of this.state.buildings) {
-      for (const p of this.state.people) if (p.house === b.id && !p.away) this.spawnVillager(b, true, p);
+      for (const p of this.state.people) if (p.house === b.id && !p.away && !this.onTrip(p.id)) this.spawnVillager(b, true, p);
     }
     const barracks = this.barracks();
     // Wer gerade kämpft, ist nicht im Dorf

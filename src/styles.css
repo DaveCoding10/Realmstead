@@ -914,8 +914,8 @@ body.moding .bottom {
   }
 }
 
-/* ---------- Gebäude-Fenster ---------- */
-#info .body {
+/* ---------- Gebäude-Fenster (und das kleine Zaun-Fenster) ---------- */
+#info .body, #fence .body {
   gap: 10px;
 }
 .eff {
@@ -994,6 +994,12 @@ body.moding .bottom {
 }
 .row2 .btn {
   flex: 1;
+}
+/* Neben einem normalen Knopf gleich hoch, ohne Abstand nach oben */
+.row2 .btn.quiet {
+  margin-top: 0;
+  min-height: 0;
+  font-size: 15px;
 }
 
 /* Langes Drücken auf dem Spielfeld soll kein Menü und keine Textauswahl öffnen */
@@ -1148,6 +1154,81 @@ body.moding .bottom {
 .btn small svg {
   vertical-align: -2px;
   margin-right: 2px;
+}
+/* Bewohner in der Kopfleiste: ein Knopf zur Dorf-Übersicht; goldener Punkt = jemand kann aufsteigen */
+button.pill {
+  position: relative;
+  border: 0;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+button.pill:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+.pill .rdot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--gold);
+  border: 2px solid var(--wood2);
+}
+/* Dorf-Übersicht */
+#people .body {
+  min-height: 0;
+  overflow: auto;
+  gap: 14px;
+}
+#menu #overviewBtn {
+  align-self: flex-start;
+}
+.ovg {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ovg .grp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.body .roster li.off {
+  opacity: .7;
+  border-style: dashed;
+}
+.jd.helfer {
+  background: #E8DCC4;
+}
+/* Punkt am Knopf „Weltkarte“: Jemand ist zurück oder eine Herde lässt sich wieder fangen */
+#mapBtn {
+  position: relative;
+}
+.newsdot {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #C2412F;
+  border: 2px solid #F6EBD3;
+  box-shadow: 0 1px 4px rgba(0,0,0,.35);
+  animation: newsdot 1.6s ease-in-out infinite;
+}
+@keyframes newsdot {
+  50% {
+    transform: scale(1.2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .newsdot {
+    animation: none;
+  }
 }
 /* Auf der Weltkarte gibt es nichts zu bauen */
 body.onmap #pathBtn, body.onmap #moveBtn, body.onmap #buildBtn {
@@ -1796,6 +1877,12 @@ body.onsite .actions, body.onsite .quest {
 .jd.baecker {
   background: #F1E4C6;
 }
+.jd.pferdeknecht {
+  background: #8A5A34;
+}
+.jd.kundschafter {
+  background: #3E5F45;
+}
 .ppl {
   display: flex;
   flex-wrap: wrap;
@@ -1830,6 +1917,11 @@ body.onsite .actions, body.onsite .quest {
 .pc.unpaid {
   border-color: #D9A49A;
   background: #F7E1DB;
+}
+.pc.away {
+  border-style: dashed;
+  border-color: #B8A47E;
+  background: #F4ECDA;
 }
 .pc.ready {
   display: inline-grid;

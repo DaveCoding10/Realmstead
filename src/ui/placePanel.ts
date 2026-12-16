@@ -3,7 +3,7 @@
  * was es zu holen gibt und wie gut die Siegchance steht. Von hier aus sieht man sich
  * einen Ort aus der Nähe an, greift ihn an oder schaut einem laufenden Kampf zu.
  */
-import { BATTLE, HORSES, MOOD_NAMES, PLACES, SCOUT, battleXp, isHerd, isTarget, placeById, type PlaceDef } from '../game/config';
+import { BATTLE, HORSES, JOB_RANKS, MOOD_NAMES, PLACES, SCOUT, battleXp, isHerd, isTarget, placeById, type PlaceDef } from '../game/config';
 import { formatClock, formatDuration } from '../game/format';
 import type { Game } from '../game/game';
 import { scoutOutMs } from '../game/worldmap';
@@ -96,6 +96,7 @@ export class PlacePanel {
       this.id, g.armyPower(), s.army.length, g.isLooted(p.id), g.isCarried(p.id), s.map.known.length, s.level, s.battle?.place, raided && Math.ceil((raided - now) / 60000),
       // Nur ganze Zahlen: Das Fenster wird mit innerHTML neu gezeichnet, Knöpfe sollen stehen bleiben
       this.tips.key, s.horses.length, g.stallCapacity(), Math.floor(s.res.food), s.map.catch?.place, g.catchPhase(now), sec(g.catchRemainingMs(now)), sec(Math.max(0, g.shyUntil(p.id, now) - now)),
+      g.catchCrew().length, g.catchCount(p.id), g.catchBlocker(p.id)?.short,
     ].join();
     if (key === this.key) return;
     this.key = key;
@@ -172,21 +173,31 @@ export class PlacePanel {
     const s = g.state;
     const now = g.now();
     const n = isHerd(p) ? p.herd : 0;
+    const crew = g.catchCrew();
+    const bring = g.catchCount(p.id);
     const facts = [
       `<span>Herde</span><b>${icon('horse', '#5C4632', undefined, 14)} ${n} Wildpferde</b>`,
+      `<span>Pferdeknechte</span><b>${crew.length ? `${crew.length} im Dorf · ${crew.length === 1 ? 'bringt' : 'bringen'} ${bring} ${bring === 1 ? 'Pferd' : 'Pferde'}` : 'keiner im Dorf'}</b>`,
       `<span>Reise</span><b>${formatDuration(g.catchTripMs(p.id) / 1000)} hin und zurück</b>`,
       `<span>Dein Stall</span><b>${g.stall()?.done ? `${s.horses.length} von ${g.stallCapacity()} Pferden` : 'noch keiner'}</b>`,
       `<span>Proviant</span><b>${HORSES.catchCost.food ?? 0} Nahrung</b>`,
     ];
-    const more = `<p>Deine Pferdeknechte fangen so viele Pferde, wie die Herde hat und im Stall Platz ist. Danach ist die Herde ${formatDuration(HORSES.shyMs / 1000)} scheu.</p>`;
+    const [a, b, c] = HORSES.lead;
+    const more =
+      `<p>Nur Pferdeknechte fangen Wildpferde. Jeder führt Pferde nach Hause: ein ${JOB_RANKS[0].name} ${a}, ein ${JOB_RANKS[1].name} ${b}, ein ${JOB_RANKS[2].name} ${c}. ` +
+      `Mehr, als die Herde hat und im Stall Platz ist, werden es nie. Danach ist die Herde ${formatDuration(HORSES.shyMs / 1000)} scheu.</p>`;
     const out = [lead(facts, more)];
     const trip = s.map.catch;
     if (trip?.place === p.id) {
       const phase = g.catchPhase(now);
-      const what = phase === 'out' ? 'sind unterwegs hierher' : phase === 'look' ? 'fangen gerade Pferde' : 'bringen die Pferde heim';
-      const total = g.catchTripMs(p.id);
+      const names = g.catchNames();
+      const one = names.length === 1;
+      const what = one
+        ? phase === 'out' ? 'ist unterwegs hierher' : phase === 'look' ? 'fängt gerade Pferde' : 'bringt die Pferde heim'
+        : phase === 'out' ? 'sind unterwegs hierher' : phase === 'look' ? 'fangen gerade Pferde' : 'bringen die Pferde heim';
+      const total = g.catchTotalMs();
       const left = g.catchRemainingMs(now);
-      out.push(`<div class="stat">${icon('horse', '#5C4632')} Deine Pferdeknechte ${what} · noch ${formatClock(left)}</div><div class="pbar"><i style="width:${Math.round((total ? 1 - left / total : 0) * 100)}%"></i></div>`);
+      out.push(`<div class="stat">${icon('horse', '#5C4632')} ${one ? names[0] : 'Deine Pferdeknechte'} ${what} · noch ${formatClock(left)}</div><div class="pbar"><i style="width:${Math.round((total ? 1 - left / total : 0) * 100)}%"></i></div>`);
     }
     const shy = g.shyUntil(p.id, now);
     if (shy) out.push(`<div class="stat">Die Herde ist scheu · noch ${formatClock(shy - now)}</div>`);
@@ -196,7 +207,7 @@ export class PlacePanel {
         ? `<button type="button" class="btn" disabled title="${bl.long}">${icon('horse', '#D9C8A6')}${bl.short}</button>`
         : `<button type="button" class="btn gold" id="placeCatch">${icon('horse', '#2B1D12')}Pferde fangen</button>`,
     );
-    if (bl && (bl.short === 'Braucht einen Stall' || bl.short === 'Stall voll' || bl.short === 'Stall wird gebaut')) out.push(`<p class="note">${bl.long}</p>`);
+    if (bl && ['Braucht einen Stall', 'Stall voll', 'Stall wird gebaut', 'Kein Pferdeknecht', 'Kein Lohn', 'Nicht im Dorf'].includes(bl.short)) out.push(`<p class="note">${bl.long}</p>`);
     return out.join('');
   }
 }

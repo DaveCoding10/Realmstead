@@ -11,6 +11,7 @@ import {
   HORSE_LEVELS,
   JOB_RANKS,
   PROMOTION,
+  SCOUT,
   TROOPS,
   TROOP_ORDER,
   WAGES,
@@ -119,6 +120,16 @@ export function buildingInfo(type: BuildingType): string {
         return [
           `Hier wohnen deine Pferde. Wildpferde fängst du auf der Weltkarte. Jedes Pferd frisst ${HORSES.food} Nahrung pro Minute. Fehlt Nahrung, laufen Pferde davon.`,
           `Jeder Reiter braucht ein Pferd. Ein besseres Pferd macht ihn stärker und schneller: ${reit.name} für ${reit.gold} Gold, ${ross.name} für ${ross.gold} Gold (ab Stall Stufe ${ross.stall}).`,
+          `<b>Pferdeknechte:</b> Sie pflegen die Pferde und fangen auf der Weltkarte Wildpferde. Ein ${JOB_RANKS[0].name} führt ${HORSES.lead[0]} Pferd nach Hause, ein ${JOB_RANKS[1].name} ${HORSES.lead[1]}, ein ${JOB_RANKS[2].name} ${HORSES.lead[2]}.`,
+        ];
+      }
+      case 'spaeherturm': {
+        const [wild, , ross] = HORSE_LEVELS;
+        const pct = (f: number) => Math.round((f - 1) * 100);
+        return [
+          'Hier wohnt dein Kundschafter. Er erkundet die Weltkarte, aber nur, wenn du ihn losschickst: Tippe auf der Weltkarte in den Nebel.',
+          `<b>Zu Pferd:</b> Steht ein freies Pferd im Stall, reitet er darauf und ist schneller: auf einem ${wild.name} ${pct(SCOUT.ride[0])} %, auf einem ${ross.name} ${pct(SCOUT.ride[2])} %. Solange er unterwegs ist, kann das Pferd keinen Reiter tragen.`,
+          `<b>Erfahrung:</b> Jede Reise lehrt ihn etwas. Als ${JOB_RANKS[1].name} und ${JOB_RANKS[2].name} ist er schneller und sieht weiter.`,
         ];
       }
     }
