@@ -23,6 +23,9 @@ import {
   WEAPONS,
   DEFENSE,
   RAID,
+  SEA,
+  SHIPS,
+  SHIPYARD,
 } from '../game/config';
 import type { BuildingType } from '../game/types';
 import { icon } from './icons';
@@ -173,6 +176,15 @@ export function buildingInfo(type: BuildingType): string {
         return [
           `Das Katapult wirft schwere Steine bis zu ${fmt(a.range)} Felder weit (Stufe 2: ${fmt(b.range)}). Ein Stein trifft alle Räuber rund um den Einschlag.`,
           `Es braucht ${Math.round(a.every)} Sekunden zum Nachladen und trifft nichts, was näher als ${fmt(a.min)} Felder steht. Stelle Bogenschützentürme oder Soldaten dazu.`,
+        ];
+      }
+      case 'hafen': {
+        const { knarr, langschiff } = SHIPS;
+        const min = (s: { steps: number }) => Math.round((s.steps * SHIPYARD.workMs) / 60000);
+        return [
+          `Der Hafen steht direkt am Fluss. Hier bestellst du Schiffe, und ein Schiffsbauer aus dem Zunfthaus baut sie auf der Helling. Eine ${knarr.name} braucht ${knarr.steps} Arbeitsgänge (etwa ${min(knarr)} Minuten Arbeit), ein ${langschiff.name} ${langschiff.steps}. Zwei Schiffsbauer bauen doppelt so schnell.`,
+          `<b>Plätze an Bord:</b> Eine ${knarr.name} nimmt ${knarr.seats} Soldaten mit, ein ${langschiff.name} (ab Hafen Stufe ${langschiff.minLevel}) ${langschiff.seats}. Ein Reiter braucht mit seinem Pferd ${SHIPYARD.seats.reiter} Plätze. Im Hafen liegen höchstens ${SHIPYARD.berths[0]} Schiffe, auf Stufe 2 ${SHIPYARD.berths[1]}.`,
+          `<b>Seefahrt:</b> Auf der Seekarte segelst du zu fernen Städten wie London, Paris und Rom. Die Fahrt dauert einige Minuten, jeder Soldat braucht ${SEA.food} Nahrung als Proviant. Der Kampf beginnt bei der Ankunft, danach segeln die Überlebenden heim. Solange die Flotte unterwegs ist, fehlen die Soldaten im Dorf.`,
         ];
       }
     }

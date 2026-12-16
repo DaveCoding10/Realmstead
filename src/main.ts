@@ -8,7 +8,7 @@ import '@fontsource/inter/latin-700.css';
 import '@fontsource/inter/latin-800.css';
 import './styles.css';
 
-import { BUILDINGS, FENCE, HOME_PLACE, RES_NAMES, SCOUT, SITE, VILLAGE_NAME, WORLD_MAP, footprint, placeById } from './game/config';
+import { BUILDINGS, FENCE, HOME_PLACE, RES_NAMES, SCOUT, SITE, TROOP_ORDER, VILLAGE_NAME, WORLD_MAP, footprint, isSeaPlace, placeById } from './game/config';
 import { formatClock, formatDuration } from './game/format';
 import { Game, PATH_RULE, cliffTurn } from './game/game';
 import type { BattleData, BuildingType, Cost, MapNews } from './game/types';
@@ -17,6 +17,7 @@ import { Controls } from './input/controls';
 import { LabelLayer } from './render/labels';
 import { MapView } from './render/mapView';
 import { RaidView } from './render/raidView';
+import { SEA_SIZE, SeaView } from './render/seaView';
 import { CameraRig, createScene } from './render/scene';
 import { SiteView } from './render/siteView';
 import { GameView, type MarkTarget } from './render/view';
@@ -34,6 +35,7 @@ import { SiteCard, updateSiteLabels } from './ui/siteCard';
 import { siteTapText } from './ui/targets';
 import { Toast } from './ui/toast';
 import { updateWorldLabels } from './ui/worldLabels';
+import { updateSeaLabels } from './ui/seaLabels';
 
 /** Wo die Kamera beim Start hinschaut (Rasterfeld) */
 const CAMERA_START = { x: 13, z: 14 };
@@ -87,6 +89,8 @@ const SELECT_MS = 1200;
 const MAP_RIG = { dist: [44, 24] as [number, number], minZoom: 0.45, maxZoom: 1.7, panLimit: WORLD_MAP.size / 2 - 2 };
 /** Kamera für fremde Orte aus der Nähe: Zu Beginn sieht man den ganzen Ort */
 const SITE_RIG = { dist: [32, 19] as [number, number], minZoom: 0.4, maxZoom: 1.4, panLimit: SITE.size / 2 - 3 };
+/** Kamera der Seekarte: ganz Westeuropa, zum Heranzoomen an die Städte */
+const SEA_RIG = { dist: [62, 34] as [number, number], minZoom: 0.3, maxZoom: 1.3, panLimit: SEA_SIZE / 2 - 2 };
 /** Zoom beim Aufstellen: der ganze Ort mit dem Rand ringsum */
 const DEPLOY_ZOOM = 1.3;
 
@@ -107,6 +111,7 @@ function start(): void {
   const pathBtn = byId('pathBtn');
   const moveBtn = byId('moveBtn');
   const mapBtn = byId('mapBtn');
+  const seaBtn = byId('seaBtn');
   byId('villageName').textContent = VILLAGE_NAME;
 
   /* ---------- Weltkarte: eigene Szene, Kamera und Beschriftungen ---------- */
@@ -121,6 +126,17 @@ function start(): void {
       wm = { view, rig: mapRig, labels: new LabelLayer(byId('labels'), view.camera) };
     }
     return wm;
+  };
+  /* ---------- Seekarte: eigene Szene, erst beim ersten Öffnen aufgebaut ---------- */
+  type SeaParts = { view: SeaView; rig: CameraRig; labels: LabelLayer };
+  let sc: SeaParts | null = null;
+  const seaChart = (): SeaParts => {
+    if (!sc) {
+      const view = new SeaView(game);
+      const seaRig = new CameraRig(view.camera, canvas, SEA_SIZE, { x: SEA_SIZE / 2, z: SEA_SIZE / 2 }, SEA_RIG);
+      sc = { view, rig: seaRig, labels: new LabelLayer(byId('labels'), view.camera) };
+    }
+    return sc;
   };
   /* ---------- Fremde Orte aus der Nähe: ebenfalls erst beim ersten Mal aufgebaut ---------- */
   type SiteParts = { view: SiteView; rig: CameraRig; labels: LabelLayer };
@@ -141,7 +157,7 @@ function start(): void {
     placeAll: () => {
       const d = siteCard.deployment;
       if (!d) return;
-      if (!d.placeAll()) toast.show('Alle Soldaten stehen schon bereit.');
+      if (!d.placeAll()) toast.show(d.bySea && TROOP_ORDER.some((k) => d.left(k) > 0) ? 'Auf den Schiffen ist kein Platz mehr.' : 'Alle Soldaten stehen schon bereit.');
       sitePart().view.setPlaced(d.placed);
     },
     launch: () => launchAttack(),
@@ -155,9 +171,11 @@ function start(): void {
   });
   /** Welcher Ort gerade aus der Nähe zu sehen ist */
   let siteId = '';
+  /** Von welcher Karte aus der Ort geöffnet wurde: Dorthin geht es zurück */
+  let siteFrom: 'map' | 'sea' = 'map';
 
-  /** Was gerade zu sehen ist: das Dorf, die Weltkarte oder ein fremder Ort aus der Nähe */
-  let screen: 'village' | 'map' | 'site' = 'village';
+  /** Was gerade zu sehen ist: das Dorf, die Weltkarte, die Seekarte oder ein fremder Ort aus der Nähe */
+  let screen: 'village' | 'map' | 'sea' | 'site' = 'village';
   /** Gewähltes Ziel für den Kundschafter, solange es noch nicht bestätigt ist */
   let scoutPlan: { x: number; z: number } | null = null;
   const placePanel = new PlacePanel(
@@ -165,7 +183,10 @@ function start(): void {
     () => closeMap(),
     (id) => openSite(id),
     (id) => openSite(id, true),
-    () => wm?.view.setSelected(null),
+    () => {
+      wm?.view.setSelected(null);
+      sc?.view.setSelected(null);
+    },
   );
 
   /* ---------- Markierung beim Antippen ---------- */
@@ -188,6 +209,7 @@ function start(): void {
     () => {
       if (mode?.kind !== 'move') select(null);
     },
+    () => openSea(),
   );
 
   // Zaun-Fenster: „Verschieben“ wählt das Zaunfeld im Verschiebemodus aus
@@ -683,6 +705,7 @@ function start(): void {
   /* ---------- Weltkarte ---------- */
   const openMap = (): void => {
     if (screen === 'map' || !game.openMap()) return;
+    if (screen === 'sea') leaveSea();
     endMode();
     info.close();
     fencePanel.close();
@@ -701,6 +724,10 @@ function start(): void {
 
   const closeMap = (): void => {
     if (screen === 'site') closeSite(false);
+    if (screen === 'sea') {
+      leaveSea();
+      screen = 'map';
+    }
     if (screen !== 'map') return;
     endPlan();
     placePanel.close();
@@ -715,6 +742,80 @@ function start(): void {
     rig.resize(window.innerWidth, window.innerHeight);
   };
   const canvasLabel = canvas.getAttribute('aria-label') ?? '';
+
+  /* ---------- Seekarte ---------- */
+  const seaLabel = 'Seekarte mit den fernen Städten. Tippe auf eine Stadt, um mehr zu erfahren und sie mit deinen Schiffen anzugreifen.';
+  /** Seekarte öffnen, aus dem Dorf oder von der Weltkarte; focus = Stadt oder die Flotte in die Mitte */
+  const openSea = (focus?: string): void => {
+    if (screen === 'sea') return;
+    if (!game.seaUnlocked()) {
+      toast.show('Baue zuerst einen Hafen am Fluss. Dann erzählen dir Händler von fernen Städten.');
+      return;
+    }
+    if (screen === 'site') closeSite(false);
+    if (screen === 'map') {
+      endPlan();
+      placePanel.close();
+      game.seenMapNews();
+      wm?.view.setHover(null);
+      wm?.labels.clear();
+    } else {
+      endMode();
+      info.close();
+      fencePanel.close();
+      buildSheet.close();
+      select(null);
+      showFigure(0);
+      labels.clear();
+    }
+    screen = 'sea';
+    const s = seaChart();
+    controls.rig = s.rig;
+    document.body.classList.add('onmap', 'onsea');
+    canvas.setAttribute('aria-label', seaLabel);
+    s.rig.resize(window.innerWidth, window.innerHeight);
+    const f = focus ?? (game.state.fleet ? 'fleet' : '');
+    if (f) {
+      const c = s.view.focus(f);
+      s.rig.lookAt(c.x, c.z);
+    }
+  };
+  /** Seekarte verlassen (ohne zu sagen, wohin): Fenster zu, Beschriftungen weg */
+  const leaveSea = (): void => {
+    placePanel.close();
+    sc?.view.setHover(null);
+    sc?.labels.clear();
+    document.body.classList.remove('onsea');
+  };
+  /** Von der Seekarte zurück ins Dorf */
+  const closeSea = (): void => {
+    if (screen !== 'sea') return;
+    leaveSea();
+    screen = 'village';
+    controls.rig = rig;
+    document.body.classList.remove('onmap');
+    canvas.setAttribute('aria-label', canvasLabel);
+    rig.resize(window.innerWidth, window.innerHeight);
+  };
+  /** Tippen auf der Seekarte: Stadt ansehen */
+  const seaTap = (cx: number, cy: number): void => {
+    const { view: seaView, rig: seaRig } = seaChart();
+    const ground = seaRig.groundAt(cx, cy);
+    const id = seaView.pick(seaRig.rayAt(cx, cy), ground);
+    if (id) {
+      seaView.setSelected(id);
+      placePanel.open(id);
+      return;
+    }
+    if (seaView.isHome(ground)) toast.show(`${VILLAGE_NAME}, dein Heimathafen. Von hier aus segeln deine Schiffe den Fluss hinab ins Meer.`);
+  };
+  /** Stadt unter der Maus markieren */
+  const updateSeaHover = (): void => {
+    const { view: seaView, rig: seaRig } = seaChart();
+    const id = mouse ? seaView.pick(seaRig.rayAt(mouse.x, mouse.y), seaRig.groundAt(mouse.x, mouse.y)) : null;
+    seaView.setHover(id);
+    canvas.style.cursor = id ? 'pointer' : '';
+  };
   const mapLabel = 'Weltkarte rund um dein Dorf. Tippe in den Nebel, um einen Kundschafter loszuschicken, oder auf einen Ort, um mehr zu erfahren.';
 
   /**
@@ -723,7 +824,7 @@ function start(): void {
    * ans Aufstellen.
    */
   const openSite = (id: string, deploy = false): void => {
-    if (screen !== 'map') return;
+    if (screen !== 'map' && screen !== 'sea') return;
     const first = !game.state.map.viewed.includes(id);
     if (!game.viewSite(id)) return;
     const s = sitePart();
@@ -733,6 +834,8 @@ function start(): void {
     placePanel.close();
     wm?.view.setHover(null);
     wm?.labels.clear();
+    siteFrom = screen === 'sea' ? 'sea' : 'map';
+    if (siteFrom === 'sea') leaveSea();
     screen = 'site';
     siteId = id;
     controls.rig = s.rig;
@@ -748,6 +851,12 @@ function start(): void {
     const p = placeById(id);
     canvas.setAttribute('aria-label', `${p?.name ?? 'Fremder Ort'} aus der Nähe. Tippe auf Gebäude und Verteidiger, um mehr zu erfahren.`);
     const battle = game.state.battle;
+    // Die Flotte ist noch auf See: Der Kampf beginnt erst bei der Ankunft
+    if (battle?.place === id && game.now() < battle.start) {
+      siteCard.show(id);
+      toast.show(`Deine Flotte ist noch unterwegs. In ${formatClock(battle.start - game.now())} legt sie hier an.`);
+      return;
+    }
     if (battle?.place === id) {
       s.rig.setZoom(DEPLOY_ZOOM);
       s.rig.lookAt(0, window.innerWidth < window.innerHeight ? 3.5 : 1.5);
@@ -794,6 +903,14 @@ function start(): void {
     siteCard.deployment = null;
     const s = sitePart();
     s.view.setDeploy(false);
+    // Übers Meer: Erst segelt die Flotte, auf der Seekarte sieht man sie fahren
+    if (isSeaPlace(placeById(siteId))) {
+      closeSite(false);
+      sc?.view.setSelected(null);
+      const c = seaChart().view.focus('fleet');
+      seaChart().rig.lookAt(c.x, c.z);
+      return;
+    }
     const battle = game.state.battle;
     if (battle) s.view.startFight(battle, game.now());
     siteCard.setMode('battle');
@@ -815,13 +932,26 @@ function start(): void {
     sp?.view.endFight();
     sp?.labels.clear();
     siteCard.hide();
+    document.body.classList.remove('onsite');
+    document.body.classList.add('onmap');
+    canvas.style.cursor = '';
+    if (siteFrom === 'sea') {
+      screen = 'sea';
+      const s = seaChart();
+      controls.rig = s.rig;
+      document.body.classList.add('onsea');
+      canvas.setAttribute('aria-label', seaLabel);
+      s.rig.resize(window.innerWidth, window.innerHeight);
+      if (reopen) {
+        s.view.setSelected(siteId);
+        placePanel.open(siteId);
+      }
+      return;
+    }
     screen = 'map';
     const m = worldMap();
     controls.rig = m.rig;
-    document.body.classList.remove('onsite');
-    document.body.classList.add('onmap');
     canvas.setAttribute('aria-label', mapLabel);
-    canvas.style.cursor = '';
     m.rig.resize(window.innerWidth, window.innerHeight);
     if (reopen) {
       m.view.setSelected(siteId);
@@ -842,6 +972,7 @@ function start(): void {
         const r = at ? d.place(at.x, at.z) : 'bad';
         if (r === 'bad') toast.show('Hier können deine Truppen nicht stehen. Tippe auf die helle Fläche rund um den Ort.');
         else if (r === 'none') toast.show('Alle Soldaten stehen schon bereit. Tippe auf „Angreifen!“.');
+        else if (r === 'full') toast.show('Auf den Schiffen ist kein Platz mehr. Tippe auf „Angreifen!“ oder nimm jemanden zurück.');
       }
       siteView.setPlaced(d.placed);
       siteCard.render();
@@ -925,16 +1056,27 @@ function start(): void {
     const remain = away ? formatClock(game.scoutRemainingMs()) : '';
     // Punkt am Knopf: Wer ist zurück, welche Herde lässt sich wieder fangen?
     const news = screen === 'village' ? game.mapNews().map(newsText) : [];
-    const key = `${screen}|${unlocked}|${remain}|${news.join('/')}`;
+    // Flotte auf See: Restzeit am Knopf
+    const fleetAway = game.fleetPhase() !== 'home';
+    const fleetLeft = fleetAway ? formatClock(game.fleetRemainingMs()) : '';
+    const sea = game.seaUnlocked();
+    const key = `${screen}|${unlocked}|${remain}|${news.join('/')}|${sea}|${fleetLeft}|${siteFrom}`;
     if (key === mapBtnKey) return;
     mapBtnKey = key;
     document.body.classList.toggle('mapready', unlocked);
+    document.body.classList.toggle('seaready', sea);
     mapBtn.classList.toggle('locked', !unlocked);
     mapBtn.classList.toggle('gold', screen !== 'village');
-    if (screen === 'site') mapBtn.innerHTML = `${icon('map', '#2B1D12')}Zur Karte`;
-    else if (screen === 'map') mapBtn.innerHTML = `${icon('home', '#2B1D12')}Ins Dorf`;
+    seaBtn.hidden = !sea;
+    seaBtn.innerHTML = screen === 'sea' ? `${icon('map', '#2B1D12')}Weltkarte` : `${icon('ship', '#2B1D12')}Seekarte${fleetAway ? ` <small>${fleetLeft}</small>` : ''}`;
+    if (screen === 'site') mapBtn.innerHTML = `${icon(siteFrom === 'sea' ? 'ship' : 'map', '#2B1D12')}Zur Karte`;
+    else if (screen === 'map' || screen === 'sea') mapBtn.innerHTML = `${icon('home', '#2B1D12')}Ins Dorf`;
     else if (!unlocked) mapBtn.innerHTML = `${icon('lock', '#D9C8A6', undefined, 16)}Weltkarte <small>ab Level ${WORLD_MAP.level}</small>`;
-    else mapBtn.innerHTML = `${icon('map', '#2B1D12')}Weltkarte${away ? ` <small title="Kundschafter unterwegs">${icon('eye', '#5C4632', 'Kundschafter unterwegs', 14)}${remain}</small>` : ''}`;
+    else
+      mapBtn.innerHTML =
+        `${icon('map', '#2B1D12')}Weltkarte` +
+        (away ? ` <small title="Kundschafter unterwegs">${icon('eye', '#5C4632', 'Kundschafter unterwegs', 14)}${remain}</small>` : '') +
+        (fleetAway ? ` <small title="Flotte auf See">${icon('ship', '#5C4632', 'Flotte auf See', 14)}${fleetLeft}</small>` : '');
     if (news.length && screen === 'village' && unlocked) mapBtn.insertAdjacentHTML('beforeend', `<i class="newsdot" role="img" aria-label="Neu: ${news.join('. ')}"></i>`);
     mapBtn.title = news.length ? news.join(' · ') : '';
   };
@@ -953,6 +1095,7 @@ function start(): void {
     tap(cx, cy) {
       if (screen === 'site') return siteTap(cx, cy);
       if (screen === 'map') return mapTap(cx, cy);
+      if (screen === 'sea') return seaTap(cx, cy);
       if (mode?.kind === 'place') return placeAt(cx, cy, true);
       if (mode?.kind === 'move') return tapMove(cx, cy);
       if (mode) return;
@@ -1115,7 +1258,8 @@ function start(): void {
     menu.close();
     overview.open();
   });
-  mapBtn.addEventListener('click', () => (screen === 'site' ? closeSite() : screen === 'map' ? closeMap() : openMap()));
+  mapBtn.addEventListener('click', () => (screen === 'site' ? closeSite() : screen === 'map' ? closeMap() : screen === 'sea' ? closeSea() : openMap()));
+  seaBtn.addEventListener('click', () => (screen === 'sea' ? openMap() : openSea()));
   document.addEventListener('keydown', (e) => {
     if (e.key === 'r' || e.key === 'R') {
       if (!e.ctrlKey && !e.metaKey && !e.altKey && screen === 'village') rotateAny();
@@ -1124,6 +1268,7 @@ function start(): void {
     if (e.key !== 'Escape') return;
     if (screen === 'site' && siteCard.mode === 'deploy') return endDeploy();
     if (screen === 'site') return closeSite();
+    if (screen === 'sea' && !placePanel.isOpen) return closeSea();
     showFigure(0);
     buildSheet.close();
     menu.close();
@@ -1138,7 +1283,7 @@ function start(): void {
   /* ---------- Überfälle: Leiste oben, „Zeigen“ bringt die Kamera ins Geschehen ---------- */
   const raidBar = new RaidBar(game, () => {
     if (screen === 'site') closeSite(false);
-    if (screen === 'map') closeMap();
+    if (screen === 'map' || screen === 'sea') closeMap();
     const c = raidView.center();
     if (c) rig.lookAt(c.x, c.z);
   }, () => toast.place());
@@ -1151,6 +1296,7 @@ function start(): void {
     rig.resize(w, h);
     wm?.rig.resize(w, h);
     sp?.rig.resize(w, h);
+    sc?.rig.resize(w, h);
     toast.placeBelow(header);
     byId('raidBar').style.top = `${header.offsetHeight + 10}px`;
   };
@@ -1180,6 +1326,15 @@ function start(): void {
       renderer.render(s.view.scene, s.view.camera);
       s.labels.end();
       siteCard.render();
+    } else if (screen === 'sea') {
+      updateSeaHover();
+      const s = seaChart();
+      s.view.update(now);
+      s.labels.begin();
+      updateSeaLabels(game, s.view, s.labels, now);
+      renderer.render(s.view.scene, s.view.camera);
+      s.labels.end();
+      if (placePanel.isOpen) placePanel.render();
     } else if (screen === 'map') {
       updateMapHover();
       const m = worldMap();
@@ -1235,8 +1390,19 @@ function start(): void {
     get deployment() {
       return siteCard.deployment;
     },
+    get seaRig() {
+      return seaChart().rig;
+    },
+    get seaCamera() {
+      return seaChart().view.camera;
+    },
+    get seaView() {
+      return seaChart().view;
+    },
     openMap,
     closeMap,
+    openSea,
+    closeSea,
     openSite,
     closeSite,
     openPlace: (id: string) => placePanel.open(id),
@@ -1259,6 +1425,11 @@ declare global {
       deployment: Deployment | null;
       openMap: () => void;
       closeMap: () => void;
+      seaRig: CameraRig;
+      seaCamera: import('three').PerspectiveCamera;
+      seaView: SeaView;
+      openSea: (focus?: string) => void;
+      closeSea: () => void;
       openSite: (id: string, deploy?: boolean) => void;
       closeSite: () => void;
       openPlace: (id: string) => void;

@@ -29,7 +29,10 @@ export type SiteThing =
   /** Haufen mit Beute (Kisten, Säcke) */
   | 'beute'
   /** Holzstapel */
-  | 'holz';
+  | 'holz'
+  /** Ferne Städte: Kirche mit Turm und Haus aus Stein */
+  | 'kirche'
+  | 'steinhaus';
 
 export interface SiteBuilding {
   kind: SiteThing;
@@ -86,6 +89,8 @@ export const SITE_SIZES: Record<SiteThing, [number, number]> = {
   burg: [2, 2],
   beute: [1, 1],
   holz: [1, 1],
+  kirche: [2, 2],
+  steinhaus: [1, 1],
 };
 
 /** Inhalt eines Rasterfeldes beim Erzeugen */
@@ -363,6 +368,55 @@ function camp(p: Planner, place: PlaceDef, d: number, def: Partial<Record<Defend
   p.nature(id === 'dornwald' ? 44 : 26, castle ? 14 : 6, 0.3, r);
 }
 
+/**
+ * Ferne Stadt: Steinmauer mit Türmen, die Burg des Stadtherrn, Kirchen, Steinhäuser und ein Markt.
+ * Vorne liegt das Ufer, an dem die Schiffe landen.
+ */
+function city(p: Planner, place: PlaceDef, d: number, def: Partial<Record<DefenderKind, number>>): void {
+  const id = place.id;
+  // Zwei Reihen Wasser am unteren Rand: Fluss oder Meer
+  for (let x = 0; x < p.size; x++) {
+    for (let z = p.size - 2; z < p.size; z++) {
+      p.set(x, z, Cell.Water);
+      p.layout.water.push({ x, z });
+    }
+  }
+  const r = ring(p.size, 3 + d);
+  const inside = inner(r);
+  const c = p.size / 2;
+  p.wallRing(r, 'stein', def.turm ?? 0);
+  // Die Burg hinten in der Mitte, davor der Weg zum Tor
+  const keep = p.put('burg', c - 1, r.z0 + 1);
+  for (let z = keep.z + keep.h; z < r.z1; z++) for (let x = c - 1; x <= c; x++) p.path(x, z);
+  for (let i = 0; i < (id === 'rom' ? 2 : 1); i++) p.place('kirche', inside.x0, inside.z0, inside.x1, inside.z1, 1);
+  p.place('lager', inside.x0, inside.z0, inside.x1, inside.z1, 0);
+  p.place('markt', inside.x0, inside.z0, inside.x1, inside.z1);
+  p.place('brunnen', inside.x0, keep.z + keep.h + 1, inside.x1, inside.z1, 1);
+  for (let i = 0; i < 4 + d; i++) p.place('steinhaus', inside.x0, inside.z0, inside.x1, inside.z1, 0);
+  roadOut(p);
+  // Gärten vor der Mauer
+  for (let i = 0; i < d - 2; i++) p.place('feld', 1, 1, p.size - 2, p.size - 3, 1, { x0: r.x0 - 1, z0: r.z0 - 1, x1: r.x1 + 1, z1: r.z1 + 1 });
+
+  // Der Stadtherr steht vor seiner Burg, Krieger am Tor und auf Streife, Bogenschützen auf den Türmen
+  p.unitAt('herr', c - 1, keep.z + keep.h, 0);
+  let krieger = def.krieger ?? 0;
+  for (const x of [c - 2, c + 1]) {
+    if (krieger > 0 && p.standable(x, r.z1 - 1)) {
+      p.unitAt('krieger', x, r.z1 - 1, 0);
+      krieger--;
+    }
+  }
+  for (; krieger > 0; krieger--) p.unit('krieger', inside, null, 3);
+  let bogner = def.bogner ?? 0;
+  for (const t of p.layout.buildings.filter((b) => b.kind === 'turm')) {
+    if (bogner <= 0) break;
+    p.unitAt('bogner', t.x, t.z, Math.atan2(t.x + 0.5 - c, t.z + 0.5 - c), 0, true);
+    bogner--;
+  }
+  for (; bogner > 0; bogner--) p.unit('bogner', inside, 0);
+  p.nature(14, 4, 0.25, r);
+}
+
 /** Tierhöhle: Felshügel mit Höhle, ringsum Wald und Felsen, kein Zaun */
 function den(p: Planner, def: Partial<Record<DefenderKind, number>>): void {
   const c = p.size / 2;
@@ -381,6 +435,7 @@ export function createSite(id: string): SiteLayout | null {
   if (!isTarget(place)) return null;
   const p = new Planner(SITE.size, mulberry32(SITE.seed + hash(id)), id);
   if (place.kind === 'volk') village(p, place, place.difficulty, place.defense);
+  else if (place.kind === 'stadt') city(p, place, place.difficulty, place.defense);
   else if (place.kind === 'raeuber') camp(p, place, place.difficulty, place.defense);
   else den(p, place.defense);
   return p.layout;

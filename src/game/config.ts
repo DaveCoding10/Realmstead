@@ -31,7 +31,7 @@ export const START_LAYOUT: {
 };
 
 /** Erfahrung, ab der ein Level erreicht ist (Index 1 = Level 2, Index 2 = Level 3 …) */
-export const XP_LEVELS = [0, 60, 170, 350, 600, 950, 1400, 2000, 2800, 3800, 5000, 6500, 8200];
+export const XP_LEVELS = [0, 60, 170, 350, 600, 950, 1400, 2000, 2800, 3800, 5000, 6500, 8200, 10200];
 
 /** Zeiten in Millisekunden, Laufgeschwindigkeit in Feldern pro Sekunde */
 export const TIMING = {
@@ -213,8 +213,8 @@ export const rankName = (kind: TroopKind, rank: number): RankDef => TROOPS[kind]
 /* ---------- Berufe ---------- */
 
 /** Berufe: Wer einen hat, arbeitet von selbst. Vergeben werden sie im Zunfthaus. */
-export type JobKind = 'holzfaeller' | 'bauer' | 'steinhauer' | 'fischer' | 'jaeger' | 'baecker' | 'pferdeknecht' | 'kundschafter' | 'bergmann' | 'schmied';
-export const JOB_ORDER: JobKind[] = ['holzfaeller', 'bauer', 'steinhauer', 'fischer', 'jaeger', 'baecker', 'bergmann', 'schmied', 'pferdeknecht', 'kundschafter'];
+export type JobKind = 'holzfaeller' | 'bauer' | 'steinhauer' | 'fischer' | 'jaeger' | 'baecker' | 'pferdeknecht' | 'kundschafter' | 'bergmann' | 'schmied' | 'schiffsbauer';
+export const JOB_ORDER: JobKind[] = ['holzfaeller', 'bauer', 'steinhauer', 'fischer', 'jaeger', 'baecker', 'bergmann', 'schmied', 'schiffsbauer', 'pferdeknecht', 'kundschafter'];
 
 export interface JobDef {
   name: string;
@@ -287,6 +287,11 @@ export const JOBS: Record<JobKind, JobDef> = {
     name: 'Schmied', female: 'Schmiedin', plural: 'Schmiede', work: 'schmiede', slots: [1, 2], exp: 3, unit: ['Waffe', 'Waffen'], level: 12,
     at: { in: 'in der Schmiede', a: 'eine Schmiede', the: 'die Schmiede' },
     text: 'Schmiedet aus Eisen und Kohle die Waffen, die du in der Schmiede bestellst.',
+  },
+  schiffsbauer: {
+    name: 'Schiffsbauer', female: 'Schiffsbauerin', plural: 'Schiffsbauer', work: 'hafen', slots: [1, 2], exp: 2, unit: ['Arbeitsgang', 'Arbeitsgänge'],
+    at: { in: 'im Hafen', a: 'einen Hafen', the: 'den Hafen' },
+    text: 'Baut die Schiffe, die du im Hafen bestellst. Zwei Schiffsbauer bauen doppelt so schnell.',
   },
 };
 
@@ -436,6 +441,73 @@ export const FORGE = {
   /** Erfahrung für den Spieler je fertiger Waffe */
   xp: 6,
 };
+
+/* ---------- Schiffe und Seefahrt (seit Version 0.0.21) ---------- */
+
+export type ShipKind = 'knarr' | 'langschiff';
+export const SHIP_ORDER: ShipKind[] = ['knarr', 'langschiff'];
+export interface ShipDef {
+  name: string;
+  plural: string;
+  /** Akkusativ mit Artikel: „eine Knarr“, „ein Langschiff“ */
+  a: string;
+  /** Mit bestimmtem Artikel am Satzanfang: „Die Knarr“, „Das Langschiff“ */
+  the: string;
+  /** Plätze an Bord (ein Reiter braucht zwei, siehe SHIPYARD.seats) */
+  seats: number;
+  cost: Cost;
+  /** So viele Arbeitsgänge braucht der Schiffsbauer */
+  steps: number;
+  /** Ab dieser Stufe des Hafens */
+  minLevel: number;
+  /** Fahrtempo (1 = gemächlich); die Flotte segelt so schnell wie ihr langsamstes Schiff */
+  speed: number;
+  text: string;
+}
+export const SHIPS: Record<ShipKind, ShipDef> = {
+  knarr: {
+    name: 'Knarr', plural: 'Knarren', a: 'eine Knarr', the: 'Die Knarr', seats: 5, cost: { wood: 220, iron: 10, gold: 30 }, steps: 8, minLevel: 1, speed: 1,
+    text: 'Ein breites Schiff mit Segel. Platz für 5 Soldaten.',
+  },
+  langschiff: {
+    name: 'Langschiff', plural: 'Langschiffe', a: 'ein Langschiff', the: 'Das Langschiff', seats: 10, cost: { wood: 400, iron: 30, gold: 60 }, steps: 14, minLevel: 2, speed: 1.3,
+    text: 'Lang, schmal und schnell, mit Rudern und Segel. Platz für 10 Soldaten.',
+  },
+};
+/** Namen für neue Schiffe, der Reihe nach (danach mit Nummer) */
+export const SHIP_NAMES = ['Seewolf', 'Möwe', 'Sturmvogel', 'Wellenreiter', 'Nordwind', 'Graue Gans', 'Eisvogel', 'Drachenkopf', 'Seeschlange', 'Rabe'];
+
+/** Hafen und Schiffsbau */
+export const SHIPYARD = {
+  /** Liegeplätze je Stufe des Hafens: so viele Schiffe (fertige und bestellte) hat er höchstens */
+  berths: [2, 3],
+  /** Ein Arbeitsgang des Schiffsbauers (Lehrling, ohne Brunnen und Werkzeug) */
+  workMs: 30000,
+  /** Erfahrung für den Spieler je Arbeitsgang und je fertigem Schiff */
+  xpWork: 2,
+  xpShip: 40,
+  /** Plätze, die ein Soldat an Bord braucht: Ein Reiter nimmt sein Pferd mit */
+  seats: { krieger: 1, bogner: 1, reiter: 2 } as Record<TroopKind, number>,
+};
+
+/** Fahrten zu fernen Städten */
+export const SEA = {
+  /** Ablegen, Anlegen und der Weg den Fluss hinab: so lange dauert jede Fahrt mindestens */
+  baseMs: 30000,
+  /** Millisekunden je Einheit auf der Seekarte (bei Tempo 1) */
+  msPerUnit: 6000,
+  /** Proviant für jeden Soldaten an Bord */
+  food: 10,
+};
+
+/**
+ * Punkt auf der Seekarte aus Länge und Breite (Grad). Die Seekarte ist ein vereinfachtes Bild
+ * von Europa: x wächst nach Osten, z nach Süden, ein Breitengrad sind 2 Einheiten.
+ */
+export const seaPoint = (lon: number, lat: number): { x: number; z: number } => ({
+  x: Math.round(lon * 135) / 100,
+  z: Math.round((55 - lat) * 200) / 100,
+});
 
 /** Eine Eisenwaffe für eine Truppenart */
 export interface WeaponDef {
@@ -605,14 +677,15 @@ export const SCOUT = {
   ride: [1.5, 1.75, 2],
 };
 
-export type PlaceKind = 'heimat' | 'volk' | 'raeuber' | 'tiere' | 'fundort' | 'herde';
+export type PlaceKind = 'heimat' | 'volk' | 'raeuber' | 'tiere' | 'fundort' | 'herde' | 'stadt';
 export type Mood = 'friedlich' | 'misstrauisch' | 'feindselig';
 
 /** Wer einen fremden Ort verteidigt. Wachtürme zählen mit, weil von dort Bogenschützen schießen. */
-export type DefenderKind = 'jarl' | 'krieger' | 'bogner' | 'turm' | 'hauptmann' | 'raeuber' | 'wolf' | 'baer';
+export type DefenderKind = 'jarl' | 'herr' | 'krieger' | 'bogner' | 'turm' | 'hauptmann' | 'raeuber' | 'wolf' | 'baer';
 
 export const DEFENDERS: Record<DefenderKind, { name: string; plural: string; power: number }> = {
   jarl: { name: 'Jarl', plural: 'Jarle', power: 5 },
+  herr: { name: 'Stadtherr', plural: 'Stadtherren', power: 6 },
   krieger: { name: 'Krieger', plural: 'Krieger', power: 2 },
   bogner: { name: 'Bogenschütze', plural: 'Bogenschützen', power: 2 },
   turm: { name: 'Wachturm', plural: 'Wachtürme', power: 3 },
@@ -622,7 +695,7 @@ export const DEFENDERS: Record<DefenderKind, { name: string; plural: string; pow
   baer: { name: 'Bär', plural: 'Bären', power: 10 },
 };
 /** Reihenfolge in Listen */
-export const DEFENDER_ORDER: DefenderKind[] = ['jarl', 'hauptmann', 'krieger', 'bogner', 'raeuber', 'wolf', 'baer', 'turm'];
+export const DEFENDER_ORDER: DefenderKind[] = ['jarl', 'herr', 'hauptmann', 'krieger', 'bogner', 'raeuber', 'wolf', 'baer', 'turm'];
 
 /** Schwierigkeitsgrad 1 bis 5: Je schwerer ein Ort, desto mehr Beute liegt dort */
 export const DIFFICULTY_NAMES = ['Leicht', 'Mittel', 'Schwer', 'Sehr schwer', 'Gefährlich'];
@@ -638,6 +711,8 @@ export const BATTLE = {
   xpWin: [30, 50, 80, 120, 180],
   /** Ein Dorf samt Jarl zu besiegen bringt so viel mal mehr Erfahrung als ein Räuberlager oder eine Höhle */
   xpVillage: 2,
+  /** … und eine ferne Stadt noch mehr */
+  xpCity: 3,
   /** Erfahrung für jeden besiegten Verteidiger, auch wenn der Kampf verloren geht */
   xpSlain: 2,
   /** Nach dem letzten Schlag noch so lange zusehen, bevor das Ergebnis kommt */
@@ -662,7 +737,7 @@ export const SPOILS = {
 
 /** Erfahrung aus einem Kampf: für den Sieg und für jeden besiegten Verteidiger */
 export function battleXp(p: PlaceDef & { difficulty: number }, won: boolean, slain: number): { win: number; slain: number; total: number } {
-  const win = won ? (BATTLE.xpWin[p.difficulty - 1] ?? 0) * (p.kind === 'volk' ? BATTLE.xpVillage : 1) : 0;
+  const win = won ? (BATTLE.xpWin[p.difficulty - 1] ?? 0) * (p.kind === 'volk' ? BATTLE.xpVillage : p.kind === 'stadt' ? BATTLE.xpCity : 1) : 0;
   const forSlain = Math.max(0, slain) * BATTLE.xpSlain;
   return { win, slain: forSlain, total: win + forSlain };
 }
@@ -720,6 +795,7 @@ export const COMBAT = {
   /** Verteidiger (Wachtürme stehen in tower) */
   defenders: {
     jarl: melee(280, 22, { aggro: 4, speed: 1.3, radius: 0.27 }),
+    herr: melee(340, 24, { aggro: 4, speed: 1.3, radius: 0.27 }),
     krieger: melee(95, 12),
     bogner: bow(66, 10),
     hauptmann: melee(150, 14, { aggro: 5 }),
@@ -986,12 +1062,88 @@ export const PLACES: PlaceDef[] = (
   ] satisfies PlaceDef[]
 ).map(place);
 
-export const KIND_NAMES: Record<PlaceKind, string> = { heimat: 'Dein Dorf', volk: 'Fremdes Volk', raeuber: 'Räuber', tiere: 'Wilde Tiere', fundort: 'Fundort', herde: 'Wildpferde' };
+/**
+ * Ferne Städte auf der Seekarte (seit Version 0.0.21): Händler erzählen von ihnen, mit Schiffen
+ * aus dem Hafen segeln deine Truppen dorthin. x und z sind Punkte auf der Seekarte, nicht auf der Weltkarte.
+ */
+export const SEA_PLACES: PlaceDef[] = (
+  [
+    {
+      id: 'dublin',
+      name: 'Dublin',
+      kind: 'stadt',
+      ...seaPoint(-6.26, 53.35),
+      people: 'Iren',
+      leader: 'König Ruadh',
+      mood: 'misstrauisch',
+      difficulty: 3,
+      defense: { herr: 1, krieger: 5, bogner: 3, turm: 2 },
+      loot: { food: 220, wood: 150, gold: 120 },
+      text: 'Eine Hafenstadt an der Küste Irlands. Hier legen Händler aus allen Himmelsrichtungen an.',
+    },
+    {
+      id: 'london',
+      name: 'London',
+      kind: 'stadt',
+      ...seaPoint(-0.12, 51.5),
+      people: 'Angelsachsen',
+      leader: 'Graf Edwin',
+      mood: 'misstrauisch',
+      difficulty: 3,
+      defense: { herr: 1, krieger: 6, bogner: 4, turm: 2 },
+      loot: { wood: 200, food: 200, gold: 160 },
+      text: 'Eine geschäftige Stadt an der Themse, umgeben von einer alten Mauer.',
+    },
+    {
+      id: 'paris',
+      name: 'Paris',
+      kind: 'stadt',
+      ...seaPoint(2.35, 48.85),
+      people: 'Franken',
+      leader: 'Graf Odo',
+      mood: 'feindselig',
+      difficulty: 4,
+      defense: { herr: 1, krieger: 8, bogner: 6, turm: 3 },
+      loot: { food: 250, stone: 200, gold: 240 },
+      text: 'Die Stadt liegt auf einer Insel in der Seine. Ihre Brücken und Mauern sind gut bewacht.',
+    },
+    {
+      id: 'sevilla',
+      name: 'Sevilla',
+      kind: 'stadt',
+      ...seaPoint(-6.0, 37.39),
+      people: 'Mauren',
+      leader: 'Emir Abdallah',
+      mood: 'feindselig',
+      difficulty: 4,
+      defense: { herr: 1, krieger: 9, bogner: 7, turm: 3 },
+      loot: { gold: 300, food: 200, iron: 60 },
+      text: 'Eine reiche Stadt am großen Fluss im Süden, mit Gärten, Palästen und starken Mauern.',
+    },
+    {
+      id: 'rom',
+      name: 'Rom',
+      kind: 'stadt',
+      ...seaPoint(12.48, 41.9),
+      people: 'Römer',
+      leader: 'Herzog Lambert',
+      mood: 'feindselig',
+      difficulty: 5,
+      defense: { herr: 1, krieger: 12, bogner: 8, turm: 4 },
+      loot: { gold: 450, stone: 300, iron: 80 },
+      text: 'Die ewige Stadt am Tiber. Hinter hohen Mauern lagern Gold und Marmor aus alter Zeit.',
+    },
+  ] satisfies PlaceDef[]
+).map(place);
+
+export const KIND_NAMES: Record<PlaceKind, string> = { heimat: 'Dein Dorf', volk: 'Fremdes Volk', raeuber: 'Räuber', tiere: 'Wilde Tiere', fundort: 'Fundort', herde: 'Wildpferde', stadt: 'Ferne Stadt' };
+/** Eine ferne Stadt, die man nur mit Schiffen erreicht? */
+export const isSeaPlace = (p: PlaceDef | undefined): boolean => !!p && p.kind === 'stadt';
 /** Eine Herde Wildpferde? */
 export const isHerd = (p: PlaceDef | undefined): p is PlaceDef & { herd: number } => !!p && p.kind === 'herde' && !!p.herd;
 export const MOOD_NAMES: Record<Mood, string> = { friedlich: 'friedlich', misstrauisch: 'misstrauisch', feindselig: 'feindselig' };
 
-export const placeById = (id: string): PlaceDef | undefined => PLACES.find((p) => p.id === id);
+export const placeById = (id: string): PlaceDef | undefined => PLACES.find((p) => p.id === id) ?? SEA_PLACES.find((p) => p.id === id);
 /** Kann man diesen Ort angreifen (und vorher ansehen)? */
 export const isTarget = (p: PlaceDef | undefined): p is PlaceDef & { difficulty: number; defense: Partial<Record<DefenderKind, number>>; loot: Cost; power: number } =>
   !!p && !!p.defense && !!p.difficulty && !!p.loot;
@@ -1255,10 +1407,15 @@ export const BUILDINGS: Record<BuildingType, BuildingDef> = {
     limitTip: 'Werte dein Katapult auf, dann wirft es weiter und trifft härter.',
     upgrades: [{ cost: { wood: 400, stone: 250, gold: 120, iron: 40 }, time: 15 * MIN, level: 13, xp: 90 }],
   },
+  hafen: {
+    name: 'Hafen', w: 2, h: 2, cost: { wood: 350, stone: 200, gold: 80 }, time: 8 * MIN, level: 13, xp: 80, labelHeight: 1.3, maxCount: 1, requires: 'zunfthaus', shore: true,
+    plural: 'Häfen',
+    upgrades: [{ cost: { wood: 500, stone: 300, gold: 150, iron: 40 }, time: 15 * MIN, level: 14, xp: 100 }],
+  },
 };
 
 /** Reihenfolge im Baumenü */
-export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'mine', 'zunfthaus', 'fischerhuette', 'jaegerhuette', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz', 'stall', 'spaeherturm', 'bogenturm', 'katapult'];
+export const BUILD_ORDER: BuildingType[] = ['haus', 'feld', 'lager', 'brunnen', 'saege', 'muehle', 'steinbruch', 'mine', 'zunfthaus', 'fischerhuette', 'jaegerhuette', 'markt', 'baeckerei', 'schmiede', 'kaserne', 'uebungsplatz', 'stall', 'spaeherturm', 'hafen', 'bogenturm', 'katapult'];
 
 /** Ein Eintrag im Baumenü: ein Gebäude oder der Zaun */
 export type BuildEntry = BuildingType | 'zaun';
@@ -1277,7 +1434,7 @@ export const BUILD_CATEGORIES: BuildCategory[] = [
   { id: 'nahrung', name: 'Nahrung', text: 'Felder, Mühle, Fischer, Jäger und Bäcker machen dein Dorf satt.', entries: ['feld', 'muehle', 'fischerhuette', 'jaegerhuette', 'baeckerei'] },
   { id: 'rohstoffe', name: 'Rohstoffe', text: 'Mehr Holz und Stein, Eisen und Kohle aus dem Berg und ein Lager, in das alles hineinpasst.', entries: ['lager', 'saege', 'steinbruch', 'mine'] },
   { id: 'handwerk', name: 'Handwerk', text: 'Berufe, Handel mit Gold, Werkzeuge und Waffen.', entries: ['zunfthaus', 'markt', 'schmiede'] },
-  { id: 'militaer', name: 'Militär', text: 'Soldaten, Pferde, Kundschafter und Türme gegen Räuber.', entries: ['kaserne', 'uebungsplatz', 'stall', 'spaeherturm', 'bogenturm', 'katapult'] },
+  { id: 'militaer', name: 'Militär', text: 'Soldaten, Pferde, Kundschafter, Schiffe und Türme gegen Räuber.', entries: ['kaserne', 'uebungsplatz', 'stall', 'spaeherturm', 'hafen', 'bogenturm', 'katapult'] },
 ];
 
 /** In welchem Reiter ein Eintrag steht */
@@ -1341,6 +1498,11 @@ export function effectText(type: BuildingType, level: number): string {
       const c = DEFENSE.katapult[Math.min(level, DEFENSE.katapult.length) - 1];
       return `Wirft Steine bis ${String(c.range).replace('.', ',')} Felder weit (nicht ganz nah) · ${c.dmg} Schaden für alle Räuber am Einschlag`;
     }
+    case 'hafen': {
+      const kinds = SHIP_ORDER.filter((k) => SHIPS[k].minLevel <= level).map((k) => SHIPS[k].plural);
+      const n = atLevel(JOBS.schiffsbauer.slots, level);
+      return `${atLevel(SHIPYARD.berths, level)} Liegeplätze für ${kinds.join(' und ')} · Platz für ${n} Schiffsbauer`;
+    }
   }
 }
 
@@ -1352,6 +1514,8 @@ export const EXTRA_UNLOCKS: Record<number, string[]> = {
   10: ['Die Weltkarte: Schicke Kundschafter aus und entdecke fremde Völker'],
   11: ['Räuber überfallen ab jetzt dein Dorf: Soldaten und Bogenschützentürme verteidigen es'],
   12: ['Eisen und Kohle: Die Mine steht oben an der Bergwand', 'Waffen: Ein Schmied schmiedet Eisenwaffen für deine Soldaten'],
+  13: ['Seefahrt: Mit Schiffen aus dem Hafen segeln deine Truppen nach Dublin, London, Paris, Sevilla und Rom'],
+  14: ['Langschiff: schneller und mit Platz für 10 Soldaten'],
 };
 
 /* ---------- Hilfen, um den Spielstand für Aufgaben auszuwerten ---------- */
@@ -1637,6 +1801,33 @@ export const QUESTS: QuestDef[] = [
     build: 'katapult',
   },
   { title: 'Wehre 5 Überfälle ab', tip: 'Mehr Türme, ein Katapult und gut ausgebildete Soldaten halten die Räuber vom Lager fern.', goal: 5, xp: 120, progress: (s) => s.stats.repelled },
+  // Version 0.0.21: Hafen, Schiffe und ferne Städte
+  reachLevel(13, 100, 'Kämpfe, Aufgaben und Bauten geben Erfahrung. Mit Level 13 kannst du am Fluss einen Hafen bauen.'),
+  {
+    title: 'Baue einen Hafen',
+    tip: 'Ab Level 13: Der Hafen steht direkt am Fluss. Dort baut ein Schiffsbauer Schiffe für deine Truppen.',
+    goal: 1,
+    xp: 80,
+    progress: (s) => builtCount(s, 'hafen'),
+    build: 'hafen',
+  },
+  {
+    title: 'Lass ein Schiff bauen',
+    tip: 'Mache im Zunfthaus einen Helfer zum Schiffsbauer. Tippe dann auf den Hafen und bestelle eine Knarr.',
+    goal: 1,
+    xp: 80,
+    progress: (s) => s.stats.ships,
+  },
+  {
+    title: 'Segle zu einer fernen Stadt',
+    tip: 'Öffne im Hafen die Seekarte, tippe auf eine Stadt und stelle deine Truppen auf. Die Schiffe bringen sie hin.',
+    goal: 1,
+    xp: 60,
+    progress: (s) => s.stats.voyages,
+  },
+  { title: 'Besiege eine ferne Stadt', tip: 'Dublin und London sind am leichtesten. Mehr Schiffe nehmen mehr Soldaten mit.', goal: 1, xp: 150, progress: (s) => s.stats.cities },
+  reachLevel(14, 120, 'Ferne Städte geben viel Erfahrung. Mit Level 14 kannst du den Hafen aufwerten und Langschiffe bauen.'),
+  { title: 'Werte den Hafen auf Stufe 2 auf', tip: 'Ab Level 14: Dann baut dein Schiffsbauer auch Langschiffe mit 10 Plätzen.', goal: 2, xp: 120, progress: (s) => bestLevel(s, 'hafen') },
 ];
 
 /** Beste Siegchance (in Prozent) gegen einen entdeckten Ort */

@@ -3,7 +3,7 @@
  * erst „Angreifen!“ gibt ihn an das Spiel weiter, das ihn noch einmal prüft.
  */
 import { autoDeploy, canDeploy, deployCells } from '../game/battle';
-import { TROOP_ORDER, troopPower, type TroopKind } from '../game/config';
+import { SHIPYARD, TROOP_ORDER, troopPower, type TroopKind } from '../game/config';
 import type { Game } from '../game/game';
 import type { SiteLayout } from '../game/sites';
 import type { SoldierData } from '../game/types';
@@ -12,19 +12,23 @@ import type { PlacedTroop } from '../render/siteView';
 /** So weit stehen zwei Figuren mindestens auseinander, wenn man an dieselbe Stelle tippt */
 const GAP = 0.36;
 
-export type PlaceResult = 'ok' | 'bad' | 'none';
+/** full = auf den Schiffen ist kein Platz mehr (nur bei fernen Städten) */
+export type PlaceResult = 'ok' | 'bad' | 'none' | 'full';
 
 export class Deployment {
   readonly placed: PlacedTroop[] = [];
   /** Welche Truppenart als Nächstes aufgestellt wird */
   kind: TroopKind = 'krieger';
   private readonly cells: Uint8Array;
+  /** Plätze an Bord der Schiffe; an Land unbegrenzt */
+  readonly seats: number;
 
   constructor(
     private readonly game: Game,
     readonly layout: SiteLayout,
   ) {
     this.cells = deployCells(layout);
+    this.seats = game.attackSeats(layout.id);
     if (!this.left(this.kind)) this.kind = this.nextKind() ?? 'krieger';
   }
 
@@ -37,9 +41,24 @@ export class Deployment {
       .sort((a, b) => b.rank - a.rank || horse(b) - horse(a) || b.drills - a.drills || a.id - b.id);
   }
 
-  /** Erste Truppenart, von der noch jemand aufgestellt werden kann */
+  /** Erste Truppenart, von der noch jemand aufgestellt werden kann (und an Bord passt) */
   private nextKind(): TroopKind | undefined {
-    return TROOP_ORDER.find((k) => this.left(k) > 0);
+    return TROOP_ORDER.find((k) => this.left(k) > 0 && this.fits(k)) ?? TROOP_ORDER.find((k) => this.left(k) > 0);
+  }
+
+  /** Belegte Plätze an Bord: ein Reiter braucht zwei */
+  used(): number {
+    return this.placed.reduce((n, p) => n + SHIPYARD.seats[p.kind], 0);
+  }
+
+  /** Übers Meer? Dann zählen die Plätze an Bord */
+  get bySea(): boolean {
+    return Number.isFinite(this.seats);
+  }
+
+  /** Passt noch ein Soldat dieser Art an Bord? */
+  fits(kind: TroopKind): boolean {
+    return this.used() + SHIPYARD.seats[kind] <= this.seats;
   }
 
   /** Wie ein Soldat in den Kampf zieht: Art, Rang und bei Reitern die Stufe seines Pferdes */
@@ -65,8 +84,14 @@ export class Deployment {
   /** Den nächsten Soldaten der gewählten Art an diese Stelle (oder knapp daneben) stellen */
   place(x: number, z: number): PlaceResult {
     if (!this.canPlace(x, z)) return 'bad';
-    const kind = this.left(this.kind) ? this.kind : this.nextKind();
+    let kind = this.left(this.kind) ? this.kind : this.nextKind();
     if (!kind) return 'none';
+    if (!this.fits(kind)) {
+      // Reiter passt nicht mehr, ein Krieger vielleicht schon
+      const other = TROOP_ORDER.find((k) => this.left(k) > 0 && this.fits(k));
+      if (!other) return 'full';
+      kind = other;
+    }
     const sol = this.ready(kind).find((s) => !this.placed.some((p) => p.soldier === s.id));
     if (!sol) return 'none';
     const spot = this.freeSpot(x, z);
@@ -102,7 +127,14 @@ export class Deployment {
 
   /** Alle übrigen Soldaten aufstellen: neben die schon aufgestellten, sonst im Süden */
   placeAll(): number {
-    const rest = TROOP_ORDER.flatMap((kind) => this.ready(kind).filter((s) => !this.placed.some((p) => p.soldier === s.id)));
+    const all = TROOP_ORDER.flatMap((kind) => this.ready(kind).filter((s) => !this.placed.some((p) => p.soldier === s.id)));
+    // Übers Meer nur so viele, wie an Bord Platz haben
+    let free = this.seats - this.used();
+    const rest = all.filter((s) => {
+      if (SHIPYARD.seats[s.kind] > free) return false;
+      free -= SHIPYARD.seats[s.kind];
+      return true;
+    });
     if (!rest.length) return 0;
     const n = this.layout.size;
     let side: 0 | 1 | 2 | 3 = 0;

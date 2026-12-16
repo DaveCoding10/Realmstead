@@ -1328,6 +1328,29 @@ button.pill:focus-visible {
 body.onmap #pathBtn, body.onmap #moveBtn, body.onmap #buildBtn {
   display: none;
 }
+/* Zwischen Welt- und Seekarte wechseln: nur auf den Karten, sobald es einen Hafen gibt */
+#seaBtn {
+  display: none;
+}
+body.onmap.seaready #seaBtn {
+  display: inline-flex;
+}
+/* Plätze an Bord beim Aufstellen vor einer fernen Stadt */
+.sc-seats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: #5C4632;
+}
+.sc-seats b {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.sc-seats.full b {
+  color: #9B2C22;
+}
 @media (max-width: 480px) {
   /* Auf dem Handy erst sichtbar, wenn die Weltkarte offen ist */
   body.mapready #mapBtn, body.onmap #mapBtn {
@@ -1766,6 +1789,9 @@ body.onsite .actions, body.onsite .quest {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
+}
+.tbs.two {
+  grid-template-columns: repeat(2, 1fr);
 }
 .tb {
   display: flex;

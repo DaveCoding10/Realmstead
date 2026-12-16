@@ -1,4 +1,4 @@
-import type { JobKind, RaiderKind, TroopKind } from './config';
+import type { JobKind, RaiderKind, ShipKind, TroopKind } from './config';
 
 /** Rohstoffe, die der Spieler sammelt (Eisen und Kohle seit Version 0.0.18, aus der Mine; Felle seit 0.0.20, vom Jäger) */
 export type ResKey = 'wood' | 'food' | 'stone' | 'gold' | 'iron' | 'coal' | 'furs';
@@ -29,7 +29,8 @@ export type BuildingType =
   | 'spaeherturm'
   | 'mine'
   | 'bogenturm'
-  | 'katapult';
+  | 'katapult'
+  | 'hafen';
 
 /** Punkt auf dem Boden (Welt-Koordinaten, 1 Einheit = 1 Feld) */
 export interface Vec2 {
@@ -153,6 +154,40 @@ export interface BattleData {
   fallen: number[];
   /** Besiegte Verteidiger (ohne Türme) */
   slain: number;
+  /** Kampf um eine ferne Stadt (seit Version 0.0.21): Die Truppen kamen mit Schiffen, start ist die Ankunft */
+  sea?: true;
+}
+
+/** Ein Schiff aus dem Hafen (seit Version 0.0.21) */
+export interface ShipData {
+  id: number;
+  kind: ShipKind;
+  /** Jedes Schiff bekommt einen Namen */
+  name: string;
+}
+
+/** Ein bestelltes Schiff: Der Schiffsbauer baut es Arbeitsgang für Arbeitsgang */
+export interface ShipOrder {
+  kind: ShipKind;
+  /** Erledigte Arbeitsgänge */
+  work: number;
+}
+
+/**
+ * Die Flotte auf See: Sie segelt zur fernen Stadt (Ankunft = Beginn des Kampfes),
+ * nach dem Kampf mit den Überlebenden heim und ist dann wieder im Hafen.
+ */
+export interface FleetData {
+  place: string;
+  /** Ids der Schiffe und der Soldaten an Bord */
+  ships: number[];
+  soldiers: number[];
+  /** Abfahrt im Hafen */
+  depart: number;
+  /** Dauer einer Fahrt (hin oder zurück) in Millisekunden */
+  sail: number;
+  /** Ankunft zu Hause; steht erst fest, wenn der Kampf vorbei ist */
+  back?: number;
 }
 
 /** Zustand eines Felsens, nur gespeichert, wenn schon an ihm gearbeitet wurde */
@@ -229,6 +264,10 @@ export interface Stats {
   repelled: number;
   raided: number;
   robbers: number;
+  /** Fertige Schiffe, Fahrten zu fernen Städten und besiegte ferne Städte (seit Version 0.0.21) */
+  ships: number;
+  voyages: number;
+  cities: number;
   built: Partial<Record<BuildingType, number>>;
 }
 
@@ -363,6 +402,10 @@ export interface GameState {
   raid: RaidData | null;
   /** Wann der nächste Überfall kommt (0 = noch nicht geplant) */
   raidNext: number;
+  /** Schiffe des Hafens, bestellte Schiffe und die Flotte auf See (seit Version 0.0.21) */
+  ships: ShipData[];
+  shipyard: ShipOrder[];
+  fleet: FleetData | null;
 }
 
 /** Ein Überfall von Räubern auf das eigene Dorf */
@@ -410,7 +453,9 @@ export type Task =
   /** Nur Bergleute: im Stollen der Mine Erz abbauen */
   | { type: 'dig'; building: number; ore: OreKey }
   /** Nur Schmiede: an der Schmiede eine bestellte Waffe schmieden */
-  | { type: 'forge'; building: number };
+  | { type: 'forge'; building: number }
+  /** Nur Schiffsbauer: an der Helling des Hafens am bestellten Schiff arbeiten */
+  | { type: 'shipwork'; building: number };
 
 /** Bewohner arbeiten für Rohstoffe, Baumeister bauen, Soldaten üben */
 export type Role = 'worker' | 'builder' | 'soldier';
@@ -507,6 +552,10 @@ export type GameEvent =
   /** Ein Kampf hat begonnen oder ist vorbei (das Ergebnis steht in battle) */
   | { type: 'battleStarted'; battle: BattleData }
   | { type: 'battleEnded'; battle: BattleData; loot: Cost; xp: number }
+  /** Die Flotte ist ausgelaufen, an der fernen Stadt angekommen oder wieder im Hafen */
+  | { type: 'fleetChanged'; phase: 'out' | 'landed' | 'home' }
+  /** Ein Schiff ist fertig, wurde bestellt oder abbestellt, oder der Schiffsbauer kam voran */
+  | { type: 'shipsChanged' }
   /** Räuber sind im Anmarsch (warn), im Dorf (fight) oder fort (end, mit Ergebnis) */
   | { type: 'raidChanged'; phase: 'warn' | 'fight' | 'end'; result?: RaidResult }
   /** Ein Haufen Beute am Kampfort wurde (ganz oder zum Teil) eingesammelt */

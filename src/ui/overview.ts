@@ -162,7 +162,7 @@ export class Overview {
       const gold = promoteGold('troop', sol.rank + 1);
       const to = titleFor(rankName(sol.kind, sol.rank + 1).name, sol.f);
       const end = g.inBattle(sol.id)
-        ? '<em class="tag">im Kampf</em>'
+        ? `<em class="tag">${g.awayWord(sol.id)}</em>`
         : g.inRaid(sol.id)
           ? '<em class="tag">verteidigt</em>'
           : `<button type="button" class="btn upb" data-promote-sol="${sol.id}" ${bl ? `disabled title="${bl.long}"` : ''} aria-label="${name} befördern: ${to} für ${gold} Gold">` +
@@ -171,7 +171,7 @@ export class Overview {
     }
     const v = g.soldiers.find((w) => w.soldier === sol.id);
     const fight = g.inBattle(sol.id) || g.inRaid(sol.id);
-    const doing = g.inRaid(sol.id) ? 'verteidigt das Dorf' : fight ? 'im Kampf' : v ? (g.figureInfo(v.id)?.doing ?? '') : 'in der Kaserne';
+    const doing = g.inRaid(sol.id) ? 'verteidigt das Dorf' : fight ? g.awayWord(sol.id) : v ? (g.figureInfo(v.id)?.doing ?? '') : 'in der Kaserne';
     const weapon = sol.weapon ? `mit ${WEAPONS[sol.kind].single}` : '';
     const sub = [kind, sol.name ? rank : '', weapon, horse ? `auf ${horse.name}` : '', doing].filter(Boolean).join(' · ');
     const bar = TROOPS[sol.kind].ranks[sol.rank + 1] ? miniBar(g.drillProgress(sol)) : '';
@@ -190,7 +190,7 @@ export class Overview {
       : back
         ? 'kommt zurück in den Stall'
         : rider
-          ? `${titleFor('Reiter', rider.f)}: ${rider.name ?? '?'}${g.inBattle(rider.id) ? ' · im Kampf' : ''}`
+          ? `${titleFor('Reiter', rider.f)}: ${rider.name ?? '?'}${g.inBattle(rider.id) ? ` · ${g.awayWord(rider.id)}` : ''}`
           : 'im Stall';
     return `<li${scout ? ' class="off"' : ''}>${icon('horse', INK, lvl.name, 20)}<span class="rn"><b>${h.name}</b><small>${lvl.name} · ${where}</small></span></li>`;
   }

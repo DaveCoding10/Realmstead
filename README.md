@@ -38,6 +38,8 @@ von oben auf das Dorf.
     losschickst. Er geht nie von selbst los; zu Hause wartet er auf die nächste Reise.
   - **Bergmann / Bergfrau** (Mine, ab Level 12): geht in den Stollen und holt Eisen und Kohle.
   - **Schmied / Schmiedin** (Schmiede, ab Level 12, 1 Platz, Stufe 2: 2): schmiedet bestellte Waffen.
+  - **Schiffsbauer / Schiffsbauerin** (Hafen, ab Level 13, 1 Platz, Stufe 2: 2): baut bestellte
+    Schiffe auf der Helling.
 
   Jede Arbeitsstätte hat 2 Plätze (Stufe 2: 3). Leute mit Beruf arbeiten von selbst, ganz
   gemächlich: Nach jeder Arbeit machen sie eine Pause (Lehrling 20 Sekunden). Ist das Lager
@@ -165,6 +167,29 @@ von oben auf das Dorf.
   es keinen solchen Soldaten, kommt die Waffe ins **Waffenlager**, und der nächste neue Soldat
   nimmt sie mit. Wird ein Soldat entlassen, kommt seine Waffe zurück ins Waffenlager. Bestellungen,
   die noch niemand angefangen hat, lassen sich abbestellen; man bekommt alles zurück.
+- **Hafen** (ab Level 13, braucht das Zunfthaus, nur einmal, 350 Holz, 200 Stein, 80 Gold): eine
+  Halle mit Kaimauer, Helling, Kran, Holzstapel und Teerkessel. Er steht wie die Fischerhütte
+  direkt am Fluss und dreht sich von selbst zum Wasser. Im Fenster des Hafens bestellt man Schiffe:
+  die **Knarr** (5 Plätze, 220 Holz, 10 Eisen, 30 Gold, 8 Arbeitsgänge) und ab Hafen Stufe 2 das
+  **Langschiff** (10 Plätze, schneller, 400 Holz, 30 Eisen, 60 Gold, 14 Arbeitsgänge). Bezahlt wird
+  sofort. Der **Schiffsbauer** (rote Wollmütze, Dechsel, Schürze) baut Arbeitsgang für Arbeitsgang;
+  auf der Helling wächst das Schiff vom Kiel über Spanten und Planken bis zum Mast. Jeder
+  Arbeitsgang dauert 30 Sekunden (Lehrling) und bringt 2 EP, ein fertiges Schiff 40 EP. Jedes
+  Schiff bekommt einen Namen (Seewolf, Möwe …) und liegt danach am Ufer vor dem Hafen. Der Hafen
+  hat 2 Liegeplätze, Stufe 2 (ab Level 14: 500 Holz, 300 Stein, 150 Gold, 40 Eisen) hat 3; bestellte
+  Schiffe zählen mit. Eine Bestellung, an der noch niemand gebaut hat, lässt sich abbestellen.
+- **Seekarte und ferne Städte:** Mit fertigem Hafen öffnet sich die Seekarte (Knopf „Seekarte“ auf
+  der Weltkarte oder im Hafen-Fenster), ein gemaltes Bild von Europa mit dem Heimathafen am Fluss
+  und fünf fernen Städten: **Dublin**, **London**, **Paris**, **Sevilla** und **Rom**. Dort herrscht
+  ein **Stadtherr** (Krone und Umhang) hinter Stadtmauern mit Kirche und Steinhäusern. Tippt man auf
+  eine Stadt, zeigt das Fenster Seeweg, Schiffe und Plätze im Hafen, Verteidiger und Beute. Beim
+  Aufstellen zählt „Plätze an Bord“ mit: Krieger und Bogenschützen brauchen einen Platz, Reiter mit
+  Pferd zwei. Es legen nur so viele Schiffe ab, wie nötig (möglichst wenige, dann möglichst wenig
+  leere Plätze), die Flotte segelt so schnell wie ihr langsamstes Schiff. Jeder Soldat braucht
+  10 Nahrung Proviant. Eine Fahrt dauert 30 Sekunden plus 6 Sekunden je Einheit Seeweg (beim
+  Langschiff entsprechend kürzer). Auf der Seekarte sieht man die Flotte rudern; erst wenn sie
+  anlegt, beginnt der Kampf. Danach segeln die Überlebenden heim, erst dann sind Schiffe und
+  Soldaten wieder im Dorf. Ferne Städte bleiben wie alle Orte nach einem Sieg für immer besiegt.
 - **Dorf-Übersicht:** Tippe oben auf die Zahl der Bewohner (oder im Menü auf „Dorf-Übersicht“).
   Das Fenster zeigt alle Bewohner mit Beruf, Stufe und was sie gerade tun, dazu alle Soldaten und
   Pferde. Wer aufsteigen kann, steht ganz oben unter „Bereit zum Aufstieg“ und lässt sich gleich
@@ -305,7 +330,7 @@ von oben auf das Dorf.
   die Taste R) dreht ein Gebäude um eine Vierteldrehung. Die Tür zeigt dann in eine andere
   Richtung, und die Bewohner stehen vor der neuen Tür.
 - **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
-- **Level und Aufgaben:** 83 Aufgaben führen bis Level 12 und weiter zur Mine, zu den Waffen und zur Verteidigung gegen Räuber (Level 13 ab 8200 EP). Erfahrung gibt es vor allem für
+- **Level und Aufgaben:** 92 Aufgaben führen bis Level 14: zur Mine, zu den Waffen, zur Verteidigung gegen Räuber und zum Hafen mit Fahrten zu fernen Städten (Level 13 ab 8200 EP, Level 14 ab 10200 EP). Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
 
 Ziel ist eine App für iPhone (und Android). Bis dahin läuft das Spiel im Browser.
@@ -428,6 +453,11 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Räuber bei Überfällen und wer wann kommt | `RAIDERS`, `raidBand` |
 | Bogenschützenturm und Katapult: Reichweite, Schaden, Nachladen | `DEFENSE` |
 | Größe und Startwert der Ortspläne zum Ansehen | `SITE` |
+| Schiffe: Plätze, Kosten, Arbeitsgänge, ab welcher Stufe des Hafens, Tempo | `SHIPS` |
+| Namen der Schiffe | `SHIP_NAMES` |
+| Hafen: Liegeplätze, Dauer eines Arbeitsgangs, EP, Plätze je Truppenart | `SHIPYARD` |
+| Seefahrt: Mindestdauer, Dauer je Einheit Seeweg, Proviant je Soldat | `SEA` |
+| Ferne Städte: Lage auf der Seekarte, Verteidiger, Beute | `SEA_PLACES` |
 | Aufgaben (mit `build` öffnet sich das Baumenü beim passenden Gebäude) | `QUESTS` |
 | Reiter im Baumenü und welche Gebäude darin stehen | `BUILD_CATEGORIES` |
 
@@ -470,7 +500,12 @@ mit Startwert, Eingang, Räubern und den Startpunkten der Soldaten), der nächst
 nicht, die war schon im Lager. Seit Version 0.0.20 stehen besiegte Orte für immer in
 `map.conquered`; die halbstündige Plünderung `map.raided` älterer Stände wird beim Laden zu einem
 Eintrag dort. Dazu kommen `res.furs` und die Zähler `stats.hunts` und `stats.furs`; ältere Stände
-bekommen 0.
+bekommen 0. Seit Version 0.0.21 stehen die fertigen Schiffe in `state.ships` (Art und Name), die
+Bestellungen im Hafen in `state.shipyard` (mit erledigten Arbeitsgängen) und die Flotte auf See in
+`state.fleet` (Ziel, Schiffe, Soldaten, Abfahrt, Dauer einer Fahrt und Heimkehr). Ein Kampf in
+einer fernen Stadt ist mit `battle.sea` markiert. Neu sind die Zähler `stats.ships`,
+`stats.voyages` und `stats.cities`. Ältere Stände bekommen leere Werte; eine Flotte, deren Schiffe
+fehlen, wird beim Laden aufgelöst.
 
 Gespeichert wird nur die Nummer der aktuellen Aufgabe. Wer neue Aufgaben mitten in die Liste
 einfügt, trägt sie in `QUEST_INSERTS` (`config.ts`) ein, damit alte Spielstände weiter auf die
@@ -500,6 +535,7 @@ richtige Aufgabe zeigen.
 - [x] Bergwand und Mine, Eisen und Kohle, Bergleute und Schmiede, Eisenwaffen für Soldaten
 - [x] Räuber-Überfälle, Bogenschützenturm und Katapult, Beute selbst einsammeln, Späherpferd
 - [x] Besiegte Orte bleiben besiegt, Beute bei vollem Lager wird zu Gold, Jägerhütte, Jäger und Felle
+- [x] Hafen und Schiffsbauer, Knarr und Langschiff, Seekarte und ferne Städte mit Seefahrt
 - [ ] Kleidung aus Fellen
 - [ ] Weitere Erze tief im Berg (zum Beispiel Silber und Gold)
 - [ ] Befehle im Kampf und weitere Truppenarten

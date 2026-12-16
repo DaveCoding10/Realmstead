@@ -38,6 +38,10 @@ const PATHS = {
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.6v.2"/>',
   up: '<path d="M12 19V6"/><path d="M6.5 11.5L12 6l5.5 5.5"/>',
   flag: '<path d="M5 21V4"/><path d="M5 4.5h12.5l-3 4 3 4H5"/>',
+  // Schiff mit Rahsegel auf den Wellen
+  ship: '<path d="M3 15h18l-3 4H6z"/><path d="M12 15V3"/><path d="M7 5h10v7H7z"/><path d="M2 21c2-1 3-1 5 0s3 1 5 0 3-1 5 0 3 1 5 0"/>',
+  // Anker
+  anchor: '<circle cx="12" cy="5" r="2"/><path d="M12 7v14"/><path d="M5 13c0 4 3 7 7 7s7-3 7-7"/><path d="M8 10h8"/>',
 };
 export type IconName = keyof typeof PATHS;
 
@@ -105,6 +109,10 @@ export function buildingIcon(type: BuildingType): string {
   if (type === 'bogenturm') {
     // Steinturm mit Zinnen, oben ein Bogen und eine rote Fahne
     return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M8 26V12h12v14z" fill="#A9A49A" stroke="#55504A" stroke-width="1.5" stroke-linejoin="round"/><path d="M6 12V8h3v2h2.5V8h5v2H19V8h3v4z" fill="#BDB7AB" stroke="#55504A" stroke-width="1.4" stroke-linejoin="round"/><path d="M12 26v-5a2 2 0 0 1 4 0v5" fill="#3A2A1C"/><path d="M13.6 15h.8v3h-.8z" fill="#2B1D12"/><path d="M11 2c4 1.5 4 6.5 0 8" fill="none" stroke="#7A5233" stroke-width="1.6" stroke-linecap="round"/><path d="M11 2v8M9 6h8" stroke="#D9C8A6" stroke-width="1.1" stroke-linecap="round"/><path d="M20 8V2" stroke="#6B4A2F" stroke-width="1.3"/><path d="M20 2.3h4.5l-1.2 1.3 1.2 1.3H20z" fill="#B0413E"/></svg>';
+  }
+  if (type === 'hafen') {
+    // Werkhalle am Wasser, davor ein Schiff mit rot-weißem Segel
+    return '<svg width="30" height="30" viewBox="0 0 28 28" aria-hidden="true"><path d="M1 22c3-1.5 5-1.5 8 0s5 1.5 8 0 5-1.5 8 0 3 1 3 1v5H1z" fill="#5E9BC0"/><rect x="15" y="9" width="11" height="9" fill="#D9C49A" stroke="#6B4A2F" stroke-width="1.4"/><path d="M14 10l6.5-5 6.5 5z" fill="#6E4A35" stroke="#4A3226" stroke-width="1.3" stroke-linejoin="round"/><rect x="18.5" y="12.5" width="4" height="5.5" fill="#3B2A1C"/><path d="M2.5 19h11l-2 3h-7z" fill="#8A5A34" stroke="#4A3524" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 19V5" stroke="#5B3A22" stroke-width="1.4"/><path d="M4 6.5h8v8H4z" fill="#F1EBDD" stroke="#6B4A2F" stroke-width="1"/><path d="M6.7 6.5v8M9.3 6.5v8" stroke="#B23A2E" stroke-width="1.5"/></svg>';
   }
   if (type === 'katapult') {
     // Fahrgestell mit Rädern, schräger Wurfarm mit Stein
