@@ -158,7 +158,7 @@ function start(): void {
       const d = siteCard.deployment;
       if (!d) return;
       if (!d.placeAll()) toast.show(d.bySea && TROOP_ORDER.some((k) => d.left(k) > 0) ? 'Auf den Schiffen ist kein Platz mehr.' : 'Alle Soldaten stehen schon bereit.');
-      sitePart().view.setPlaced(d.placed);
+      sitePart().view.setPlaced(d.placed, d.rams);
     },
     launch: () => launchAttack(),
     skip: () => {
@@ -899,7 +899,7 @@ function start(): void {
   /** Angreifen mit den aufgestellten Truppen: Das Spiel rechnet, die Ansicht spielt ab */
   const launchAttack = (): void => {
     const d = siteCard.deployment;
-    if (!d || !game.attack(siteId, d.orders())) return;
+    if (!d || !game.attack(siteId, d.orders(), d.ramOrders())) return;
     siteCard.deployment = null;
     const s = sitePart();
     s.view.setDeploy(false);
@@ -971,10 +971,10 @@ function start(): void {
         const at = siteView.groundAt(ray);
         const r = at ? d.place(at.x, at.z) : 'bad';
         if (r === 'bad') toast.show('Hier können deine Truppen nicht stehen. Tippe auf die helle Fläche rund um den Ort.');
-        else if (r === 'none') toast.show('Alle Soldaten stehen schon bereit. Tippe auf „Angreifen!“.');
+        else if (r === 'none') toast.show(d.kind === 'rammbock' ? 'Alle Rammböcke stehen schon bereit.' : 'Alle Soldaten stehen schon bereit. Tippe auf „Angreifen!“.');
         else if (r === 'full') toast.show('Auf den Schiffen ist kein Platz mehr. Tippe auf „Angreifen!“ oder nimm jemanden zurück.');
       }
-      siteView.setPlaced(d.placed);
+      siteView.setPlaced(d.placed, d.rams);
       siteCard.render();
       return;
     }

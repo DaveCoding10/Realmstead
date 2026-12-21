@@ -25,6 +25,7 @@ import {
   PerspectiveCamera,
   Plane,
   PlaneGeometry,
+  type Quaternion,
   SRGBColorSpace,
   Scene,
   Vector3,
@@ -37,6 +38,7 @@ import { mulberry32 } from '../game/rng';
 import { createSite, type SiteLayout, type SiteThing, type SiteUnit } from '../game/sites';
 import type { BattleData, ResKey, SpoilPile, Vec3 } from '../game/types';
 import { COLORS, aimArcher, box, cone, cyl, dustMaterial, gallop, ico, makeRock, makeTree, part, smokeGeometry } from './models';
+import { makeCarriedLadder, makeLadder, makeRam, type RamModel } from './siegeModels';
 import { TOWER_TOP, makeConquestBanner, makeDefender, makeGate, makeSiteBuilding, makeSpoil, makeTroop, makeWallPiece, type SiteAnim, type SiteFigure } from './siteModels';
 
 /** Was unter dem Finger liegt */
@@ -49,6 +51,14 @@ export interface PlacedTroop {
   rank: number;
   /** Nur Reiter: Stufe des Pferdes */
   horse?: number;
+  x: number;
+  z: number;
+  /** Krieger mit Sturmleiter */
+  ladder?: boolean;
+}
+/** Aufgestellter Rammbock (negative Nummer, damit er sich von Soldaten unterscheidet) */
+export interface PlacedRam {
+  id: number;
   x: number;
   z: number;
 }
@@ -76,10 +86,17 @@ const PAUSE_S = 1.6;
 /** Unsichtbarer, etwas größerer Körper um jede Figur: So trifft man sie auch auf dem Handy */
 const hitGeo = new CylinderGeometry(0.34, 0.34, 0.9, 6);
 const hitMat = new MeshBasicMaterial();
+/** Unsichtbarer Trefferkörper um einen Rammbock */
+const ramHitGeo = new CylinderGeometry(0.5, 0.5, 0.7, 8);
+/** Rammbock als Figur: body kippt, wenn er zerbricht */
+function ramFigure(): SiteFigure & { ram: RamModel } {
+  const ram = makeRam();
+  return { root: ram.root, body: ram.body, ram };
+}
 /** Unsichtbarer Trefferkörper um einen Haufen Beute: groß genug für einen Finger */
 const spoilHitGeo = new CylinderGeometry(0.42, 0.42, 0.7, 8);
 /** Farbe der Splitter, wenn ein Haufen eingesammelt wird */
-const SPOIL_FX: Record<ResKey, string> = { gold: '#E8C547', wood: '#8A5E3A', food: '#C98E46', stone: '#9A948A', iron: '#6E747C', coal: '#2E2B29', furs: '#A0703F' };
+const SPOIL_FX: Record<ResKey, string> = { gold: '#E8C547', wood: '#8A5E3A', food: '#C98E46', stone: '#9A948A', iron: '#6E747C', coal: '#2E2B29', furs: '#A0703F', wine: '#8E2C4A', salt: '#E6E2D8', spice: '#C9572A' };
 
 /* ---------- Lebensbalken ---------- */
 const BAR_W = 0.44;
@@ -160,6 +177,8 @@ interface SiteEntry {
   walls: Object3D[];
   /** Wachtürme in der Reihenfolge, in der sie in layout.buildings stehen */
   towers: Object3D[];
+  /** Torflügel (links, rechts), wenn es ein Tor gibt */
+  doors: Object3D[];
   ground: CanvasTexture;
   /** Helle Fläche zum Aufstellen, erst bei Bedarf gemalt */
   overlay: Mesh | null;
@@ -184,6 +203,12 @@ interface FighterView {
   pz: number;
   /** Blickrichtung, weich nachgeführt */
   rot: number;
+  /** Getragene Sturmleiter */
+  carry?: Object3D;
+  /** Rammbock: Stamm und Räder */
+  ram?: RamModel;
+  /** Gerollter Weg (für die Räder) */
+  roll: number;
 }
 
 interface Effect {
@@ -207,6 +232,10 @@ interface Fight {
   towerDown: boolean[];
   towerBars: Bar[];
   wallBars: Map<number, Bar>;
+  /** Angelehnte Sturmleitern je Mauerstück */
+  ladders: Map<number, Object3D>;
+  /** Mauerstück je Rasterfeld (für Kletterer auf der Mauer) */
+  wallCells: Map<number, number>;
 }
 
 export class SiteView {
@@ -348,11 +377,14 @@ export class SiteView {
       group.add(m);
       walls.push(m);
     }
+    let doors: Object3D[] = [];
     if (L.gate) {
-      const m = makeGate(stone);
+      // Städte halten ihr Tor geschlossen; nach dem Sieg steht es offen
+      const m = makeGate(stone, !!L.gateClosed && !conquered);
       const p = this.world(L.gate.x + L.gate.w / 2, L.gate.z + 0.5);
       m.position.set(p.x, 0, p.z);
       group.add(m);
+      doors = m.userData.doors as Object3D[];
     }
 
     const rnd = mulberry32(SITE.seed + L.trees.length * 31 + L.rocks.length);
@@ -376,7 +408,7 @@ export class SiteView {
     let leader: UnitEntry | null = null;
     if (conquered) {
       const smoke = this.ruins(L, group, anim, tag);
-      return { layout: L, group, anim, units, pickables, leader, loot: null, walls, towers, ground: groundTex, overlay: null, conquered, smoke };
+      return { layout: L, group, anim, units, pickables, leader, loot: null, walls, towers, doors, ground: groundTex, overlay: null, conquered, smoke };
     }
     L.units.forEach((u, i) => {
       const fig = makeDefender(u.kind, L.id);
@@ -394,7 +426,7 @@ export class SiteView {
       units.push(e);
       if (u.kind === 'jarl' || u.kind === 'hauptmann' || u.kind === 'herr') leader = e;
     });
-    return { layout: L, group, anim, units, pickables, leader, loot, walls, towers, ground: groundTex, overlay: null, conquered, smoke: [] };
+    return { layout: L, group, anim, units, pickables, leader, loot, walls, towers, doors, ground: groundTex, overlay: null, conquered, smoke: [] };
   }
 
   /**
@@ -543,20 +575,22 @@ export class SiteView {
   }
 
   /** Eigene Figuren an ihre Plätze stellen (fehlende kommen dazu, entfernte verschwinden) */
-  setPlaced(list: PlacedTroop[]): void {
+  setPlaced(list: PlacedTroop[], rams: PlacedRam[] = []): void {
     const L = this.current?.layout;
     const keep = new Set<number>();
-    for (const t of list) {
+    const all = [...list, ...rams.map((r) => ({ soldier: r.id, x: r.x, z: r.z, ram: true }))] as (PlacedTroop & { ram?: boolean })[];
+    for (const t of all) {
       keep.add(t.soldier);
-      const key = `${t.kind}${t.rank}${t.horse ?? ''}`;
+      const key = t.ram ? 'ram' : `${t.kind}${t.rank}${t.horse ?? ''}${t.ladder ? 'L' : ''}`;
       let entry = this.troopFigs.get(t.soldier);
       if (entry && entry.key !== key) {
         this.troopGroup.remove(entry.fig.root);
         entry = undefined;
       }
       if (!entry) {
-        const fig = makeTroop(t.kind, t.rank, t.horse);
-        const hit = new Mesh(hitGeo, hitMat);
+        const fig = t.ram ? ramFigure() : makeTroop(t.kind, t.rank, t.horse);
+        if (t.ladder) fig.root.add(makeCarriedLadder());
+        const hit = new Mesh(t.ram ? ramHitGeo : hitGeo, hitMat);
         hit.visible = false;
         hit.position.y = 0.45;
         fig.root.add(hit);
@@ -610,24 +644,39 @@ export class SiteView {
     if (!e || e.layout.id !== data.place) return;
     if (this.fight) this.endFight();
     this.setDeploy(false);
-    const sim = new BattleSim(e.layout, data.troops, data.seed);
+    const rams = data.rams ?? [];
+    const sim = new BattleSim(e.layout, data.troops, data.seed, rams);
     const group = new Group();
     this.scene.add(group);
     const views: FighterView[] = [];
-    const nTroops = data.troops.length;
+    // Erst die Truppen, dann die Rammböcke, dann die Verteidiger
+    const nAttackers = data.troops.length + rams.length;
     for (const f of sim.fighters) {
       let fig: SiteFigure;
-      if (f.side === 'a') {
+      let carry: Object3D | undefined;
+      let ram: RamModel | undefined;
+      if (f.kind === 'rammbock') {
+        const r = ramFigure();
+        fig = r;
+        ram = r.ram;
+        group.add(fig.root);
+      } else if (f.side === 'a') {
         fig = makeTroop(f.kind as TroopKind, f.rank, f.horse);
+        if (f.ladder) {
+          carry = makeCarriedLadder();
+          fig.root.add(carry);
+        }
         group.add(fig.root);
       } else {
-        fig = e.units[f.id - nTroops].fig;
+        fig = e.units[f.id - nAttackers].fig;
         fig.body.rotation.y = 0;
       }
       const bar = makeBar(f.side === 'a');
       group.add(bar.root);
-      views.push({ f, fig, bar, px: f.x, pz: f.z, rot: f.rot });
+      views.push({ f, fig, bar, px: f.x, pz: f.z, rot: f.rot, carry, ram, roll: 0 });
     }
+    const wallCells = new Map<number, number>();
+    sim.walls.forEach((w, i) => wallCells.set(w.x * e.layout.size + w.z, i));
     this.fight = {
       data,
       sim,
@@ -643,6 +692,8 @@ export class SiteView {
         return b;
       }),
       wallBars: new Map(),
+      ladders: new Map(),
+      wallCells,
     };
     this.advance(now);
   }
@@ -678,7 +729,7 @@ export class SiteView {
     const F = this.fight;
     if (!F) return null;
     const s = F.sim;
-    const own = F.views.filter((v) => v.f.side === 'a');
+    const own = F.views.filter((v) => v.f.side === 'a' && v.f.kind !== 'rammbock');
     const foes = F.views.filter((v) => v.f.side === 'd');
     return {
       own: own.filter((v) => !v.f.dead).length,
@@ -715,15 +766,36 @@ export class SiteView {
     const stone = e.layout.wall === 'stein';
     for (const ev of F.sim.events) {
       if (ev.type === 'wall') {
+        F.wallBars.get(ev.i)?.root.removeFromParent();
+        F.wallBars.delete(ev.i);
+        // Die Leiter fällt mit
+        F.ladders.get(ev.i)?.removeFromParent();
+        F.ladders.delete(ev.i);
+        const w = F.sim.walls[ev.i];
+        if (w?.gate) {
+          // Ein Torflügel bricht heraus
+          const door = e.doors[ev.i - e.layout.walls.length];
+          if (door) door.visible = false;
+          const p = this.world(w.x + 0.5, w.z + 0.5);
+          const debris = makeDebris(false, this.rnd);
+          debris.position.set(p.x, 0, p.z);
+          e.group.add(debris);
+          if (live) this.burst(p.x, p.z, '#6B4A2F', 10);
+          continue;
+        }
         const obj = e.walls[ev.i];
         if (!obj) continue;
         obj.visible = false;
         const debris = makeDebris(stone, this.rnd);
         debris.position.copy(obj.position);
         e.group.add(debris);
-        F.wallBars.get(ev.i)?.root.removeFromParent();
-        F.wallBars.delete(ev.i);
         if (live) this.burst(obj.position.x, obj.position.z, stone ? '#8A847A' : '#7A5233', 8);
+      } else if (ev.type === 'ladder') {
+        this.leanLadder(ev.i, stone);
+      } else if (live && ev.type === 'ram') {
+        const p = this.world(ev.x, ev.z);
+        this.burst(p.x, p.z, stone ? '#8A847A' : '#7A5233', 5);
+        this.puff(p.x, 0.15, p.z, 0.8);
       } else if (ev.type === 'tower') {
         F.towerFall[ev.i] = F.sim.time;
         if (!live) this.dropTower(ev.i);
@@ -742,6 +814,32 @@ export class SiteView {
         }
       } else if (live && ev.type === 'horn') this.onHorn();
     }
+  }
+
+  /** Eine Sturmleiter lehnt an der Mauer: unten dort, wo der Krieger stand, oben auf der Mauerkrone */
+  private leanLadder(i: number, stone: boolean): void {
+    const F = this.fight!;
+    const w = F.sim.walls[i];
+    if (!w?.ladder || F.ladders.has(i)) return;
+    const top = this.world(w.x + 0.5, w.z + 0.5);
+    const from = this.world(w.ladder.x, w.ladder.z);
+    let dx = top.x - from.x;
+    let dz = top.z - from.z;
+    const d = Math.hypot(dx, dz) || 1;
+    dx /= d;
+    dz /= d;
+    // Unten etwa einen halben Schritt vor der Mauer, oben an ihrer Krone
+    const h = stone ? 0.95 : 0.9;
+    const run = 0.45;
+    const len = Math.hypot(h, run);
+    const g = new Group();
+    g.position.set(top.x - dx * (run + 0.15), 0, top.z - dz * (run + 0.15));
+    g.rotation.y = Math.atan2(dx, dz);
+    const ladder = makeLadder(len);
+    ladder.rotation.x = Math.atan2(run, h);
+    g.add(ladder);
+    F.group.add(g);
+    F.ladders.set(i, g);
   }
 
   /** Ein Turm liegt in Trümmern */
@@ -773,6 +871,11 @@ export class SiteView {
       const { f, fig, bar } = v;
       const p = pos(v);
       const onTower = f.tower >= 0;
+      if (v.carry) v.carry.visible = f.ladder;
+      if (v.ram) {
+        this.renderRam(v, p, t, sim.done, q);
+        continue;
+      }
       if (f.dead) {
         bar.root.visible = false;
         const k = t - f.diedAt;
@@ -792,7 +895,7 @@ export class SiteView {
         continue;
       }
       fig.root.visible = true;
-      fig.root.position.set(p.x, onTower ? towerY : 0, p.z);
+      fig.root.position.set(p.x, onTower ? towerY : this.climbY(v, alpha, stone), p.z);
       // Weich in die neue Richtung drehen
       let d = f.rot - v.rot;
       d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -860,14 +963,59 @@ export class SiteView {
         F.group.add(bar.root);
         F.wallBars.set(i, bar);
       }
-      const obj = e.walls[i];
+      const at = this.world(w.x + 0.5, w.z + 0.5);
       bar.root.visible = true;
       setBar(bar, w.hp / w.max);
-      bar.root.position.set(obj?.position.x ?? 0, 1.25, obj?.position.z ?? 0);
+      bar.root.position.set(at.x, w.gate ? 1.75 : 1.25, at.z);
       bar.root.quaternion.copy(q);
     });
 
     this.renderArrows(t, towerY, pos);
+  }
+
+  /** Höhe eines Kriegers, der über eine Leiter auf die Mauer steigt: in der Mitte des Mauerfeldes ganz oben */
+  private climbY(v: FighterView, alpha: number, stone: boolean): number {
+    const F = this.fight!;
+    if (v.f.side !== 'a') return 0;
+    const gx = v.px + (v.f.x - v.px) * alpha;
+    const gz = v.pz + (v.f.z - v.pz) * alpha;
+    const cx = Math.floor(gx);
+    const cz = Math.floor(gz);
+    const i = F.wallCells.get(cx * F.sim.n + cz);
+    if (i === undefined || F.sim.walls[i].dead) return 0;
+    const edge = Math.max(Math.abs(gx - cx - 0.5), Math.abs(gz - cz - 0.5));
+    return (stone ? 0.82 : 0.6) * Math.max(0, Math.min(1, (0.5 - edge) / 0.3));
+  }
+
+  /** Rammbock: rollt mit drehenden Rädern, holt aus und stößt zu; zerbrochen kippt er zur Seite */
+  private renderRam(v: FighterView, p: { x: number; z: number }, t: number, done: boolean, q: Quaternion): void {
+    const { f, fig, bar } = v;
+    const ram = v.ram!;
+    fig.root.visible = true;
+    fig.root.position.set(p.x, 0, p.z);
+    let d = f.rot - v.rot;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    v.rot += d * 0.15;
+    fig.root.rotation.y = v.rot;
+    if (f.dead) {
+      bar.root.visible = false;
+      const fall = Math.min(1, Math.max(0, t - f.diedAt) / 0.5);
+      ram.body.rotation.z = fall * 0.5;
+      ram.body.position.y = -fall * 0.12;
+      return;
+    }
+    // Räder drehen sich mit dem gerollten Weg
+    if (f.moving) v.roll += 0.06;
+    for (const w of ram.wheels) w.rotation.x = v.roll * 4;
+    // Stoß: schnell nach vorne, dann langsam zurück zum Ausholen
+    const since = f.struck >= 0 ? t - f.struck : 99;
+    ram.log.position.z = since < 0.12 ? -0.16 + (since / 0.12) * 0.3 : Math.max(-0.16, 0.14 - (since - 0.12) * 0.25);
+    bar.root.visible = !done;
+    if (bar.root.visible) {
+      setBar(bar, f.hp / f.s.hp);
+      bar.root.position.set(p.x, 0.95, p.z);
+      bar.root.quaternion.copy(q);
+    }
   }
 
   /** Pfeile im Flug: im Bogen zum Ziel, das sich unterwegs noch bewegen darf */

@@ -6,13 +6,13 @@
  * - Ergebnis: Sieg oder Niederlage, Beute, Gefallene.
  * Dazu die Namensschilder über dem Anführer und der Beute.
  */
-import { BATTLE, SHIPYARD, TROOPS, TROOP_ORDER, battleXp, isSeaPlace, isTarget, placeById, winPercent, type TroopKind } from '../game/config';
+import { BATTLE, SHIPYARD, SIEGE, TROOPS, TROOP_ORDER, battleXp, isSeaPlace, isTarget, placeById, winPercent } from '../game/config';
 import { formatClock } from '../game/format';
 import type { Game } from '../game/game';
 import type { BattleData, Cost } from '../game/types';
 import type { LabelLayer } from '../render/labels';
 import type { FightStatus, SiteView } from '../render/siteView';
-import type { Deployment } from './deploy';
+import type { DeployKind, Deployment } from './deploy';
 import { byId } from './dom';
 import { icon } from './icons';
 import { chanceClass, difficultyHtml, lootHtml, placeKindText } from './targets';
@@ -36,7 +36,7 @@ export interface SiteActions {
   /** Kampf überspringen */
   skip(): void;
   /** Truppenart zum Aufstellen wählen */
-  pick(kind: TroopKind): void;
+  pick(kind: DeployKind): void;
 }
 
 /** Ausgang eines Kampfes für die Ergebnis-Karte */
@@ -77,7 +77,7 @@ export class SiteCard {
       else if (btn.id === 'depAll') actions.placeAll();
       else if (btn.id === 'depGo') actions.launch();
       else if (btn.id === 'fightSkip') actions.skip();
-      else if (btn.dataset.kind) actions.pick(btn.dataset.kind as TroopKind);
+      else if (btn.dataset.kind) actions.pick(btn.dataset.kind as DeployKind);
       this.render();
     });
   }
@@ -169,7 +169,7 @@ export class SiteCard {
     const cls = chanceClass(percent);
     // Nur Truppenarten, die es gibt (Krieger immer, damit die Leiste nicht leer ist)
     const kinds = TROOP_ORDER.filter((kind) => kind === 'krieger' || d.total(kind) > 0);
-    const chips = kinds.map((kind) => {
+    let chips = kinds.map((kind) => {
       const total = d.total(kind);
       const on = d.kind === kind && total > 0;
       const sym = kind === 'bogner' ? 'bow' : kind === 'reiter' ? 'horse' : 'sword';
@@ -178,14 +178,32 @@ export class SiteCard {
         `aria-label="${TROOPS[kind].plural}: noch ${d.left(kind)} von ${total}">${icon(sym, on ? '#2B1D12' : '#5C4632', undefined, 16)}${TROOPS[kind].plural}<b>${d.left(kind)}</b></button>`
       );
     }).join('');
-    const hint = !placed
-      ? d.bySea
-        ? `Tippe auf die helle Fläche, dort gehen deine Truppen an Land. An Bord ist Platz für ${d.seats}, ein Reiter braucht ${SHIPYARD.seats.reiter}.`
-        : 'Tippe auf die helle Fläche rund um den Ort, dort stellen sich deine Truppen auf. Du kannst von jeder Seite angreifen.'
+    // Belagerungsgerät: nur gegen Orte mit Mauer, und nur, was im Dorf bereitsteht
+    for (const k of ['leiter', 'rammbock'] as const) {
+      if (!d.gear(k)) continue;
+      const n = d.available(k);
+      const on = d.kind === k && n > 0;
+      const name = k === 'leiter' ? 'Leitern' : n === 1 ? SIEGE.rammbock.name : SIEGE.rammbock.plural;
+      const label = k === 'leiter' ? `Krieger mit Sturmleiter: noch ${n}` : `Rammböcke: noch ${n} von ${d.gear(k)}`;
+      chips +=
+        `<button type="button" class="chip gear${on ? ' on' : ''}" data-kind="${k}" aria-pressed="${on}" ${n ? '' : 'disabled'} aria-label="${label}">` +
+        `${icon(k === 'leiter' ? 'ladder' : 'ram', on ? '#2B1D12' : '#5C4632', undefined, 16)}${name}<b>${n}</b></button>`;
+    }
+    const gearHint =
+      d.kind === 'rammbock'
+        ? ' Der Rammbock rollt zur Mauer und schlägt ein Loch hinein.'
+        : d.kind === 'leiter'
+          ? ' Ein Krieger nimmt eine Sturmleiter mit und klettert über die Mauer.'
+          : '';
+    const hint = !placed && !d.rams.length
+      ? (d.bySea
+          ? `Tippe auf die helle Fläche, dort gehen deine Truppen an Land. An Bord ist Platz für ${d.seats}, ein Reiter braucht ${SHIPYARD.seats.reiter}.`
+          : 'Tippe auf die helle Fläche rund um den Ort, dort stellen sich deine Truppen auf. Du kannst von jeder Seite angreifen.') +
+        (d.walled && !d.gear('leiter') && !d.gear('rammbock') && this.game.harbor()?.done ? ' Gegen Mauern helfen Rammbock und Sturmleitern aus dem Hafen.' : gearHint)
       : left && !fit
         ? 'Die Schiffe sind voll. Wer nicht an Bord passt, bleibt daheim. Tippe auf eine Figur, um sie zurückzunehmen.'
         : left
-          ? 'Tippe auf eine Figur, um sie zurückzunehmen.'
+          ? `Tippe auf eine Figur, um sie zurückzunehmen.${gearHint}`
           : 'Alle Truppen stehen bereit. Tippe auf eine Figur, um sie zurückzunehmen.';
     const seats = d.bySea
       ? `<div class="sc-seats${left && !fit ? ' full' : ''}">${icon('ship', '#5C4632', undefined, 15)} Plätze an Bord <b>${d.used()} / ${d.seats}</b></div>`
@@ -248,6 +266,18 @@ export class SiteCard {
     const leader = p.leader && b.won ? ` ${p.leader} ist geschlagen.` : '';
     const xp = isTarget(p) ? battleXp(p, b.won, b.slain) : { win: 0, slain: 0, total: r.xp };
     const parts = [xp.win ? `${xp.win} für den Sieg` : '', xp.slain ? `${xp.slain} für ${b.slain} besiegte Verteidiger` : ''].filter(Boolean);
+    // Belagerungsgerät: Löcher in der Mauer, und ob der Rammbock heil heimkommt
+    const rams = b.rams?.length ?? 0;
+    const back = Math.min(rams, b.ramsLeft ?? 0);
+    const holes = b.holes ?? 0;
+    const ladders = b.troops.filter((t) => t.ladder).length;
+    const nobody = b.fallen.length === b.troops.length;
+    const gear = [
+      holes ? `${holes === 1 ? 'Ein Loch' : `${holes} Löcher`} in der Mauer.` : '',
+      !rams ? '' : nobody ? (rams === 1 ? 'Ohne deine Leute bleibt der Rammbock beim Feind.' : 'Ohne deine Leute bleiben die Rammböcke beim Feind.') : back === rams ? (rams === 1 ? 'Der Rammbock kommt wieder mit.' : 'Die Rammböcke kommen wieder mit.') : back ? `${rams - back} Rammbock zerbrochen, einer kommt wieder mit.` : rams === 1 ? 'Der Rammbock ist zerbrochen.' : 'Die Rammböcke sind zerbrochen.',
+      ladders ? (ladders === 1 ? 'Die Sturmleiter bleibt an der Mauer.' : `${ladders} Sturmleitern bleiben an der Mauer.`) : '',
+    ].filter(Boolean);
+    const gearRow = gear.length ? `<p class="sc-note">${icon('ram', '#5C4632', undefined, 14)} ${gear.join(' ')}</p>` : '';
     const xpRow = r.xp ? `<div class="sc-row"><span>Erfahrung</span><span class="xp-got"><b>+${r.xp} EP</b>${parts.length > 1 ? `<small>${parts.join(' · ')}</small>` : ''}</span></div>` : '';
     return [
       `<div class="sc-h"><h2 class="${b.won ? 'win' : 'loss'}">${b.won ? 'Sieg!' : 'Niederlage'}</h2><span class="sc-pct">${p.name}</span></div>` +
@@ -256,7 +286,8 @@ export class SiteCard {
           `<p class="sc-note spoil">${this.game.spoilsAt(p.id).length ? 'Die Beute liegt im Ort. Tippe die Säcke und Haufen an, um sie einzusammeln.' : 'Alles eingesammelt und im Lager.'}</p>`
         : `<p class="sc-note">Deine Truppen konnten ${p.name} nicht einnehmen.${b.fallen.length < b.troops.length ? ' Die Überlebenden kehren heim.' : ''}</p>`) +
       xpRow +
-      `<p class="sc-note">${slain}${leader} ${fallen}</p>`,
+      `<p class="sc-note">${slain}${leader} ${fallen}</p>` +
+      gearRow,
       `<div class="two">` +
         `<button type="button" class="btn gold" id="siteBack">${icon(isSeaPlace(p) ? 'ship' : 'map', '#2B1D12')}Zur Karte</button>` +
         `<button type="button" class="btn" id="siteHome">${icon('home', '#2B1D12')}Ins Dorf</button>` +

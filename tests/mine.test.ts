@@ -9,6 +9,7 @@ import {
   BUILDINGS,
   BUILD_CATEGORIES,
   EFFECTS,
+  LUXURY,
   FORGE,
   JOBS,
   JOB_ORDER,
@@ -172,7 +173,7 @@ describe('Bergwand und Mine', () => {
     expect(JOB_ORDER).toContain('bergmann');
     expect(JOB_ORDER).toContain('schmied');
     expect(effectText('mine', 1)).toBe(`Platz für 2 Bergleute · ${MINE.ore[0]} Eisen oder Kohle je Gang in den Stollen`);
-    expect(effectText('lager', 1)).toBe(`Platz für je ${EFFECTS.storage[0]} Holz, Nahrung, Stein, Eisen, Kohle und Felle`);
+    expect(effectText('lager', 1)).toBe(`Platz für je ${EFFECTS.storage[0]} Holz, Nahrung, Stein, Eisen, Kohle und Felle, dazu je ${LUXURY.store[0]} Wein, Salz und Gewürze`);
   });
 
   it('steht nur in der obersten Reihe, nie gedreht und wie alle Gebäude an einem Weg', () => {

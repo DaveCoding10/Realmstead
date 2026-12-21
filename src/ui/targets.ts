@@ -9,7 +9,7 @@ import type { Cost, ResKey } from '../game/types';
 import type { SitePick } from '../render/siteView';
 import { icon } from './icons';
 
-const RES_COLORS: Record<ResKey, string> = { wood: '#8B5A35', food: '#9A7A12', stone: '#6B665E', gold: '#B8861C', iron: '#5E6670', coal: '#2E2B29', furs: '#8A5E3A' };
+const RES_COLORS: Record<ResKey, string> = { wood: '#8B5A35', food: '#9A7A12', stone: '#6B665E', gold: '#B8861C', iron: '#5E6670', coal: '#2E2B29', furs: '#8A5E3A', wine: '#7A2440', salt: '#7C8794', spice: '#B4471F' };
 
 /** Untertitel: Art des Ortes */
 export function placeKindText(p: PlaceDef): string {

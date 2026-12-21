@@ -212,9 +212,13 @@ export function makeWallPiece(stone: boolean, alongX: boolean, alongZ: boolean):
   return g;
 }
 
-/** Tor (zwei Felder breit), die Flügel stehen nach innen offen */
-export function makeGate(stone: boolean): Group {
+/**
+ * Tor (zwei Felder breit), die Flügel stehen nach innen offen; bei closed sind sie zu (Städte).
+ * Die beiden Flügel liegen in userData.doors (links, rechts).
+ */
+export function makeGate(stone: boolean, closed = false): Group {
   const g = new Group();
+  const doors: Group[] = [];
   if (stone) {
     for (const x of [-1.12, 1.12]) g.add(part(box(0.36, 1.5, 0.52), STONE, x, 0.75, 0));
     g.add(part(box(2.6, 0.36, 0.52), STONE, 0, 1.5, 0));
@@ -230,11 +234,18 @@ export function makeGate(stone: boolean): Group {
   for (const side of [-1, 1]) {
     const pivot = new Group();
     pivot.position.set(side * 0.94, 0, -0.05);
-    pivot.rotation.y = side * -1.25;
+    pivot.rotation.y = closed ? 0 : side * -1.25;
     pivot.add(part(box(0.9, 0.9, 0.08), '#6B4A2F', -side * 0.46, 0.5, 0));
     pivot.add(part(box(0.9, 0.08, 0.1), DARK, -side * 0.46, 0.72, 0));
+    // Geschlossen: Eisenbeschläge und ein Riegel
+    if (closed) {
+      pivot.add(part(box(0.9, 0.08, 0.1), DARK, -side * 0.46, 0.28, 0));
+      pivot.add(part(box(0.5, 0.07, 0.07), '#4A3423', -side * 0.2, 0.52, -0.08));
+    }
     g.add(pivot);
+    doors.push(pivot);
   }
+  g.userData.doors = doors;
   return g;
 }
 

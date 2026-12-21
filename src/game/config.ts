@@ -4,7 +4,7 @@
  * ohne den Rest des Codes anzufassen.
  */
 import { formatDuration } from './format';
-import type { BuildingType, Cost, GameState, OreKey, ResKey, Resources, TradeKey } from './types';
+import type { BuildingType, Cost, GameState, LuxuryKey, OreKey, ResKey, Resources, TradeKey } from './types';
 
 /** Größe der Karte in Feldern (quadratisch) */
 export const MAP_SIZE = 28;
@@ -15,7 +15,7 @@ export const SAVE_KEY = 'realmstead-save-v1';
 export const LEGACY_SAVE_KEY = 'eichenau-prototyp-v1';
 export const VILLAGE_NAME = 'Eichenau';
 
-export const START_RESOURCES: Resources = { wood: 30, food: 20, stone: 0, gold: 0, iron: 0, coal: 0, furs: 0 };
+export const START_RESOURCES: Resources = { wood: 30, food: 20, stone: 0, gold: 0, iron: 0, coal: 0, furs: 0, wine: 0, salt: 0, spice: 0 };
 
 export const START_LAYOUT: {
   buildings: { type: BuildingType; x: number; z: number; ripeInSec?: number }[];
@@ -455,6 +455,8 @@ export interface ShipDef {
   the: string;
   /** Plätze an Bord (ein Reiter braucht zwei, siehe SHIPYARD.seats) */
   seats: number;
+  /** Ladung auf einer Handelsfahrt: so viele Felle, Waren oder Bündel Holz (seit Version 0.0.22) */
+  cargo: number;
   cost: Cost;
   /** So viele Arbeitsgänge braucht der Schiffsbauer */
   steps: number;
@@ -466,12 +468,12 @@ export interface ShipDef {
 }
 export const SHIPS: Record<ShipKind, ShipDef> = {
   knarr: {
-    name: 'Knarr', plural: 'Knarren', a: 'eine Knarr', the: 'Die Knarr', seats: 5, cost: { wood: 220, iron: 10, gold: 30 }, steps: 8, minLevel: 1, speed: 1,
-    text: 'Ein breites Schiff mit Segel. Platz für 5 Soldaten.',
+    name: 'Knarr', plural: 'Knarren', a: 'eine Knarr', the: 'Die Knarr', seats: 5, cargo: 40, cost: { wood: 220, iron: 10, gold: 30 }, steps: 8, minLevel: 1, speed: 1,
+    text: 'Ein breites Schiff mit Segel. Platz für 5 Soldaten oder 40 Ladungen Waren.',
   },
   langschiff: {
-    name: 'Langschiff', plural: 'Langschiffe', a: 'ein Langschiff', the: 'Das Langschiff', seats: 10, cost: { wood: 400, iron: 30, gold: 60 }, steps: 14, minLevel: 2, speed: 1.3,
-    text: 'Lang, schmal und schnell, mit Rudern und Segel. Platz für 10 Soldaten.',
+    name: 'Langschiff', plural: 'Langschiffe', a: 'ein Langschiff', the: 'Das Langschiff', seats: 10, cargo: 15, cost: { wood: 400, iron: 30, gold: 60 }, steps: 14, minLevel: 2, speed: 1.3,
+    text: 'Lang, schmal und schnell, mit Rudern und Segel. Platz für 10 Soldaten, aber nur 15 Ladungen Waren.',
   },
 };
 /** Namen für neue Schiffe, der Reihe nach (danach mit Nummer) */
@@ -498,6 +500,110 @@ export const SEA = {
   msPerUnit: 6000,
   /** Proviant für jeden Soldaten an Bord */
   food: 10,
+};
+
+/* ---------- Handel mit fernen Städten und Feste (seit Version 0.0.22) ---------- */
+
+/** Waren aus fernen Städten, in dieser Reihenfolge */
+export const LUXURY_KEYS: LuxuryKey[] = ['wine', 'salt', 'spice'];
+export const isLuxury = (k: ResKey): k is LuxuryKey => (LUXURY_KEYS as ResKey[]).includes(k);
+
+/** Was eine ferne Stadt kauft und verkauft: Grundpreise in Gold, wenn sie freundlich ist */
+export interface TradeDef {
+  /** So viel zahlt sie für 1 Fell und für ein Bündel Holz (TRADE.woodBundle Stück) */
+  furs: number;
+  wood: number;
+  /** So viel verlangt sie für 1 Stück ihrer Waren */
+  goods: Partial<Record<LuxuryKey, number>>;
+}
+
+/** Handelsfahrten mit Schiffen, ganz ohne Soldaten */
+export const TRADE = {
+  /** So viel Holz ist ein Bündel: eine Ladung an Bord */
+  woodBundle: 10,
+  /** Proviant für die Mannschaft je Schiff */
+  food: 10,
+  /** So lange liegen die Schiffe zum Handeln im Hafen der Stadt */
+  stayMs: 15000,
+  /** Ab so viel Vertrauen ist eine Stadt misstrauisch bzw. freundlich; darunter feindselig */
+  trust: { misstrauisch: 2, freundlich: 4 },
+  /** Mehr Vertrauen sammelt sich nicht an */
+  maxTrust: 6,
+  /** Ein Handel stimmt die Stadt nur freundlicher, wenn er mindestens so viel Gold wert ist */
+  minValue: 10,
+  /** Preise nach Haltung: Die Stadt zahlt Grundpreis × Faktor und verlangt Grundpreis ÷ Faktor */
+  factor: { freundlich: 1, friedlich: 1, misstrauisch: 0.75, feindselig: 0.5 } as Record<Mood, number>,
+  /** So viele Stück jeder Ware gibt die Stadt je Fahrt her */
+  offer: { freundlich: 20, friedlich: 20, misstrauisch: 12, feindselig: 6 } as Record<Mood, number>,
+  /** Erfahrung je Handelsfahrt */
+  xp: 20,
+};
+
+/** Waren im eigenen Dorf: eigener Platz im Lager, teurer Verkauf am Markt */
+export const LUXURY = {
+  /** Platz je Ware ohne Lager und je Stufe des Lagers */
+  base: 20,
+  store: [30, 50, 80, 120, 160],
+  /** So viel Gold zahlt der Markt für 1 Stück (weniger, als die Städte verlangen) */
+  price: { wine: 3, salt: 2, spice: 5 } as Record<LuxuryKey, number>,
+};
+
+export type FeastKind = 'klein' | 'gross';
+export const FEAST_ORDER: FeastKind[] = ['klein', 'gross'];
+export interface FeastDef {
+  name: string;
+  cost: Cost;
+  /** So lange dauert das Fest */
+  minutes: number;
+  /** Faktor auf die Dauer jeder Arbeit, solange gefeiert wird (0,8 = 20 % schneller) */
+  factor: number;
+  xp: number;
+}
+/** Feste im Markt: Wein, Salz und Gewürze machen alle fröhlich, für eine Weile arbeiten sie schneller */
+export const FEASTS: Record<FeastKind, FeastDef> = {
+  klein: { name: 'Kleines Fest', cost: { wine: 4, salt: 4 }, minutes: 10, factor: 0.8, xp: 40 },
+  gross: { name: 'Großes Fest', cost: { wine: 8, salt: 6, spice: 4 }, minutes: 20, factor: 0.7, xp: 120 },
+};
+
+/* ---------- Rammbock und Sturmleitern (seit Version 0.0.22) ---------- */
+
+export type SiegeKind = 'rammbock' | 'leiter';
+export const SIEGE_ORDER: SiegeKind[] = ['rammbock', 'leiter'];
+export interface SiegeDef {
+  name: string;
+  plural: string;
+  /** Akkusativ mit Artikel: „einen Rammbock“ */
+  a: string;
+  /** Mit bestimmtem Artikel am Satzanfang */
+  the: string;
+  cost: Cost;
+  /** So viele Arbeitsgänge braucht der Schiffsbauer */
+  steps: number;
+  /** Plätze an Bord */
+  seats: number;
+  /** So viele hat das Dorf höchstens (fertige und bestellte) */
+  max: number;
+  /** Kampfkraft gegen einen Ort mit Mauer (gegen Orte ohne Mauer hilft es nicht) */
+  power: number;
+  text: string;
+}
+/** Kampfkraft des Belagerungsgeräts: Es hilft nur gegen Orte mit Mauer oder Palisade */
+export const siegePower = (walled: boolean, rams: number, ladders: number): number =>
+  walled ? rams * SIEGE.rammbock.power + ladders * SIEGE.leiter.power : 0;
+
+/** Was der Schiffsbauer baut: ein Schiff oder Belagerungsgerät */
+export const isSiegeKind = (k: unknown): k is SiegeKind => typeof k === 'string' && k in SIEGE;
+export const yardDef = (k: ShipKind | SiegeKind): { name: string; plural: string; a: string; the: string; steps: number; cost: Cost } => (isSiegeKind(k) ? SIEGE[k] : SHIPS[k]);
+
+export const SIEGE: Record<SiegeKind, SiegeDef> = {
+  rammbock: {
+    name: 'Rammbock', plural: 'Rammböcke', a: 'einen Rammbock', the: 'Der Rammbock', cost: { wood: 160, iron: 20 }, steps: 5, seats: 3, max: 2, power: 4,
+    text: 'Ein schwerer Stamm mit Eisenkopf unter einem Dach. Er rollt zur Mauer und schlägt schnell ein großes Loch hinein. Bleibt er heil, kommt er wieder mit.',
+  },
+  leiter: {
+    name: 'Sturmleiter', plural: 'Sturmleitern', a: 'eine Sturmleiter', the: 'Die Sturmleiter', cost: { wood: 40, iron: 2 }, steps: 2, seats: 1, max: 8, power: 0.5,
+    text: 'Ein Krieger trägt sie zur Mauer und klettert direkt hinüber. Andere Krieger folgen ihm. Die Leiter bleibt dort.',
+  },
 };
 
 /**
@@ -678,7 +784,7 @@ export const SCOUT = {
 };
 
 export type PlaceKind = 'heimat' | 'volk' | 'raeuber' | 'tiere' | 'fundort' | 'herde' | 'stadt';
-export type Mood = 'friedlich' | 'misstrauisch' | 'feindselig';
+export type Mood = 'friedlich' | 'freundlich' | 'misstrauisch' | 'feindselig';
 
 /** Wer einen fremden Ort verteidigt. Wachtürme zählen mit, weil von dort Bogenschützen schießen. */
 export type DefenderKind = 'jarl' | 'herr' | 'krieger' | 'bogner' | 'turm' | 'hauptmann' | 'raeuber' | 'wolf' | 'baer';
@@ -808,6 +914,23 @@ export const COMBAT = {
   towerRange: 1.5,
   /** Palisade und Mauer: Lebenspunkte je Feld und wie viele Felder Umweg ein Krieger dafür in Kauf nimmt */
   wall: { holz: { hp: 90, detour: 5 }, stein: { hp: 200, detour: 10 } },
+  /**
+   * Rammbock (seit Version 0.0.22): langsam und zäh, er greift keine Menschen an. Bricht ein
+   * Mauerfeld, fallen die Felder links und rechts mit (ein großes Loch); danach rammt er Türme.
+   */
+  ram: melee(520, 75, { every: 2, speed: 0.9, radius: 0.42, aggro: 0 }),
+  /** Unter seinem Dach richten Pfeile nur so viel Schaden an */
+  ramArrow: 0.25,
+  /** Das geschlossene Stadttor ferner Städte: Lebenspunkte je Feld */
+  gate: { hp: 320 },
+  /** Kommen die Angreifer nirgends mehr heran (nur noch Bogenschützen vor geschlossener Mauer), ziehen sie nach so vielen Sekunden ab */
+  stuckSeconds: 3,
+  /**
+   * Sturmleitern: so viele Sekunden zum Anlegen; danach sammeln sich die Krieger gather Sekunden
+   * davor und klettern dann gemeinsam hinüber. Die Mauer zählt dabei wie climb Felder mehr Weg,
+   * oben geht es etwas langsamer (climbSpeed).
+   */
+  ladder: { set: 1.5, climb: 0.5, climbSpeed: 0.9, gather: 2.5 },
   /** Pfeile fliegen so viele Felder pro Sekunde */
   arrowSpeed: 9,
   /** Hat ein Verteidiger Alarm geschlagen, kommen nach so vielen Sekunden alle anderen (Horn) */
@@ -914,6 +1037,8 @@ export interface PlaceDef {
   /** Nur Völker: Name des Volkes und Haltung gegenüber Eichenau */
   people?: string;
   mood?: Mood;
+  /** Nur ferne Städte: Handel (seit Version 0.0.22) */
+  trade?: TradeDef;
   /** Anführer mit Titel: In jedem Dorf herrscht ein Jarl, Räuber folgen einem Hauptmann */
   leader?: string;
   /** Orte, die man angreifen kann: Schwierigkeit 1 bis 5, Verteidiger und Beute bei einem Sieg */
@@ -1079,6 +1204,7 @@ export const SEA_PLACES: PlaceDef[] = (
       difficulty: 3,
       defense: { herr: 1, krieger: 5, bogner: 3, turm: 2 },
       loot: { food: 220, wood: 150, gold: 120 },
+      trade: { furs: 4, wood: 2, goods: { salt: 3 } },
       text: 'Eine Hafenstadt an der Küste Irlands. Hier legen Händler aus allen Himmelsrichtungen an.',
     },
     {
@@ -1092,6 +1218,7 @@ export const SEA_PLACES: PlaceDef[] = (
       difficulty: 3,
       defense: { herr: 1, krieger: 6, bogner: 4, turm: 2 },
       loot: { wood: 200, food: 200, gold: 160 },
+      trade: { furs: 4, wood: 2, goods: { wine: 5, salt: 3 } },
       text: 'Eine geschäftige Stadt an der Themse, umgeben von einer alten Mauer.',
     },
     {
@@ -1105,6 +1232,7 @@ export const SEA_PLACES: PlaceDef[] = (
       difficulty: 4,
       defense: { herr: 1, krieger: 8, bogner: 6, turm: 3 },
       loot: { food: 250, stone: 200, gold: 240 },
+      trade: { furs: 5, wood: 2, goods: { wine: 4 } },
       text: 'Die Stadt liegt auf einer Insel in der Seine. Ihre Brücken und Mauern sind gut bewacht.',
     },
     {
@@ -1118,6 +1246,7 @@ export const SEA_PLACES: PlaceDef[] = (
       difficulty: 4,
       defense: { herr: 1, krieger: 9, bogner: 7, turm: 3 },
       loot: { gold: 300, food: 200, iron: 60 },
+      trade: { furs: 6, wood: 3, goods: { spice: 8, salt: 3 } },
       text: 'Eine reiche Stadt am großen Fluss im Süden, mit Gärten, Palästen und starken Mauern.',
     },
     {
@@ -1131,6 +1260,7 @@ export const SEA_PLACES: PlaceDef[] = (
       difficulty: 5,
       defense: { herr: 1, krieger: 12, bogner: 8, turm: 4 },
       loot: { gold: 450, stone: 300, iron: 80 },
+      trade: { furs: 6, wood: 3, goods: { spice: 7, wine: 4 } },
       text: 'Die ewige Stadt am Tiber. Hinter hohen Mauern lagern Gold und Marmor aus alter Zeit.',
     },
   ] satisfies PlaceDef[]
@@ -1141,7 +1271,17 @@ export const KIND_NAMES: Record<PlaceKind, string> = { heimat: 'Dein Dorf', volk
 export const isSeaPlace = (p: PlaceDef | undefined): boolean => !!p && p.kind === 'stadt';
 /** Eine Herde Wildpferde? */
 export const isHerd = (p: PlaceDef | undefined): p is PlaceDef & { herd: number } => !!p && p.kind === 'herde' && !!p.herd;
-export const MOOD_NAMES: Record<Mood, string> = { friedlich: 'friedlich', misstrauisch: 'misstrauisch', feindselig: 'feindselig' };
+export const MOOD_NAMES: Record<Mood, string> = { friedlich: 'friedlich', freundlich: 'freundlich', misstrauisch: 'misstrauisch', feindselig: 'feindselig' };
+
+/** Vertrauen, mit dem eine ferne Stadt startet: aus ihrer Haltung in SEA_PLACES */
+export const baseTrust = (p: PlaceDef): number =>
+  p.mood === 'freundlich' || p.mood === 'friedlich' ? TRADE.trust.freundlich : p.mood === 'misstrauisch' ? TRADE.trust.misstrauisch : 0;
+/** Haltung aus dem Vertrauen */
+export const moodOfTrust = (trust: number): Mood => (trust >= TRADE.trust.freundlich ? 'freundlich' : trust >= TRADE.trust.misstrauisch ? 'misstrauisch' : 'feindselig');
+/** Vertrauen einer fernen Stadt im Spielstand */
+export const trustOf = (s: GameState, p: PlaceDef): number => s.trust[p.id] ?? baseTrust(p);
+/** Haltung eines Ortes: ferne Städte ändern sie durch Handel und Angriffe, alle anderen behalten sie */
+export const moodOf = (s: GameState, p: PlaceDef): Mood | undefined => (isSeaPlace(p) ? moodOfTrust(trustOf(s, p)) : p.mood);
 
 export const placeById = (id: string): PlaceDef | undefined => PLACES.find((p) => p.id === id) ?? SEA_PLACES.find((p) => p.id === id);
 /** Kann man diesen Ort angreifen (und vorher ansehen)? */
@@ -1249,9 +1389,11 @@ export function nextLimitLevel(type: BuildingType, level: number): number | null
 /** Abreißen: Anteil der Kosten, den man zurückbekommt (eine Baustelle gibt alles zurück) */
 export const DEMOLISH = { refund: 0.5 };
 
-export const RES_NAMES: Record<ResKey, string> = { wood: 'Holz', food: 'Nahrung', stone: 'Stein', gold: 'Gold', iron: 'Eisen', coal: 'Kohle', furs: 'Felle' };
-/** Name eines Rohstoffs zu einer Menge: „1 Fell“, sonst wie in RES_NAMES („3 Felle“, „1 Holz“) */
-export const resName = (k: ResKey, n: number): string => (k === 'furs' && n === 1 ? 'Fell' : RES_NAMES[k]);
+export const RES_NAMES: Record<ResKey, string> = {
+  wood: 'Holz', food: 'Nahrung', stone: 'Stein', gold: 'Gold', iron: 'Eisen', coal: 'Kohle', furs: 'Felle', wine: 'Wein', salt: 'Salz', spice: 'Gewürze',
+};
+/** Name eines Rohstoffs zu einer Menge: „1 Fell“, „1 Gewürz“, sonst wie in RES_NAMES („3 Felle“, „1 Holz“) */
+export const resName = (k: ResKey, n: number): string => (n === 1 && k === 'furs' ? 'Fell' : n === 1 && k === 'spice' ? 'Gewürz' : RES_NAMES[k]);
 /** Erze aus der Mine, in dieser Reihenfolge */
 export const ORE_KEYS: OreKey[] = ['iron', 'coal'];
 
@@ -1451,7 +1593,7 @@ export function effectText(type: BuildingType, level: number): string {
     case 'feld':
       return `Getreide wächst in ${formatDuration((TIMING.growMs * atLevel(EFFECTS.fieldGrow, level)) / 1000)}`;
     case 'lager':
-      return `Platz für je ${atLevel(EFFECTS.storage, level)} Holz, Nahrung, Stein, Eisen, Kohle und Felle`;
+      return `Platz für je ${atLevel(EFFECTS.storage, level)} Holz, Nahrung, Stein, Eisen, Kohle und Felle, dazu je ${atLevel(LUXURY.store, level)} Wein, Salz und Gewürze`;
     case 'brunnen':
       return `Bewohner arbeiten ${pct(atLevel(EFFECTS.wellWork, level))} % schneller`;
     case 'saege':
@@ -1828,6 +1970,30 @@ export const QUESTS: QuestDef[] = [
   { title: 'Besiege eine ferne Stadt', tip: 'Dublin und London sind am leichtesten. Mehr Schiffe nehmen mehr Soldaten mit.', goal: 1, xp: 150, progress: (s) => s.stats.cities },
   reachLevel(14, 120, 'Ferne Städte geben viel Erfahrung. Mit Level 14 kannst du den Hafen aufwerten und Langschiffe bauen.'),
   { title: 'Werte den Hafen auf Stufe 2 auf', tip: 'Ab Level 14: Dann baut dein Schiffsbauer auch Langschiffe mit 10 Plätzen.', goal: 2, xp: 120, progress: (s) => bestLevel(s, 'hafen') },
+  // Version 0.0.22: Handel, Feste, Rammbock und Sturmleitern
+  {
+    title: 'Handle mit einer fernen Stadt',
+    tip: 'Tippe auf der Seekarte auf eine Stadt und wähle „Handeln“. Felle und Holz tauschst du dort gegen Gold, Wein, Salz oder Gewürze.',
+    goal: 1,
+    xp: 60,
+    progress: (s) => s.stats.trades,
+  },
+  { title: 'Feiere ein Fest im Markt', tip: 'Bring Wein und Salz aus London mit und tippe auf den Markt. Beim Fest arbeiten alle schneller.', goal: 1, xp: 60, progress: (s) => s.stats.feasts },
+  {
+    title: 'Mach eine ferne Stadt freundlich',
+    tip: 'Jede Handelsfahrt stimmt eine Stadt freundlicher. Freundliche Städte zahlen mehr und verkaufen dir mehr.',
+    goal: 1,
+    xp: 100,
+    progress: (s) => SEA_PLACES.filter((p) => moodOf(s, p) === 'freundlich').length,
+  },
+  { title: 'Lass Belagerungsgerät bauen', tip: 'Bestelle im Hafen einen Rammbock oder Sturmleitern. Der Schiffsbauer baut sie aus Holz und etwas Eisen.', goal: 1, xp: 60, progress: (s) => s.stats.siege },
+  {
+    title: 'Schlage mit dem Rammbock ein Loch in eine Mauer',
+    tip: 'Stelle den Rammbock vor einer Stadt auf. Er rollt zur Mauer und schlägt ein großes Loch hinein.',
+    goal: 1,
+    xp: 100,
+    progress: (s) => s.stats.breaches,
+  },
 ];
 
 /** Beste Siegchance (in Prozent) gegen einen entdeckten Ort */

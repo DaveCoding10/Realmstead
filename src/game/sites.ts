@@ -64,6 +64,8 @@ export interface SiteLayout {
   walls: { x: number; z: number }[];
   /** Tor in der Südseite: Felder x … x+w−1 in Reihe z */
   gate: { x: number; z: number; w: number } | null;
+  /** Das Tor ist zu (ferne Städte, seit Version 0.0.22): Man muss es einschlagen oder über die Mauer */
+  gateClosed?: boolean;
   /** Kern des Ortes (Palisade samt Innerem, bei Höhlen der Platz davor): Hier darf man keine Truppen aufstellen */
   core: Rect;
   buildings: SiteBuilding[];
@@ -385,6 +387,7 @@ function city(p: Planner, place: PlaceDef, d: number, def: Partial<Record<Defend
   const inside = inner(r);
   const c = p.size / 2;
   p.wallRing(r, 'stein', def.turm ?? 0);
+  p.layout.gateClosed = true;
   // Die Burg hinten in der Mitte, davor der Weg zum Tor
   const keep = p.put('burg', c - 1, r.z0 + 1);
   for (let z = keep.z + keep.h; z < r.z1; z++) for (let x = c - 1; x <= c; x++) p.path(x, z);

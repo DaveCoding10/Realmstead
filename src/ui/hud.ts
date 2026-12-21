@@ -2,15 +2,16 @@
  * Kopfleiste (Level, Erfahrung, Rohstoffe) und Aufgabenkarte unten links.
  * Wird jedes Bild aufgerufen, schreibt aber nur bei Änderungen ins HTML.
  */
-import { ORE_KEYS, RES_NAMES, WAGE_MINUTES } from '../game/config';
+import { FEASTS, LUXURY_KEYS, ORE_KEYS, RES_NAMES, WAGE_MINUTES } from '../game/config';
+import { formatClock } from '../game/format';
 import type { Game } from '../game/game';
 import type { ResKey } from '../game/types';
 import { byId } from './dom';
 import { icon } from './icons';
 
 const RES_ORDER: ResKey[] = ['wood', 'food', 'stone', 'gold'];
-/** Weitere Waren in einer eigenen Gruppe: Eisen und Kohle aus der Mine, Felle vom Jäger */
-const EXTRA_RES: ResKey[] = [...ORE_KEYS, 'furs'];
+/** Weitere Waren in einer eigenen Gruppe: Eisen und Kohle aus der Mine, Felle vom Jäger, Waren aus fernen Städten */
+const EXTRA_RES: ResKey[] = [...ORE_KEYS, 'furs', ...LUXURY_KEYS];
 /** Alle Rohstoffe mit Anzeige */
 const ALL_RES: ResKey[] = [...RES_ORDER, ...EXTRA_RES];
 
@@ -25,7 +26,10 @@ export class Hud {
 
   constructor(private readonly game: Game) {
     // Eisen und Kohle erst, wenn es eine Mine gibt, Felle erst mit einer Jägerhütte
-    byId('ore').innerHTML = EXTRA_RES.map(pill).join('');
+    byId('ore').innerHTML =
+      EXTRA_RES.map(pill).join('') +
+      // Ein Fest im Markt: wie lange alle noch schneller arbeiten
+      `<div class="pill feast" id="p-feast" hidden>${icon('wine', undefined, 'Fest')}<span id="v-feast"></span><small class="nm">Fest</small></div>`;
     byId('res').innerHTML =
       RES_ORDER.map(pill).join('') +
       // Tippen öffnet die Dorf-Übersicht; der goldene Punkt zeigt, dass jemand aufsteigen kann
@@ -50,13 +54,25 @@ export class Hud {
     const ready = this.game.readyWorkers().length + this.game.readySoldiers().length;
     const ore = !!this.game.mine() || s.res.iron > 0 || s.res.coal > 0;
     const furs = s.buildings.some((b) => b.type === 'jaegerhuette') || s.res.furs > 0;
-    const key = [s.res.wood, s.res.food, s.res.stone, s.res.gold, s.res.iron, s.res.coal, s.res.furs, ore, furs, free, total, jobs, s.xp, s.level, this.game.capacity('wood'), hungry, unpaid, wages, ready].join();
+    // Wein, Salz und Gewürze nur, wenn welche im Lager sind
+    const lux = LUXURY_KEYS.filter((k) => s.res[k] > 0);
+    const feast = this.game.feast();
+    const feastLeft = feast ? Math.ceil(this.game.feastRemainingMs() / 1000) : 0;
+    const key = [s.res.wood, s.res.food, s.res.stone, s.res.gold, s.res.iron, s.res.coal, s.res.furs, s.res.wine, s.res.salt, s.res.spice, feastLeft, ore, furs, free, total, jobs, s.xp, s.level, this.game.capacity('wood'), hungry, unpaid, wages, ready].join();
     if (key !== this.key) {
       this.key = key;
-      byId('ore').hidden = !ore && !furs;
+      const extra = ore || furs || lux.length > 0 || !!feast;
+      byId('ore').hidden = !extra;
       for (const k of ORE_KEYS) byId(`p-${k}`).hidden = !ore;
       byId('p-furs').hidden = !furs;
-      byId('hud').classList.toggle('ore-on', ore || furs);
+      for (const k of LUXURY_KEYS) byId(`p-${k}`).hidden = !lux.includes(k);
+      byId('hud').classList.toggle('ore-on', extra);
+      const fp = byId('p-feast');
+      fp.hidden = !feast;
+      if (feast) {
+        byId('v-feast').textContent = formatClock(feastLeft * 1000);
+        fp.title = `${FEASTS[feast.kind].name}: Alle arbeiten ${Math.round((1 / FEASTS[feast.kind].factor - 1) * 100)} % schneller, noch ${formatClock(feastLeft * 1000)}`;
+      }
       for (const k of ALL_RES) {
         const el = byId(`v-${k}`);
         const prev = this.shown[k];

@@ -398,6 +398,33 @@ function stall(stripe: string, goods: number): Group {
   return g;
 }
 
+/** Wimpelketten für ein Fest im Markt: vier Stangen, zwei Ketten mit bunten Wimpeln (in userData.flags) */
+export function makeBunting(): Group {
+  const g = new Group();
+  const colors = ['#C0392B', '#E8C547', '#3F6FB0', '#5E8F2F'];
+  const flags: Mesh[] = [];
+  for (const z of [-0.12, 0.86]) {
+    for (const x of [-0.88, 0.88]) {
+      g.add(part(cyl(0.02, 0.025, 0.92, 5), '#6B4A2F', x, 0.46, z));
+      g.add(part(ico(0.035), '#E8C547', x, 0.94, z));
+    }
+    const n = 11;
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n;
+      const x = -0.88 + 1.76 * t;
+      // Die Kette hängt in der Mitte durch
+      const y = 0.88 - Math.sin(t * Math.PI) * 0.14;
+      const f = part(cone(0.055, 0.12, 3), colors[i % colors.length], x, y - 0.06, z);
+      f.rotation.x = Math.PI;
+      f.scale.z = 0.3;
+      g.add(f);
+      flags.push(f);
+    }
+  }
+  g.userData.flags = flags;
+  return g;
+}
+
 /** Sack aus Leinen */
 function sack(x: number, z: number): Mesh {
   const m = part(ico(0.11), '#D8C8A0', x, 0.13, z);
