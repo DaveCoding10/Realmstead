@@ -261,15 +261,65 @@ function woodpile(): Group {
 }
 
 /** Bergfried der Räuberburg */
-function castleKeep(anim: SiteAnim): Group {
+function castleKeep(anim: SiteAnim, c = '#55504A', top = '#5E5852', flag = '#222222'): Group {
   const g = new Group();
-  const c = '#55504A';
   g.add(part(box(1.7, 2.0, 1.7), c, 0, 1.0, 0));
-  g.add(part(box(1.86, 0.14, 1.86), '#5E5852', 0, 2.03, 0));
-  for (const x of [-0.8, 0, 0.8]) for (const z of [-0.8, 0, 0.8]) if (x || z) g.add(part(box(0.28, 0.26, 0.28), '#5E5852', x, 2.22, z));
+  g.add(part(box(1.86, 0.14, 1.86), top, 0, 2.03, 0));
+  for (const x of [-0.8, 0, 0.8]) for (const z of [-0.8, 0, 0.8]) if (x || z) g.add(part(box(0.28, 0.26, 0.28), top, x, 2.22, z));
   g.add(part(box(0.44, 0.66, 0.05), '#2A2420', 0, 0.33, 0.86));
   for (const x of [-0.5, 0.5]) g.add(part(box(0.14, 0.24, 0.04), '#2A2420', x, 1.4, 0.86));
-  banner(g, anim, 0.55, -0.55, '#222222', 1.5, 2.1);
+  banner(g, anim, 0.55, -0.55, flag, 1.5, 2.1);
+  return g;
+}
+
+/** Steinerne Kirche einer fernen Stadt: Langhaus mit Satteldach, vorne der Glockenturm mit Spitze */
+function church(look: { wall: string; roof: string }): Group {
+  const g = new Group();
+  const wall = '#B8B0A0';
+  // Kirchenschiff längs nach hinten, vorne (+z) der Turm
+  g.add(part(box(1.0, 0.8, 1.3), wall, 0, 0.4, -0.25));
+  g.add(part(roof(1.14, 0.55, 1.38), look.roof, 0, 0.8, -0.25));
+  // Chor hinten, halbrund
+  g.add(part(cyl(0.42, 0.42, 0.66, 10), wall, 0, 0.33, -0.9));
+  g.add(part(cone(0.46, 0.4, 10), look.roof, 0, 0.86, -0.9));
+  // Turm mit Schallöffnungen, Spitzdach und goldenem Kreuz
+  g.add(part(box(0.56, 1.6, 0.56), wall, 0, 0.8, 0.6));
+  g.add(part(box(0.62, 0.06, 0.62), '#9A948A', 0, 1.6, 0.6));
+  const spire = part(cone(0.42, 0.85, 4), look.roof, 0, 2.05, 0.6);
+  spire.rotation.y = Math.PI / 4;
+  g.add(spire);
+  g.add(part(box(0.03, 0.22, 0.03), '#E8C547', 0, 2.56, 0.6));
+  g.add(part(box(0.13, 0.03, 0.03), '#E8C547', 0, 2.6, 0.6));
+  for (const [x, z, ry] of [[0, 0.885, 0], [0.285, 0.6, Math.PI / 2], [-0.285, 0.6, Math.PI / 2]] as const) {
+    const w = part(box(0.14, 0.24, 0.03), '#2A2420', x, 1.3, z);
+    w.rotation.y = ry;
+    g.add(w);
+  }
+  // Rundbogenportal und ein Rosenfenster darüber
+  g.add(part(box(0.26, 0.38, 0.03), '#3B2A1C', 0, 0.19, 0.885));
+  g.add(part(cyl(0.13, 0.13, 0.03, 10), '#3B2A1C', 0, 0.38, 0.885).rotateX(Math.PI / 2));
+  g.add(part(cyl(0.1, 0.1, 0.03, 10), '#6E8FB0', 0, 0.8, 0.885).rotateX(Math.PI / 2));
+  // Hohe Fenster am Schiff
+  for (const z of [-0.6, -0.2, 0.15]) for (const x of [-0.505, 0.505]) g.add(part(box(0.03, 0.3, 0.1), '#2A2420', x, 0.45, z));
+  return g;
+}
+
+/** Steinhaus einer fernen Stadt: zwei Geschosse, Fenster mit Läden, steiles Dach */
+function stoneHouse(look: { wall: string; roof: string }, variant: number): Group {
+  const g = new Group();
+  const tall = variant % 3 !== 1;
+  const h = tall ? 0.72 : 0.5;
+  g.add(part(box(0.74, h, 0.66), look.wall, 0, h / 2, 0));
+  // Sockel aus Bruchstein
+  g.add(part(box(0.78, 0.12, 0.7), '#8A847A', 0, 0.06, 0));
+  const r = part(roof(0.86, 0.36, 0.74), look.roof, 0, h, 0);
+  if (variant % 2) r.rotation.y = Math.PI / 2;
+  g.add(r);
+  g.add(part(box(0.16, 0.26, 0.03), '#5B3A22', -0.15, 0.13, 0.335));
+  g.add(part(box(0.14, 0.12, 0.03), '#F3D58A', 0.17, 0.25, 0.335));
+  if (tall) for (const x of [-0.17, 0.17]) g.add(part(box(0.13, 0.12, 0.03), '#F3D58A', x, 0.53, 0.335));
+  // Schornstein
+  g.add(part(box(0.1, 0.26, 0.1), '#8A847A', 0.22, h + 0.2, -0.12));
   return g;
 }
 
@@ -323,7 +373,12 @@ export function makeSiteBuilding(kind: SiteThing, placeId: string, stone: boolea
     case 'hoehle':
       return scaled(2.2, (g) => cave(g, 0, -0.1, 1));
     case 'burg':
-      return castleKeep(anim);
+      // Die Burg einer fernen Stadt ist heller und trägt das Banner des Stadtherrn
+      return LOOKS[placeId] ? castleKeep(anim, '#A39C90', '#8E877C', look.banner) : castleKeep(anim);
+    case 'kirche':
+      return church(look);
+    case 'steinhaus':
+      return stoneHouse(look, variant);
   }
 }
 
@@ -382,6 +437,24 @@ function jarl(color: string): SiteFigure {
   return { root: m.root, body: m.body, arm: m.arm };
 }
 
+/** Stadtherr: groß, mit Krone, langem Umhang in der Farbe der Stadt und Brustpanzer */
+function lord(color: string): SiteFigure {
+  const m = makeSoldier();
+  showRank(m, 2);
+  recolor(m.root, [['#8E2F2F', color]]);
+  m.body.add(part(box(0.27, 0.34, 0.035), color, 0, 0.17, -0.11));
+  m.body.add(part(box(0.15, 0.16, 0.03), '#C9CDD2', 0, 0.2, 0.095));
+  m.body.add(part(cyl(0.11, 0.11, 0.04, 10), '#7A5A8A', 0, 0.28, 0));
+  // Krone mit Zacken
+  m.body.add(part(cyl(0.085, 0.085, 0.05, 10), '#E8C547', 0, 0.455, 0));
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    m.body.add(part(cone(0.02, 0.05, 4), '#E8C547', Math.cos(a) * 0.075, 0.5, Math.sin(a) * 0.075));
+  }
+  m.root.scale.setScalar(1.5);
+  return { root: m.root, body: m.body, arm: m.arm };
+}
+
 /** Bogenschütze: Waffenrock in der Farbe des Dorfes, Kapuze, Köcher und Bogen */
 function archer(color: string): SiteFigure {
   const m = makeArcher(color);
@@ -437,6 +510,8 @@ export function makeDefender(kind: Exclude<DefenderKind, 'turm'>, placeId: strin
   switch (kind) {
     case 'jarl':
       return jarl(color);
+    case 'herr':
+      return lord(color);
     case 'krieger':
       return warrior(color);
     case 'bogner':

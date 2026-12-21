@@ -20,6 +20,8 @@ import {
   JOB_RANKS,
   ORE_KEYS,
   RES_NAMES,
+  SHIP_ORDER,
+  SHIPS,
   TRADE_GOODS,
   resName,
   TROOPS,
@@ -36,6 +38,7 @@ import {
   type BuildCategoryId,
   type BuildEntry,
   type JobKind,
+  type ShipKind,
   type TroopKind,
 } from '../game/config';
 import { formatClock, formatDuration } from '../game/format';
@@ -341,6 +344,7 @@ export class InfoPanel {
     private readonly game: Game,
     onMove: (id: number) => void,
     private readonly onClose: () => void = () => {},
+    onSea: () => void = () => {},
   ) {
     closable(this.sheet, () => {
       this.endHold(undefined, false);
@@ -398,6 +402,15 @@ export class InfoPanel {
       } else if (target.closest('#cancelOrder')) {
         this.game.cancelWeapon();
         this.render();
+      } else if (target.closest('[data-ship]')) {
+        this.game.orderShip(target.closest<HTMLElement>('[data-ship]')?.dataset.ship as ShipKind);
+        this.render();
+      } else if (target.closest('#cancelShip')) {
+        this.game.cancelShip();
+        this.render();
+      } else if (target.closest('#seaOpen')) {
+        this.close();
+        onSea();
       } else if (target.closest('[data-job]')) {
         this.game.assignJob(target.closest<HTMLElement>('[data-job]')?.dataset.job as JobKind);
         this.render();
@@ -669,7 +682,13 @@ export class InfoPanel {
         `</div>`,
     );
     const battle = s.battle;
-    if (battle) out.push(`<div class="stat">${icon('map', INK)} ${battle.troops.length} im Kampf um ${placeById(battle.place)?.name ?? 'einen Ort'}</div>`);
+    if (battle) {
+      const where = placeById(battle.place)?.name ?? 'einen Ort';
+      const sailing = battle.sea && g.now() < battle.start;
+      out.push(`<div class="stat">${icon(sailing ? 'ship' : 'map', INK)} ${battle.troops.length} ${sailing ? `auf See nach ${where}` : `im Kampf um ${where}`}</div>`);
+    } else if (s.fleet) {
+      out.push(`<div class="stat">${icon('ship', INK)} ${s.fleet.soldiers.length} auf der Heimfahrt</div>`);
+    }
     const t = b.training;
     if (t) {
       const horse = t.horse === undefined ? undefined : s.horses.find((h) => h.id === t.horse);
@@ -719,7 +738,7 @@ export class InfoPanel {
     const sub = [sol.name ? rank : TROOPS[sol.kind].name, weapon, horse ? `auf ${horse.name}` : ''].filter(Boolean).join(' · ');
     const ready = g.soldierReady(sol);
     let end = '';
-    if (g.inBattle(sol.id)) end = '<em class="tag">im Kampf</em>';
+    if (g.inBattle(sol.id)) end = `<em class="tag">${g.awayWord(sol.id)}</em>`;
     else if (g.inRaid(sol.id)) end = '<em class="tag">verteidigt</em>';
     else if (ready) {
       const bl = g.promoteSoldierBlocker(sol);
@@ -886,6 +905,71 @@ export class InfoPanel {
     return out.join('');
   }
 
+  /** Hafen: Schiffe im Hafen und auf See, das Schiff auf der Helling, neue bestellen und die Seekarte */
+  private harborHtml(): string {
+    const g = this.game;
+    const s = g.state;
+    const now = g.now();
+    const fleet = s.fleet;
+    const out: string[] = [
+      `<div class="sum">${kv('anchor', `${s.ships.length + s.shipyard.length}/${g.berths()}`, 'Liegeplätze')}${kv('people', g.seatsHome(), 'Plätze an Bord')}${fleet ? kv('ship', fleet.ships.length, 'auf See') : ''}</div>`,
+    ];
+    // Die Flotte auf See
+    if (fleet) {
+      const name = placeById(fleet.place)?.name ?? 'eine ferne Stadt';
+      const phase = g.fleetPhase(now);
+      const left = g.fleetRemainingMs(now);
+      const done = fleet.sail > 0 ? 1 - left / fleet.sail : 1;
+      if (phase === 'out') out.push(`<div class="stat">${icon('ship', INK)} Die Flotte segelt nach ${name} · noch ${formatClock(left)}</div>${progressBar(done)}`);
+      else if (phase === 'there') out.push(`<div class="stat">${icon('sword', INK)} Die Flotte liegt vor ${name}, deine Soldaten kämpfen.</div>`);
+      else if (phase === 'back') out.push(`<div class="stat">${icon('ship', INK)} Die Flotte segelt heim · noch ${formatClock(left)}</div>${progressBar(done)}`);
+    }
+    // Das Schiff auf der Helling: wer daran baut und wie weit es ist
+    const order = s.shipyard[0];
+    const prog = g.shipProgress(now);
+    if (order && prog) {
+      const def = SHIPS[order.kind];
+      const who = g.villagers
+        .filter((v) => v.task?.type === 'shipwork' && !v.route.length)
+        .map((v) => g.personOf(v)?.name)
+        .filter((n): n is string => !!n);
+      const text = who.length ? `${who.join(' und ')} ${who.length > 1 ? 'bauen' : 'baut'} ${def.a}` : `Auf der Helling: ${def.a}`;
+      out.push(`<div class="stat">${icon('build', INK)} ${text} · ${Math.round(prog.value * 100)} %</div>${progressBar(prog.value)}`);
+    }
+    if (s.shipyard.length > 1 || (order && g.canCancelShip())) {
+      const next = s.shipyard.slice(1).map((o) => SHIPS[o.kind].name);
+      out.push(
+        `<div class="orders"><span>${next.length ? `Danach: ${next.join(', ')}` : 'Noch hat niemand angefangen.'}</span>` +
+          (g.canCancelShip() ? `<button type="button" class="btn quiet" id="cancelShip">${icon('close', '#2B1D12', undefined, 16)}Abbestellen</button>` : '') +
+          `</div>`,
+      );
+    }
+    // Die fertigen Schiffe
+    if (s.ships.length) {
+      const rows = s.ships.map((sh) => {
+        const def = SHIPS[sh.kind];
+        const away = fleet?.ships.includes(sh.id) ? '<em class="tag">auf See</em>' : '';
+        return `<li>${icon('ship', INK, def.name, 20)}<span class="rn"><b>${sh.name}</b><small>${def.name} · ${def.seats} Plätze</small></span>${away}</li>`;
+      });
+      out.push(`<div class="sh"><b>Schiffe</b><small>${s.ships.length}</small></div><ul class="roster">${rows.join('')}</ul>`);
+    }
+    // Neue Schiffe bestellen
+    const buttons = SHIP_ORDER.map((k) => {
+      const def = SHIPS[k];
+      const bl = g.shipOrderBlocker(k);
+      const sub = bl && !bl.short.startsWith('Fehlt') ? `<small class="why">${bl.short}</small>` : `<span class="cost">${costIcons(s.res, def.cost)}</span>`;
+      return (
+        `<button type="button" class="tb" data-ship="${k}" ${bl ? `disabled title="${bl.long}"` : ''} aria-label="${def.name} bestellen, ${def.seats} Plätze">` +
+        `${icon('ship', 'currentColor', undefined, 22)}<b>${def.name}</b><small class="for">${def.seats} Plätze</small>${sub}</button>`
+      );
+    }).join('');
+    out.push(`<div class="sh"><b>Schiff bestellen</b></div><div class="tbs two">${buttons}</div>`);
+    const full = g.shipOrderBlocker('knarr');
+    if (full?.short === 'Kein Liegeplatz') out.push(`<p class="note">${full.long}</p>`);
+    out.push(`<button type="button" class="btn" id="seaOpen">${icon('map', '#2B1D12')}Zur Seekarte</button>`);
+    return out.join('');
+  }
+
   /** Mine: Eisen und Kohle im Lager, wer im Stollen ist und was als Nächstes kommt */
   private mineHtml(): string {
     const g = this.game;
@@ -1039,7 +1123,7 @@ export class InfoPanel {
     const d = BUILDINGS[b.type];
     const s = g.state;
     const sec = (ms: number) => Math.ceil(ms / 1000);
-    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), JSON.stringify(s.army), JSON.stringify(s.horses), b.training?.horse, s.map.catch?.start, g.catchPhase(now), sec(g.catchRemainingMs(now)), s.map.scout?.start, g.scoutPhase(now), sec(g.scoutRemainingMs(now)), g.villagers.length, g.leavers.length, this.armedRelease, this.tips.key, s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : '', JSON.stringify(s.people), g.learnFactor(), g.unpaidWorkers(now).length, s.res.iron, s.res.coal, s.res.furs, s.forge.join('.'), JSON.stringify(s.armory), g.forging(now).map((f) => sec(g.workDurationMs(f.v.task!, f.v) * (1 - f.progress))).join('.'), g.forgingCount(), g.diggers().length].join();
+    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), JSON.stringify(s.army), JSON.stringify(s.horses), b.training?.horse, s.map.catch?.start, g.catchPhase(now), sec(g.catchRemainingMs(now)), s.map.scout?.start, g.scoutPhase(now), sec(g.scoutRemainingMs(now)), g.villagers.length, g.leavers.length, this.armedRelease, this.tips.key, s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : '', JSON.stringify(s.people), g.learnFactor(), g.unpaidWorkers(now).length, s.res.iron, s.res.coal, s.res.furs, s.forge.join('.'), JSON.stringify(s.armory), g.forging(now).map((f) => sec(g.workDurationMs(f.v.task!, f.v) * (1 - f.progress))).join('.'), g.forgingCount(), g.diggers().length, JSON.stringify(s.ships), JSON.stringify(s.shipyard), Math.round((g.shipProgress(now)?.value ?? 0) * 100), g.villagers.filter((v) => v.task?.type === 'shipwork' && !v.route.length).length, g.canCancelShip(), s.fleet?.depart, g.fleetPhase(now), sec(g.fleetRemainingMs(now))].join();
     if (key === this.key) return;
     this.key = key;
 
@@ -1093,6 +1177,7 @@ export class InfoPanel {
     if (b.type === 'spaeherturm' && b.done) parts.push(this.towerHtml());
     if (b.type === 'schmiede' && b.done) parts.push(this.forgeHtml());
     if (b.type === 'mine' && b.done) parts.push(this.mineHtml());
+    if (b.type === 'hafen' && b.done) parts.push(this.harborHtml());
     if (b.type === 'lager') {
       // Eisen und Kohle erst, wenn es eine Mine gibt, Felle erst mit einer Jägerhütte
       const ore = g.mine() || s.res.iron > 0 || s.res.coal > 0 ? ORE_KEYS : [];

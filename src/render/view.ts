@@ -70,6 +70,7 @@ import {
   type RiderModel,
   type SoldierModel,
 } from './models';
+import { makeShip, makeShipFrame, shipBeam, shipLength, type ShipModel } from './shipModels';
 
 export type PickResult = { kind: 'tree'; index: number } | { kind: 'building'; id: number } | { kind: 'rock'; index: number };
 /** Was markiert werden kann: alles Antippbare und Wegfelder */
@@ -87,6 +88,10 @@ interface BuildingView {
   /** Eigene Materialien der Baustelle, werden danach freigegeben */
   ownMats: Material[];
   lastGrowth: number;
+  /** Hafen: Schiffe am Kai (in Weltrichtung) und der Stand des Schiffs auf der Helling */
+  fleet?: Group;
+  ships?: ShipModel[];
+  slipKey?: string;
 }
 interface TreeView {
   tree: Group;
@@ -348,6 +353,13 @@ export class GameView {
       case 'horsesChanged':
         this.fillPaddock();
         break;
+      case 'shipsChanged':
+      case 'fleetChanged': {
+        const h = this.game.harbor();
+        const v = h ? this.buildings.get(h.id) : undefined;
+        if (v && h?.done) this.mooring(v);
+        break;
+      }
       case 'villagerAdded':
         this.addWalker(e.villager);
         break;
@@ -524,6 +536,15 @@ export class GameView {
       const jetty = this.jetty(b);
       if (jetty) v.root.add(jetty);
     }
+    if (b.type === 'hafen') {
+      // Die Helling zeigt immer zum Wasser, egal wie das Gebäude gedreht ist
+      const s = this.game.waterSide(b);
+      model.rotation.y = Math.atan2(s.dx, s.dz) - rotY(b.rot);
+      v.slipKey = undefined;
+      v.fleet = undefined;
+      v.ships = undefined;
+      if (b.done) this.mooring(v);
+    }
     if (v.scaffold) v.root.add(v.scaffold);
     this.setPick(v.root, { kind: 'building', id });
     if (info.paddock) this.fillPaddock();
@@ -610,14 +631,85 @@ export class GameView {
     return outer;
   }
 
+  /** Schiff im Bau auf der Helling: wächst mit jedem Arbeitsgang */
+  private updateSlip(v: BuildingView, now: number): void {
+    const slip = v.info.slip!;
+    const p = this.game.shipProgress(now);
+    // Nur bei sichtbaren Änderungen neu aufbauen
+    const key = p ? `${p.kind}:${Math.floor(p.value * 40)}` : '';
+    if (key === v.slipKey) return;
+    v.slipKey = key;
+    this.unpick(slip);
+    slip.clear();
+    if (p) slip.add(makeShipFrame(p.kind, p.value));
+    this.setPick(slip, { kind: 'building', id: v.data.id });
+  }
+
+  /**
+   * Fertige Schiffe liegen am Kai vor dem Hafen, längs zum Ufer und ganz auf dem Wasser.
+   * Plätze ohne genug Wasser werden übersprungen.
+   */
+  private mooring(v: BuildingView): void {
+    const b = v.data;
+    if (v.fleet) {
+      this.unpick(v.fleet);
+      v.root.remove(v.fleet);
+    }
+    v.ships = [];
+    const ships = this.game.shipsHome();
+    const outer = new Group();
+    outer.rotation.y = -rotY(b.rot);
+    v.fleet = outer;
+    v.root.add(outer);
+    if (!ships.length) return;
+    const s = this.game.waterSide(b);
+    const slip = this.game.slipway(b);
+    const c = this.game.centerOf(b);
+    const t = { x: -s.dz, z: s.dx };
+    const tiles = this.game.world.tiles;
+    const half = this.game.size / 2;
+    const water = (x: number, z: number) => {
+      const cx = Math.floor(x + half);
+      const cz = Math.floor(z + half);
+      return this.game.inBounds(cx, cz) && tiles[cx][cz].water;
+    };
+    const at = (out: number, along: number) => ({ x: slip.x + s.dx * out + t.x * along, z: slip.z + s.dz * out + t.z * along });
+    const slots = [[1.0, 1.0], [1.0, -1.0], [1.6, 0], [1.0, 2.1], [1.0, -2.1], [1.6, 1.9], [1.6, -1.9], [2.2, 0], [0.75, 1.3], [0.75, -1.3]];
+    const taken: { out: number; along: number; len: number; beam: number }[] = [];
+    for (const sh of ships) {
+      const len = shipLength(sh.kind);
+      const beam = shipBeam(sh.kind);
+      const slot = slots.find(([out, along]) => {
+        if (taken.some((o) => Math.abs(o.out - out) < (o.beam + beam) / 2 + 0.06 && Math.abs(o.along - along) < (o.len + len) / 2 + 0.05)) return false;
+        for (const u of [-0.5, -0.25, 0, 0.25, 0.5]) {
+          for (const w of [-0.5, 0.5]) {
+            const p = at(out + w * beam, along + u * len);
+            if (!water(p.x, p.z)) return false;
+          }
+        }
+        return true;
+      });
+      if (!slot) continue;
+      const [out, along] = slot;
+      taken.push({ out, along, len, beam });
+      const m = makeShip(sh.kind, false);
+      const p = at(out, along);
+      m.root.position.set(p.x - c.x, 0, p.z - c.z);
+      m.root.rotation.y = Math.atan2(t.x, t.z);
+      outer.add(m.root);
+      v.ships.push(m);
+    }
+    this.setPick(outer, { kind: 'building', id: b.id });
+  }
+
   private moveBuilding(b: BuildingData): void {
     const v = this.buildings.get(b.id);
     if (!v) return;
     const c = this.game.centerOf(b);
     v.root.position.set(c.x, 0, c.z);
     v.root.rotation.y = rotY(b.rot);
-    // Der Steg der Fischerhütte richtet sich am Wasser aus
-    if (b.type === 'fischerhuette') this.dress(b.id);
+    // Der Steg der Fischerhütte und die Helling des Hafens richten sich am Wasser aus
+    if (b.type === 'fischerhuette' || b.type === 'hafen') this.dress(b.id);
     if (this.marks(b.id)) this.applyMarks();
   }
 
@@ -662,7 +754,8 @@ export class GameView {
       const { root, body, arm } = makeVillager(v.id, { job: v.job, rank: v.jobRank, f: this.game.personOf(v)?.f });
       this.dynamic.add(root);
       // Späne beim Arbeiten: Steinsplitter, Körner oder (beim Schmied) Funken vom Amboss
-      const chipMat = v.job === 'steinhauer' ? mat(COLORS.rock) : v.job === 'bauer' ? mat(COLORS.cropGold) : v.job === 'schmied' ? this.forgeSparkMat : undefined;
+      const chipMat =
+        v.job === 'steinhauer' ? mat(COLORS.rock) : v.job === 'bauer' ? mat(COLORS.cropGold) : v.job === 'schmied' ? this.forgeSparkMat : v.job === 'schiffsbauer' ? mat(COLORS.chip) : undefined;
       this.walkers.set(v.id, { root, body, arm, plank: null, lastPhase: 0, chipMat, line: arm?.getObjectByName('line') ?? null, game: body.getObjectByName('game') ?? null });
       // Gleich an die richtige Stelle, damit die neue Kleidung nicht kurz in der Mitte erscheint
       root.position.set(v.pos.x, 0, v.pos.z);
@@ -720,6 +813,8 @@ export class GameView {
       if (v.info.flag) v.info.flag.rotation.y = Math.sin(now / 420 + b.id) * 0.35;
       if (v.info.dummies) this.wobbleDummies(b, v.info.dummies, now);
       if (v.info.turret) this.animateGun(b, v, now);
+      if (v.info.slip) this.updateSlip(v, now);
+      if (v.ships) v.ships.forEach((s, i) => (s.root.position.y = Math.sin(now / 900 + i * 2.1) * 0.01));
       if (v.info.bread) {
         // Bäckerei: Glut beim Backen, Brot auf der Ablage, wenn es fertig ist
         const ready = this.game.breadReady(b, now);

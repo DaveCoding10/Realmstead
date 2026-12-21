@@ -2,7 +2,7 @@
  * Texte und Bausteine zu Orten, die man angreifen kann: Schwierigkeit, Beute, Verteidiger
  * und Siegchance. Gebraucht vom Ortsfenster der Weltkarte und von der Ansicht aus der Nähe.
  */
-import { DEFENDERS, DEFENDER_ORDER, DIFFICULTY_NAMES, KIND_NAMES, MAX_DIFFICULTY, RES_NAMES, type PlaceDef } from '../game/config';
+import { DEFENDERS, DEFENDER_ORDER, DIFFICULTY_NAMES, KIND_NAMES, MAX_DIFFICULTY, RES_NAMES, isSeaPlace, type PlaceDef } from '../game/config';
 import type { Game } from '../game/game';
 import type { SiteThing } from '../game/sites';
 import type { Cost, ResKey } from '../game/types';
@@ -13,6 +13,7 @@ const RES_COLORS: Record<ResKey, string> = { wood: '#8B5A35', food: '#9A7A12', s
 
 /** Untertitel: Art des Ortes */
 export function placeKindText(p: PlaceDef): string {
+  if (p.kind === 'stadt' && p.people) return `Ferne Stadt der ${p.people}`;
   return p.kind === 'volk' && p.people ? `Volk der ${p.people}` : KIND_NAMES[p.kind];
 }
 
@@ -20,6 +21,7 @@ export function placeKindText(p: PlaceDef): string {
 export function viewLabel(p: PlaceDef): string {
   if (p.kind === 'volk') return 'Dorf ansehen';
   if (p.kind === 'tiere') return 'Höhle ansehen';
+  if (p.kind === 'stadt') return 'Stadt ansehen';
   return p.id === 'raeuberburg' ? 'Burg ansehen' : 'Lager ansehen';
 }
 
@@ -50,7 +52,7 @@ export function defenseText(p: PlaceDef): string {
   return DEFENDER_ORDER.filter((k) => (d[k] ?? 0) > 0)
     .map((k) => {
       const n = d[k] ?? 0;
-      if ((k === 'jarl' || k === 'hauptmann') && p.leader) return p.leader;
+      if ((k === 'jarl' || k === 'hauptmann' || k === 'herr') && p.leader) return p.leader;
       return n === 1 ? `1 ${DEFENDERS[k].name}` : `${n} ${DEFENDERS[k].plural}`;
     })
     .join(', ');
@@ -99,6 +101,8 @@ const THINGS: Record<SiteThing, string> = {
   burg: 'Bergfried',
   beute: 'Beute',
   holz: 'Holzstapel',
+  kirche: 'Kirche',
+  steinhaus: 'Steinhaus',
 };
 
 /** Satz zu dem, was man aus der Nähe antippt */
@@ -106,6 +110,7 @@ export function siteTapText(p: PlaceDef, pick: SitePick, conquered = false): str
   if (pick.kind === 'unit' && (pick.fallen || conquered)) {
     if (pick.unit === 'jarl') return `${p.leader ?? 'Der Jarl'} ist im Kampf gefallen. ${p.name} gehört jetzt dir.`;
     if (pick.unit === 'hauptmann') return `${p.leader ?? 'Der Hauptmann'} ist besiegt. Seine Räuber überfallen niemanden mehr.`;
+    if (pick.unit === 'herr') return `${p.leader ?? 'Der Stadtherr'} hat sich ergeben. ${p.name} zahlt dir Tribut.`;
     if (pick.unit === 'wolf' || pick.unit === 'baer') return `Ein besiegter ${DEFENDERS[pick.unit].name}. Die Bauern können wieder ruhig schlafen.`;
     return `${DEFENDERS[pick.unit].name} · gefallen im Kampf gegen deine Truppen.`;
   }
@@ -114,6 +119,7 @@ export function siteTapText(p: PlaceDef, pick: SitePick, conquered = false): str
     const power = `Kampfkraft ${d.power}`;
     if (pick.unit === 'jarl') return `${p.leader ?? 'Der Jarl'} herrscht über ${p.name} · ${power}.`;
     if (pick.unit === 'hauptmann') return `${p.leader ?? 'Der Hauptmann'} führt die Räuber an · ${power}.`;
+    if (pick.unit === 'herr') return `${p.leader ?? 'Der Stadtherr'} herrscht über ${p.name} · ${power}.`;
     if (pick.unit === 'bogner') return `Bogenschütze · ${power}. Schießt von weitem.`;
     return `${d.name} · ${power}.`;
   }
@@ -123,7 +129,7 @@ export function siteTapText(p: PlaceDef, pick: SitePick, conquered = false): str
     if (pick.thing === 'hoehle') return p.id === 'baerenhoehle' ? 'Die Höhle des Bären ist leer.' : 'Die Höhle der Wölfe ist leer.';
     if (pick.thing === 'halle') return `Langhaus von ${p.leader ?? 'dem Jarl'}. Jetzt weht hier deine Fahne.`;
     if (pick.thing === 'turm') return 'Wachturm. Oben steht niemand mehr.';
-    if (pick.thing === 'burg') return 'Bergfried. Hier versteckt sich niemand mehr.';
+    if (pick.thing === 'burg') return isSeaPlace(p) ? `Burg von ${p.name}. Jetzt weht hier deine Fahne.` : 'Bergfried. Hier versteckt sich niemand mehr.';
   }
   switch (pick.thing) {
     case 'halle':
@@ -137,7 +143,10 @@ export function siteTapText(p: PlaceDef, pick: SitePick, conquered = false): str
     case 'hoehle':
       return p.id === 'baerenhoehle' ? 'Höhle des Bären.' : 'Höhle der Wölfe.';
     case 'burg':
+      if (isSeaPlace(p)) return `Burg von ${p.leader ?? 'dem Stadtherrn'}. Von hier aus herrscht er über ${p.name}.`;
       return `Bergfried. Hier hat sich ${p.leader ?? 'der Hauptmann'} verschanzt.`;
+    case 'kirche':
+      return `Kirche von ${p.name}. Ihr Turm ist weit über das Meer zu sehen.`;
     default:
       return `${THINGS[pick.thing]} von ${p.name}.`;
   }

@@ -6,7 +6,7 @@
  * - Ergebnis: Sieg oder Niederlage, Beute, Gefallene.
  * Dazu die Namensschilder über dem Anführer und der Beute.
  */
-import { BATTLE, TROOPS, TROOP_ORDER, battleXp, isTarget, placeById, winPercent, type TroopKind } from '../game/config';
+import { BATTLE, SHIPYARD, TROOPS, TROOP_ORDER, battleXp, isSeaPlace, isTarget, placeById, winPercent, type TroopKind } from '../game/config';
 import { formatClock } from '../game/format';
 import type { Game } from '../game/game';
 import type { BattleData, Cost } from '../game/types';
@@ -127,7 +127,7 @@ export class SiteCard {
           `<div class="sc-sub">${p.leader ? `<b>${p.leader}</b> · ` : ''}${placeKindText(p)}</div>` +
           (spoils ? spoilNote : `<p class="sc-note">${p.leader ? `${p.leader} ist geschlagen. ` : ''}Hier wehrt sich niemand mehr, und die Beute ist eingesammelt.</p>`),
         `<div class="two">` +
-          `<button type="button" class="btn gold" id="siteBack">${icon('map', '#2B1D12')}Zur Karte</button>` +
+          `<button type="button" class="btn gold" id="siteBack">${icon(isSeaPlace(p) ? 'ship' : 'map', '#2B1D12')}Zur Karte</button>` +
           `<button type="button" class="btn" id="siteHome">${icon('home', '#2B1D12')}Ins Dorf</button>` +
           `</div>`,
       ];
@@ -148,7 +148,7 @@ export class SiteCard {
         `<div class="ch-sub">${icon('sword', '#5C4632', undefined, 14)} Deine Armee ${g.armyPower()} · Verteidiger ${p.power}</div></div>` +
         note,
       `<div class="two">` +
-      `<button type="button" class="btn" id="siteBack">${icon('map', '#2B1D12')}Zur Karte</button>` +
+      `<button type="button" class="btn" id="siteBack">${icon(isSeaPlace(p) ? 'ship' : 'map', '#2B1D12')}Zur Karte</button>` +
       (blocker
         ? `<button type="button" class="btn" disabled title="${blocker.long}">${icon('sword', '#D9C8A6')}${blocker.short}</button>`
         : `<button type="button" class="btn gold" id="siteAttack">${icon('sword', '#2B1D12')}Angreifen</button>`) +
@@ -163,6 +163,8 @@ export class SiteCard {
     if (!d || !isTarget(p)) return ['', ''];
     const placed = d.placed.length;
     const left = TROOP_ORDER.reduce((n, k) => n + d.left(k), 0);
+    // Übers Meer: Wer nicht mehr an Bord passt, bleibt daheim
+    const fit = TROOP_ORDER.some((k) => d.left(k) > 0 && d.fits(k));
     const percent = placed ? winPercent(d.power(), p.power) : 0;
     const cls = chanceClass(percent);
     // Nur Truppenarten, die es gibt (Krieger immer, damit die Leiste nicht leer ist)
@@ -177,17 +179,25 @@ export class SiteCard {
       );
     }).join('');
     const hint = !placed
-      ? 'Tippe auf die helle Fläche rund um den Ort, dort stellen sich deine Truppen auf. Du kannst von jeder Seite angreifen.'
-      : left
-        ? 'Tippe auf eine Figur, um sie zurückzunehmen.'
-        : 'Alle Truppen stehen bereit. Tippe auf eine Figur, um sie zurückzunehmen.';
+      ? d.bySea
+        ? `Tippe auf die helle Fläche, dort gehen deine Truppen an Land. An Bord ist Platz für ${d.seats}, ein Reiter braucht ${SHIPYARD.seats.reiter}.`
+        : 'Tippe auf die helle Fläche rund um den Ort, dort stellen sich deine Truppen auf. Du kannst von jeder Seite angreifen.'
+      : left && !fit
+        ? 'Die Schiffe sind voll. Wer nicht an Bord passt, bleibt daheim. Tippe auf eine Figur, um sie zurückzunehmen.'
+        : left
+          ? 'Tippe auf eine Figur, um sie zurückzunehmen.'
+          : 'Alle Truppen stehen bereit. Tippe auf eine Figur, um sie zurückzunehmen.';
+    const seats = d.bySea
+      ? `<div class="sc-seats${left && !fit ? ' full' : ''}">${icon('ship', '#5C4632', undefined, 15)} Plätze an Bord <b>${d.used()} / ${d.seats}</b></div>`
+      : '';
     return [
       `<div class="sc-h"><h2>Aufstellen</h2><span class="sc-pct ${placed ? cls : ''}">Siegchance <b>${placed ? `${percent} %` : '–'}</b></span></div>` +
         `<div class="chips" role="group" aria-label="Truppenart zum Aufstellen">${chips}</div>` +
+        seats +
         `<p class="sc-note">${hint}</p>`,
       `<div class="three">` +
       `<button type="button" class="btn" id="depBack">Zurück</button>` +
-      `<button type="button" class="btn" id="depAll" ${left ? '' : 'disabled'}>Alle aufstellen</button>` +
+      `<button type="button" class="btn" id="depAll" ${left && fit ? '' : 'disabled'}>Alle aufstellen</button>` +
         `<button type="button" class="btn gold" id="depGo" ${placed ? '' : 'disabled'}>${icon('sword', placed ? '#2B1D12' : '#D9C8A6')}Angreifen!</button>` +
         `</div>`,
     ];
@@ -211,7 +221,7 @@ export class SiteCard {
       `<div class="duel" aria-hidden="true"><i class="own" style="width:${Math.round(ownShare * 50)}%"></i><i class="foe" style="width:${Math.round(foeShare * 50)}%"></i></div>` +
       `<p class="sc-note">${s?.done ? 'Der Kampf ist entschieden …' : 'Deine Truppen kämpfen von selbst. Wer fällt, kommt nicht zurück.'}</p>`,
       `<div class="two">` +
-        `<button type="button" class="btn" id="siteBack">${icon('map', '#2B1D12')}Zur Karte</button>` +
+        `<button type="button" class="btn" id="siteBack">${icon(isSeaPlace(p) ? 'ship' : 'map', '#2B1D12')}Zur Karte</button>` +
         `<button type="button" class="btn gold" id="fightSkip">Überspringen</button>` +
         `</div>`,
     ];
@@ -248,7 +258,7 @@ export class SiteCard {
       xpRow +
       `<p class="sc-note">${slain}${leader} ${fallen}</p>`,
       `<div class="two">` +
-        `<button type="button" class="btn gold" id="siteBack">${icon('map', '#2B1D12')}Zur Karte</button>` +
+        `<button type="button" class="btn gold" id="siteBack">${icon(isSeaPlace(p) ? 'ship' : 'map', '#2B1D12')}Zur Karte</button>` +
         `<button type="button" class="btn" id="siteHome">${icon('home', '#2B1D12')}Ins Dorf</button>` +
         `</div>`,
     ];

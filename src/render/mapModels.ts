@@ -26,6 +26,12 @@ export const LOOKS: Record<string, { wall: string; roof: string; banner: string 
   weidenfurt: { wall: '#EFE6D2', roof: '#4F7FA8', banner: '#D9A93B' },
   felsenheim: { wall: '#9A948A', roof: '#6E3B32', banner: '#9B2C22' },
   nebelmoor: { wall: '#7A6A4A', roof: '#8A7A4A', banner: '#3E7F74' },
+  // Ferne Städte über dem Meer
+  dublin: { wall: '#C9BFA8', roof: '#5E6B3A', banner: '#3E8A4A' },
+  london: { wall: '#D8CCB0', roof: '#8E3B2B', banner: '#B0413E' },
+  paris: { wall: '#E6DCC4', roof: '#3F4F7A', banner: '#2F4FA0' },
+  sevilla: { wall: '#F4EEDD', roof: '#C0643A', banner: '#1F7A6A' },
+  rom: { wall: '#E8D6B0', roof: '#B4502E', banner: '#7A2A6A' },
 };
 
 const fireMat = new MeshBasicMaterial({ color: '#FF8A3D' });
@@ -166,7 +172,70 @@ export function treasure(x: number, z: number, kind: 'gold' | 'goods'): Group {
 
 type Maker = (m: PlaceModel) => void;
 
+/** Ringmauer aus Stein mit Toren nach vorne (+z) und Ecktürmen */
+function cityWall(g: Group, r: number, color: string): void {
+  const n = 16;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const d = Math.abs(Math.atan2(Math.sin(a - Math.PI / 2), Math.cos(a - Math.PI / 2)));
+    if (d < 0.25) continue;
+    const seg = part(box(0.08, 0.24, (2 * Math.PI * r) / n + 0.02), color, Math.cos(a) * r, 0.12, Math.sin(a) * r);
+    seg.rotation.y = -a;
+    g.add(seg);
+    if (i % 4 === 2) g.add(part(cyl(0.09, 0.1, 0.38, 7), color, Math.cos(a) * r, 0.19, Math.sin(a) * r));
+  }
+  for (const x of [-0.17, 0.17]) g.add(part(box(0.14, 0.36, 0.14), color, x, 0.18, r));
+}
+
+/** Kirche mit Turm; dome = Kuppel statt Turmspitze */
+function church(g: Group, x: number, z: number, roofColor: string, s = 1, dome = false): void {
+  const c = new Group();
+  c.position.set(x, 0, z);
+  c.scale.setScalar(s);
+  c.add(part(box(0.3, 0.3, 0.5), '#CFC6B4', 0, 0.15, -0.05));
+  c.add(part(roof(0.36, 0.2, 0.54), roofColor, 0, 0.3, -0.05));
+  if (dome) {
+    c.add(part(cyl(0.2, 0.2, 0.16, 10), '#D8D0BE', 0, 0.38, -0.05));
+    const d = part(new SphereGeometry(0.2, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), '#9AA7A0', 0, 0.46, -0.05);
+    c.add(d);
+    c.add(part(box(0.03, 0.12, 0.03), '#E8C547', 0, 0.71, -0.05));
+  } else {
+    c.add(part(box(0.16, 0.62, 0.16), '#CFC6B4', 0, 0.31, 0.24));
+    const spire = part(cone(0.13, 0.3, 4), roofColor, 0, 0.77, 0.24);
+    spire.rotation.y = Math.PI / 4;
+    c.add(spire);
+  }
+  g.add(c);
+}
+
+/** Ferne Stadt: Mauerring, Häuser in den Farben der Stadt, Kirche und Burg mit Banner */
+function seaCity(id: string, opts: { towers?: number; dome?: boolean; flat?: boolean; tall?: boolean } = {}): Maker {
+  return (m) => {
+    const g = m.root;
+    const l = LOOKS[id];
+    const stone = '#B3AB9C';
+    cityWall(g, 1.15, stone);
+    const spots: [number, number, number][] = [[-0.55, 0.45, 0.3], [0.55, 0.5, -0.2], [-0.75, -0.05, 1.2], [0.8, 0.05, -1.1], [-0.35, 0.75, 0.1], [0.3, 0.8, -0.3], [-0.6, -0.55, 0.6]];
+    for (const [x, z, rot] of spots) {
+      if (opts.flat) {
+        // Weiße Häuser mit flachen Dächern
+        g.add(part(box(0.3, 0.22, 0.26), l.wall, x, 0.11, z));
+        g.add(part(box(0.32, 0.03, 0.28), l.roof, x, 0.235, z));
+      } else cottage(g, x, z, rot, l.wall, l.roof, 0.8);
+    }
+    church(g, 0.45, -0.25, l.roof, 1, opts.dome);
+    if ((opts.towers ?? 1) > 1) church(g, -0.2, 0.25, l.roof, 0.8);
+    keep(g, -0.25, -0.5, opts.tall ? 1.15 : 0.85, '#A39C90', 0.46);
+    flagPole(g, m.flags, -0.25, -0.5, l.banner, opts.tall ? 1.55 : 1.3);
+  };
+}
+
 const MAKERS: Record<string, Maker> = {
+  dublin: seaCity('dublin'),
+  london: seaCity('london', { tall: true }),
+  paris: seaCity('paris', { towers: 2 }),
+  sevilla: seaCity('sevilla', { flat: true, tall: true }),
+  rom: seaCity('rom', { dome: true, towers: 2 }),
   eichenau(m) {
     const g = m.root;
     const l = LOOKS.eichenau;

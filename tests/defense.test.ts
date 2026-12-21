@@ -288,7 +288,7 @@ describe('Beute einsammeln', () => {
 describe('Aufgaben', () => {
   it('die neuen Aufgaben stehen am Ende der Liste', () => {
     const titles = QUESTS.map((q) => q.title);
-    expect(titles.slice(titles.indexOf('Werte die Mine auf Stufe 2 auf') + 1)).toEqual([
+    expect(titles.slice(titles.indexOf('Werte die Mine auf Stufe 2 auf') + 1, titles.indexOf('Wehre 5 Überfälle ab') + 1)).toEqual([
       'Baue einen Bogenschützenturm',
       'Wehre einen Überfall ab',
       'Sammle Beute ein',
