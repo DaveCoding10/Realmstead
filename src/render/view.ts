@@ -22,7 +22,7 @@ import {
   type Raycaster,
   type Scene,
 } from 'three';
-import { BUILDINGS, DEFENSE, YIELD } from '../game/config';
+import { BUILDINGS, DEFENSE, YIELD, isSiegeKind } from '../game/config';
 import type { Game } from '../game/game';
 import type { BuildingData, BuildingType, GameEvent, Villager } from '../game/types';
 import { mulberry32 } from '../game/rng';
@@ -44,6 +44,7 @@ import {
   makeStump,
   makeTree,
   makeJetty,
+  makeBunting,
   makeVillager,
   makeWaterTile,
   makeCliff,
@@ -71,6 +72,7 @@ import {
   type SoldierModel,
 } from './models';
 import { makeShip, makeShipFrame, shipBeam, shipLength, type ShipModel } from './shipModels';
+import { makeLadder, makeRam } from './siegeModels';
 
 export type PickResult = { kind: 'tree'; index: number } | { kind: 'building'; id: number } | { kind: 'rock'; index: number };
 /** Was markiert werden kann: alles Antippbare und Wegfelder */
@@ -92,6 +94,8 @@ interface BuildingView {
   fleet?: Group;
   ships?: ShipModel[];
   slipKey?: string;
+  /** Markt: Wimpelketten beim Fest */
+  bunting?: Group;
 }
 interface TreeView {
   tree: Group;
@@ -508,6 +512,7 @@ export class GameView {
     const { model, info } = makeBuilding(b.type, b.level);
     v.model = model;
     v.info = info;
+    v.bunting = undefined;
     v.clip = null;
     v.scaffold = null;
     v.lastGrowth = -1;
@@ -631,6 +636,19 @@ export class GameView {
     return outer;
   }
 
+  /** Markt beim Fest: Wimpelketten, die im Wind flattern */
+  private updateBunting(v: BuildingView, now: number): void {
+    const on = !!this.game.feast(now);
+    if (on && !v.bunting) {
+      v.bunting = makeBunting();
+      v.model.add(v.bunting);
+    }
+    if (!v.bunting) return;
+    v.bunting.visible = on;
+    if (!on) return;
+    (v.bunting.userData.flags as Object3D[]).forEach((f, i) => (f.rotation.z = Math.sin(now / 260 + i * 0.9) * 0.25));
+  }
+
   /** Schiff im Bau auf der Helling: wächst mit jedem Arbeitsgang */
   private updateSlip(v: BuildingView, now: number): void {
     const slip = v.info.slip!;
@@ -641,7 +659,18 @@ export class GameView {
     v.slipKey = key;
     this.unpick(slip);
     slip.clear();
-    if (p) slip.add(makeShipFrame(p.kind, p.value));
+    if (p) {
+      const kind = p.kind;
+      // Belagerungsgerät: der Rammbock wächst Teil für Teil, Leitern liegen flach auf der Helling
+      if (!isSiegeKind(kind)) slip.add(makeShipFrame(kind, p.value));
+      else if (kind === 'rammbock') slip.add(makeRam(p.value).root);
+      else {
+        const l = makeLadder(0.4 + 0.8 * p.value);
+        l.rotation.x = Math.PI / 2;
+        l.position.set(0, 0.03, -0.6);
+        slip.add(l);
+      }
+    }
     this.setPick(slip, { kind: 'building', id: v.data.id });
   }
 
@@ -814,6 +843,7 @@ export class GameView {
       if (v.info.dummies) this.wobbleDummies(b, v.info.dummies, now);
       if (v.info.turret) this.animateGun(b, v, now);
       if (v.info.slip) this.updateSlip(v, now);
+      if (b.type === 'markt') this.updateBunting(v, now);
       if (v.ships) v.ships.forEach((s, i) => (s.root.position.y = Math.sin(now / 900 + i * 2.1) * 0.01));
       if (v.info.bread) {
         // Bäckerei: Glut beim Backen, Brot auf der Ablage, wenn es fertig ist

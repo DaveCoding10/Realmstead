@@ -1416,6 +1416,9 @@ body.onmap.seaready #seaBtn {
 .mood.friedlich {
   color: #3F7A2A;
 }
+.mood.freundlich {
+  color: #2E7D4F;
+}
 .mood.misstrauisch {
   color: #9A5F12;
 }
@@ -2277,4 +2280,102 @@ body.onsite .actions, body.onsite .quest {
 /* Inhalt und Knöpfe der Karte eines Ortes liegen im selben Raster */
 .sc-part {
   display: contents;
+}
+
+/* ---------- Ferne Stadt: Handeln oder Angreifen, Handelsfahrt planen ---------- */
+.seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: #E6D6B6;
+}
+.seg button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font: 700 14px Inter, system-ui, sans-serif;
+  color: var(--muted);
+  cursor: pointer;
+}
+.seg button[aria-selected="true"] {
+  background: var(--parch);
+  color: var(--ink);
+  box-shadow: 0 1px 3px rgba(60, 40, 20, .25);
+}
+.voyage {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.voyage .vh {
+  margin-top: 4px;
+  font: 700 12px Inter, system-ui, sans-serif;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.vrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 10px;
+  border-radius: 12px;
+  background: #F4E9D2;
+}
+.vrow .vn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.vrow .vn > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.vrow .vn b {
+  font: 700 14px Inter, system-ui, sans-serif;
+}
+.vrow .vn small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.vstep {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.vstep > b {
+  min-width: 34px;
+  text-align: center;
+  font: 800 17px Inter, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.vstep .btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font: 800 20px Inter, system-ui, sans-serif;
+}
+.vstep .btn:disabled {
+  background: #EADFC8;
+  color: #A8987A;
+  border-color: #D3C2A2;
+}
+.facts b small {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* Laufendes Fest in der Kopfleiste */
+.pill.feast {
+  background: #7A2440;
 }

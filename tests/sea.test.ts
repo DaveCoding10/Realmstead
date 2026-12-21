@@ -330,7 +330,7 @@ describe('Fahrten zu fernen Städten', () => {
     expect(g.seatsHome()).toBe(5);
     expect(g.attackBlocker('london')).toBeNull();
     expect(g.attack('london', deploy(g, 'london'))).toBe(false);
-    expect(toasts().at(-1)).toBe('Auf deinen Schiffen ist Platz für 5 Soldaten, du hast 6 Plätze verplant. Nimm Truppen zurück.');
+    expect(toasts().at(-1)).toBe('Auf deinen Schiffen sind 5 Plätze, du hast 6 verplant. Nimm Truppen oder Gerät zurück.');
     expect(g.state.battle).toBeNull();
     // Wenige Schiffe genügen: die großen zuerst, überflüssige bleiben im Hafen
     g.state.ships.push({ id: 900, kind: 'langschiff', name: 'L' }, { id: 901, kind: 'knarr', name: 'K2' });
@@ -358,7 +358,7 @@ describe('Fahrten zu fernen Städten', () => {
     expect(g.state.res.food).toBe(food - 4 * SEA.food);
     expect(g.state.stats.voyages).toBe(1);
     expect(g.shipsHome()).toHaveLength(1);
-    expect(toasts().at(-1)).toMatch(/^Dein Schiff legt ab\. In .+ ist es in Dublin\.$/);
+    expect(toasts().at(-1)).toMatch(/^Dein Schiff legt ab\. In .+ ist es in Dublin\. Dublin ist dir jetzt feindselig\.$/);
     // Die Soldaten gehen im Hafen an Bord
     expect(g.soldiers).toHaveLength(0);
     for (const id of f.soldiers) expect(g.inBattle(id)).toBe(true);
@@ -494,7 +494,7 @@ describe('Fahrten zu fernen Städten', () => {
 
 describe('Aufgaben', () => {
   it('die neuen Aufgaben stehen am Ende der Liste', () => {
-    const titles = QUESTS.slice(-7).map((q) => q.title);
+    const titles = QUESTS.slice(-12, -5).map((q) => q.title);
     expect(titles).toEqual([
       'Erreiche Level 13',
       'Baue einen Hafen',
@@ -504,6 +504,6 @@ describe('Aufgaben', () => {
       'Erreiche Level 14',
       'Werte den Hafen auf Stufe 2 auf',
     ]);
-    expect(QUESTS.at(-6)?.build).toBe('hafen');
+    expect(QUESTS.at(-11)?.build).toBe('hafen');
   });
 });

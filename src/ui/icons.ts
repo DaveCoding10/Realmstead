@@ -42,6 +42,16 @@ const PATHS = {
   ship: '<path d="M3 15h18l-3 4H6z"/><path d="M12 15V3"/><path d="M7 5h10v7H7z"/><path d="M2 21c2-1 3-1 5 0s3 1 5 0 3-1 5 0 3 1 5 0"/>',
   // Anker
   anchor: '<circle cx="12" cy="5" r="2"/><path d="M12 7v14"/><path d="M5 13c0 4 3 7 7 7s7-3 7-7"/><path d="M8 10h8"/>',
+  // Weinkelch
+  wine: '<path d="M7 3h10c0 5-2 8-5 8s-5-3-5-8z"/><path d="M7.5 6.5h9"/><path d="M12 11v8"/><path d="M8 20h8"/>',
+  // Zugebundener Sack mit Salzkörnern
+  salt: '<path d="M9 7c-3 2-5 6-5 9 0 3 3 5 8 5s8-2 8-5c0-3-2-7-5-9"/><path d="M9 7h6"/><path d="M10 3l2 4 2-4"/><path d="M10 15h.1M14 13h.1M13.5 17.5h.1"/>',
+  // Scharfe Schote
+  spice: '<path d="M5 19.5c6 1 12-3 14-10 .5-2-1.5-3-3-2-2 4-5 8-11 9-1.5.3-1.5 2.7 0 3z"/><path d="M16 7.5c0-2 1-3.5 3-4.5"/>',
+  // Rammbock: Stamm unter einem Dach auf Rädern
+  ram: '<path d="M5 11l3-5h8l3 5"/><path d="M2 13.5h20"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
+  // Sturmleiter
+  ladder: '<path d="M7 21l3-18M17 21l-3-18M8 16.5h8M8.8 11.5h6.4M9.5 6.5h5"/>',
 };
 export type IconName = keyof typeof PATHS;
 

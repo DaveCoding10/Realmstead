@@ -6,6 +6,8 @@
  */
 import {
   ARMY,
+  isSiegeKind,
+  yardDef,
   BAKERY,
   BATTLE,
   BUILDER_NAMES,
@@ -33,6 +35,7 @@ import {
   footprint,
   LEGACY_SAVE_KEY,
   MARKET,
+  MOOD_NAMES,
   PLACES,
   QUESTS,
   QUEST_INSERTS,
@@ -59,6 +62,15 @@ import {
   MINE,
   WEAPONS,
   weaponCount,
+  FEASTS,
+  LUXURY,
+  LUXURY_KEYS,
+  SIEGE,
+  SIEGE_ORDER,
+  TRADE,
+  isLuxury,
+  moodOf,
+  trustOf,
   ORE_KEYS,
   WAGES,
   WAGE_MINUTES,
@@ -87,8 +99,11 @@ import {
   titleFor,
   type JobKind,
   type QuestDef,
+  type FeastKind,
+  type Mood,
   type RaiderKind,
   type ShipKind,
+  type SiegeKind,
   type TroopKind,
   type UpgradeDef,
 } from './config';
@@ -104,6 +119,7 @@ import type {
   CatchTrip,
   BuildingType,
   Cost,
+  FeastData,
   FleetData,
   GameEvent,
   GameState,
@@ -116,6 +132,7 @@ import type {
   PersonData,
   RaidData,
   RaidResult,
+  LuxuryKey,
   ResKey,
   RockState,
   ScoutTrip,
@@ -126,6 +143,8 @@ import type {
   Strip,
   Task,
   TradeKey,
+  TradePlan,
+  TradeTrip,
   TreeState,
   TroopData,
   Vec2,
@@ -214,7 +233,7 @@ function emptyState(): GameState {
     gates: [],
     trees: {},
     rocks: {},
-    stats: { chop: 0, harvest: 0, mine: 0, path: 0, fence: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, fish: 0, wages: 0, horses: 0, riders: 0, horseUps: 0, ranked: 0, iron: 0, coal: 0, forged: 0, hunts: 0, furs: 0, spoils: 0, repelled: 0, raided: 0, robbers: 0, ships: 0, voyages: 0, cities: 0, built: {} },
+    stats: { chop: 0, harvest: 0, mine: 0, path: 0, fence: 0, gold: 0, bread: 0, left: 0, recruited: 0, drill: 0, scouts: 0, wins: 0, losses: 0, fallen: 0, archers: 0, jarls: 0, jobs: 0, promoted: 0, fish: 0, wages: 0, horses: 0, riders: 0, horseUps: 0, ranked: 0, iron: 0, coal: 0, forged: 0, hunts: 0, furs: 0, spoils: 0, repelled: 0, raided: 0, robbers: 0, ships: 0, voyages: 0, cities: 0, trades: 0, feasts: 0, siege: 0, breaches: 0, built: {} },
     map: { opened: false, seen: [], known: [], looted: [], viewed: [], conquered: [], scout: null, catch: null, shy: {}, news: [], spoils: {} },
     battle: null,
     quest: 0,
@@ -227,6 +246,9 @@ function emptyState(): GameState {
     ships: [],
     shipyard: [],
     fleet: null,
+    trust: {},
+    siege: {},
+    feast: null,
   };
 }
 
@@ -306,6 +328,10 @@ export function normalizeState(o: any): GameState | null {
   s.shipyard = harbor ? normalizeShipyard(o.shipyard) : [];
   s.fleet = normalizeFleet(o.fleet, s.ships, s.army, s.battle);
   if (s.battle?.sea && !s.fleet) delete s.battle.sea;
+  // Handel, Feste und Belagerungsgerät gibt es seit Version 0.0.22
+  s.trust = normalizeTrust(o.trust);
+  s.siege = normalizeSiege(o.siege);
+  s.feast = normalizeFeast(o.feast);
   if (o.v === 1) migrateFromV1(s);
   else shiftQuests(s, o.qv ?? 1);
   // Vor Version 0.0.14 arbeiteten Bewohner ohne Lohn: Wer schon ein Zunfthaus hat, bekommt dessen Kasse
@@ -429,13 +455,51 @@ function normalizeBattle(o: any, army: SoldierData[]): BattleData | null {
   const ids = new Set(army.map((a) => a.id));
   const troops: TroopData[] = o.troops
     .filter((t: any) => t && ids.has(t.soldier) && isNum(t.x) && isNum(t.z) && isNum(t.rank))
-    .map((t: TroopData) => ({ soldier: t.soldier, kind: troopKind(t.kind), rank: t.rank, ...(isNum(t.horse) ? { horse: t.horse } : {}), ...(t.weapon ? { weapon: true } : {}), x: t.x, z: t.z }));
+    .map((t: TroopData) => ({ soldier: t.soldier, kind: troopKind(t.kind), rank: t.rank, ...(isNum(t.horse) ? { horse: t.horse } : {}), ...(t.weapon ? { weapon: true } : {}), ...(t.ladder && troopKind(t.kind) === 'krieger' ? { ladder: true } : {}), x: t.x, z: t.z }));
   if (!troops.length) return null;
   const fallen = Array.isArray(o.fallen) ? o.fallen.filter((id: unknown) => troops.some((t) => t.soldier === id)) : [];
-  return { place: o.place, seed: o.seed, start: o.start, dur: Math.max(0, o.dur), troops, won: !!o.won, fallen, slain: isNum(o.slain) ? o.slain : 0, ...(o.sea ? { sea: true as const } : {}) };
+  // Rammböcke gibt es seit Version 0.0.22
+  const rams = Array.isArray(o.rams) ? o.rams.filter((r: any) => r && isNum(r.x) && isNum(r.z)).slice(0, SIEGE.rammbock.max).map((r: any) => ({ x: r.x, z: r.z })) : [];
+  const siege = rams.length ? { rams, ramsLeft: isNum(o.ramsLeft) ? Math.max(0, Math.min(rams.length, Math.floor(o.ramsLeft))) : 0, holes: isNum(o.holes) ? Math.max(0, Math.floor(o.holes)) : 0 } : {};
+  return { place: o.place, seed: o.seed, start: o.start, dur: Math.max(0, o.dur), troops, won: !!o.won, fallen, slain: isNum(o.slain) ? o.slain : 0, ...(o.sea ? { sea: true as const } : {}), ...siege };
 }
 
 const isShipKind = (k: unknown): k is ShipKind => typeof k === 'string' && k in SHIPS;
+/** „keinen Wein“, „kein Salz“, „keine Gewürze“ */
+const NONE: Record<LuxuryKey, string> = { wine: 'keinen Wein', salt: 'kein Salz', spice: 'keine Gewürze' };
+
+/** Vertrauen der fernen Städte aus einem geladenen Spielstand */
+function normalizeTrust(o: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!o || typeof o !== 'object') return out;
+  for (const [id, n] of Object.entries(o as Record<string, unknown>)) {
+    if (isSeaPlace(placeById(id)) && isNum(n)) out[id] = Math.max(0, Math.min(TRADE.maxTrust, Math.floor(n)));
+  }
+  return out;
+}
+
+/** Rammböcke und Sturmleitern im Dorf aus einem geladenen Spielstand */
+function normalizeSiege(o: any): Partial<Record<SiegeKind, number>> {
+  const out: Partial<Record<SiegeKind, number>> = {};
+  if (!o || typeof o !== 'object') return out;
+  for (const k of SIEGE_ORDER) if (isNum(o[k]) && o[k] > 0) out[k] = Math.min(SIEGE[k].max, Math.floor(o[k]));
+  return out;
+}
+
+/** Das laufende Fest aus einem geladenen Spielstand, oder null */
+function normalizeFeast(o: any): FeastData | null {
+  if (!o || typeof o !== 'object' || !(typeof o.kind === 'string' && o.kind in FEASTS) || !isNum(o.start) || !isNum(o.until)) return null;
+  return { kind: o.kind as FeastKind, start: o.start, until: o.until };
+}
+
+/** Eine Handelsfahrt aus einem geladenen Spielstand, oder undefined */
+function normalizeTrade(o: any): TradeTrip | undefined {
+  if (!o || typeof o !== 'object' || !o.sell || typeof o.sell !== 'object') return undefined;
+  const count = (n: unknown) => (isNum(n) ? Math.max(0, Math.floor(n)) : 0);
+  const buy: Partial<Record<LuxuryKey, number>> = {};
+  for (const k of LUXURY_KEYS) if (count(o.buy?.[k]) > 0) buy[k] = count(o.buy[k]);
+  return { sell: { furs: count(o.sell.furs), wood: count(o.sell.wood) }, buy, gold: count(o.gold), value: count(o.value), ...(o.done ? { done: true } : {}) };
+}
 
 /** Schiffe aus einem geladenen Spielstand */
 function normalizeShips(o: unknown): ShipData[] {
@@ -453,8 +517,8 @@ function normalizeShips(o: unknown): ShipData[] {
 function normalizeShipyard(o: unknown): ShipOrder[] {
   if (!Array.isArray(o)) return [];
   return o
-    .filter((q) => q && isShipKind(q.kind))
-    .map((q) => ({ kind: q.kind as ShipKind, work: isNum(q.work) ? Math.max(0, Math.min(SHIPS[q.kind as ShipKind].steps - 1, Math.floor(q.work))) : 0 }));
+    .filter((q) => q && (isShipKind(q.kind) || isSiegeKind(q.kind)))
+    .map((q) => ({ kind: q.kind as ShipKind | SiegeKind, work: isNum(q.work) ? Math.max(0, Math.min(yardDef(q.kind).steps - 1, Math.floor(q.work))) : 0 }));
 }
 
 /** Die Flotte auf See aus einem geladenen Spielstand, oder null */
@@ -465,7 +529,12 @@ function normalizeFleet(o: any, ships: ShipData[], army: SoldierData[], battle: 
   if (!own.length) return null;
   const soldiers = o.soldiers.filter((id: unknown) => army.some((a) => a.id === id));
   const f: FleetData = { place: o.place, ships: own, soldiers, depart: o.depart, sail: Math.max(0, o.sail) };
+  const trade = normalizeTrade(o.trade);
+  if (trade) f.trade = trade;
+  if (isNum(o.rams) && o.rams > 0) f.rams = Math.min(SIEGE.rammbock.max, Math.floor(o.rams));
   if (isNum(o.back)) f.back = o.back;
+  // Eine Handelsfahrt steht von Anfang an fest
+  else if (trade) f.back = o.depart + 2 * f.sail + TRADE.stayMs;
   // Ohne laufenden Kampf steht die Heimkehr fest: gleich nach der Ankunft wieder zurück
   else if (battle?.place !== o.place) f.back = o.depart + 2 * f.sail;
   return f;
@@ -850,6 +919,8 @@ export class Game {
   capacity(k: ResKey): number {
     if (k === 'gold') return Infinity;
     const lager = bestLevel(this.state, 'lager');
+    // Wein, Salz und Gewürze haben im Lager ihren eigenen, kleineren Platz
+    if (isLuxury(k)) return lager ? atLevel(LUXURY.store, lager) : LUXURY.base;
     return lager ? atLevel(EFFECTS.storage, lager) : STORAGE_BASE;
   }
   isFull(k: ResKey): boolean {
@@ -1480,7 +1551,7 @@ export class Game {
     else if (t?.type === 'groom') doing = there ? 'striegelt die Pferde' : 'geht zum Stall';
     else if (t?.type === 'dig') doing = there ? 'arbeitet im Stollen' : 'geht zur Mine';
     else if (t?.type === 'forge') doing = there ? 'schmiedet eine Waffe' : 'geht zur Schmiede';
-    else if (t?.type === 'shipwork') doing = there ? `baut ${SHIPS[this.state.shipyard[0]?.kind ?? 'knarr'].a}` : 'geht zum Hafen';
+    else if (t?.type === 'shipwork') doing = there ? `baut ${yardDef(this.state.shipyard[0]?.kind ?? 'knarr').a}` : 'geht zum Hafen';
     else if (v.mount !== undefined) doing = 'bringt das Pferd in den Stall';
     else if (t?.type === 'harvest') {
       const bakery = site(t.building)?.type === 'baeckerei';
@@ -1770,7 +1841,7 @@ export class Game {
                     ? SHIPYARD.workMs
                     : TIMING.harvestMs;
     const skill = v?.job ? (JOB_RANKS[v.jobRank ?? 0]?.work ?? 1) : 1;
-    return base * skill * this.bonus('brunnen', EFFECTS.wellWork) * this.toolFactor() * (this.isHungry() ? FOOD.hungerWork : 1);
+    return base * skill * this.bonus('brunnen', EFFECTS.wellWork) * this.toolFactor() * this.feastFactor() * (this.isHungry() ? FOOD.hungerWork : 1);
   }
   /** Steht der Bewohner an seinem Ziel und arbeitet? */
   isWorking(v: Villager): boolean {
@@ -1855,7 +1926,10 @@ export class Game {
     if (!this.canViewSite(id) || !isTarget(p)) return { short: 'Nicht möglich', long: 'Diesen Ort kannst du nicht angreifen.' };
     if (this.isConquered(id)) return { short: 'Besiegt', long: `${p.name} hast du schon besiegt. Dort wehrt sich niemand mehr.` };
     const f = this.state.fleet;
-    if (f) {
+    if (f?.trade) {
+      // Eine Handelsfahrt hält nur Angriffe übers Meer auf: Es fährt immer nur eine Flotte
+      if (isSeaPlace(p)) return { short: 'Flotte auf See', long: `Deine Schiffe sind auf Handelsfahrt nach ${placeById(f.place)?.name ?? 'einer fernen Stadt'}. Warte, bis sie zurück sind.` };
+    } else if (f) {
       const where = placeById(f.place)?.name ?? 'einer fernen Stadt';
       const phase = this.fleetPhase();
       if (phase === 'out') return { short: 'Flotte auf See', long: `Deine Flotte segelt gerade nach ${where}. Warte, bis sie zurück ist.` };
@@ -2064,7 +2138,12 @@ export class Game {
    * Der Kampf wird sofort ganz ausgerechnet; das Ergebnis gilt, sobald er vorbei ist
    * (auch bei geschlossener App). Die Grafik spielt ihn mit demselben Startwert ab.
    */
-  attack(id: string, placed: { soldier: number; x: number; z: number }[]): boolean {
+  /**
+   * Angriff mit den aufgestellten Truppen. Krieger können eine Sturmleiter tragen (ladder), dazu
+   * kommen Rammböcke an ihren Plätzen (seit Version 0.0.22). Leitern bleiben an der Mauer,
+   * heile Rammböcke kommen mit heim.
+   */
+  attack(id: string, placed: { soldier: number; x: number; z: number; ladder?: boolean }[], rams: { x: number; z: number }[] = []): boolean {
     const blocker = this.attackBlocker(id);
     if (blocker) return this.toast(blocker.long);
     const layout = createSite(id);
@@ -2074,17 +2153,24 @@ export class Game {
     for (const p of placed) {
       const sol = this.state.army.find((a) => a.id === p.soldier);
       if (!sol || troops.some((t) => t.soldier === sol.id) || !canDeploy(layout, p.x, p.z, cells)) return this.toast('So kannst du deine Truppen nicht aufstellen.');
+      if (p.ladder && sol.kind !== 'krieger') return this.toast('Sturmleitern tragen nur Krieger.');
       const horse = sol.kind === 'reiter' ? { horse: this.horseOf(sol.id)?.level ?? 1 } : {};
       const weapon = sol.weapon ? { weapon: true } : {};
-      troops.push({ soldier: sol.id, kind: sol.kind, rank: sol.rank, ...horse, ...weapon, x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 });
+      const ladder = p.ladder ? { ladder: true } : {};
+      troops.push({ soldier: sol.id, kind: sol.kind, rank: sol.rank, ...horse, ...weapon, ...ladder, x: Math.round(p.x * 100) / 100, z: Math.round(p.z * 100) / 100 });
     }
+    const ladders = troops.filter((t) => t.ladder).length;
+    if (ladders > this.siegeCount('leiter')) return this.toast(`Du hast nur ${this.siegeCount('leiter')} ${this.siegeCount('leiter') === 1 ? 'Sturmleiter' : 'Sturmleitern'}.`);
+    if (rams.length > this.siegeCount('rammbock')) return this.toast(`Du hast nur ${this.siegeCount('rammbock')} ${this.siegeCount('rammbock') === 1 ? 'Rammbock' : 'Rammböcke'}.`);
+    if (rams.some((r) => !canDeploy(layout, r.x, r.z, cells))) return this.toast('So kannst du den Rammbock nicht aufstellen.');
+    const ramSpots = rams.map((r) => ({ x: Math.round(r.x * 100) / 100, z: Math.round(r.z * 100) / 100 }));
     const now = this.now();
     // Übers Meer: Schiffe mit genug Plätzen und Proviant für alle an Bord
     let fleet: FleetData | null = null;
     if (isSeaPlace(placeById(id))) {
-      const need = troops.reduce((n, t) => n + SHIPYARD.seats[t.kind], 0);
+      const need = this.seatsFor(troops, ladders, rams.length);
       const ships = this.pickShips(need);
-      if (!ships) return this.toast(`Auf deinen Schiffen ist Platz für ${this.seatsHome()} Soldaten, du hast ${need} Plätze verplant. Nimm Truppen zurück.`);
+      if (!ships) return this.toast(`Auf deinen Schiffen sind ${this.seatsHome()} Plätze, du hast ${need} verplant. Nimm Truppen oder Gerät zurück.`);
       const food: Cost = { food: troops.length * SEA.food };
       const lack = this.resourceBlocker(food);
       if (lack) return this.toast(`Proviant für die Fahrt: ${lack.long}`);
@@ -2092,7 +2178,7 @@ export class Game {
       fleet = { place: id, ships: ships.map((sh) => sh.id), soldiers: troops.map((t) => t.soldier), depart: now, sail: sailMs(id, ships.map((sh) => sh.kind)) };
     }
     const seed = Math.floor(this.random() * 2 ** 31);
-    const result = new BattleSim(layout, troops, seed).run();
+    const result = new BattleSim(layout, troops, seed, ramSpots).run();
     const battle: BattleData = {
       place: id,
       seed,
@@ -2104,9 +2190,17 @@ export class Game {
       fallen: result.fallen,
       slain: result.slain,
       ...(fleet ? { sea: true as const } : {}),
+      ...(ramSpots.length ? { rams: ramSpots, ramsLeft: result.ramsLeft, holes: result.holes } : {}),
     };
+    // Leitern bleiben an der Mauer; Rammböcke ziehen mit (heile kommen wieder)
+    if (ladders) this.state.siege.leiter = this.siegeCount('leiter') - ladders;
+    if (rams.length) this.state.siege.rammbock = this.siegeCount('rammbock') - rams.length;
+    if (fleet && result.ramsLeft) fleet.rams = result.ramsLeft;
     this.state.battle = battle;
     this.state.fleet = fleet;
+    // Wer eine ferne Stadt angreift, verliert ihr Vertrauen: Sie ist wieder feindselig
+    const angry = fleet && this.mood(id) !== 'feindselig';
+    if (fleet) this.state.trust[id] = 0;
     // Die Soldaten ziehen aus dem Dorf oder gehen im Hafen an Bord
     for (const t of troops) {
       if (fleet) this.board(t.soldier);
@@ -2116,7 +2210,8 @@ export class Game {
       this.state.stats.voyages++;
       this.landed = '';
       const n = fleet.ships.length;
-      this.toast(`${n === 1 ? 'Dein Schiff legt' : `Deine ${n} Schiffe legen`} ab. In ${formatDuration(fleet.sail / 1000)} ${n === 1 ? 'ist es' : 'sind sie'} in ${placeById(id)?.name ?? 'der Stadt'}.`);
+      const where = placeById(id)?.name ?? 'der Stadt';
+      this.toast(`${n === 1 ? 'Dein Schiff legt' : `Deine ${n} Schiffe legen`} ab. In ${formatDuration(fleet.sail / 1000)} ${n === 1 ? 'ist es' : 'sind sie'} in ${where}.${angry ? ` ${where} ist dir jetzt feindselig.` : ''}`);
       this.emit({ type: 'fleetChanged', phase: 'out' });
     }
     this.emit({ type: 'battleStarted', battle });
@@ -2152,8 +2247,11 @@ export class Game {
       this.state.stats.fallen++;
     }
     const k = this.barracks();
+    this.state.stats.breaches += b.holes ?? 0;
     // Mit Schiffen segeln die Überlebenden heim; sonst kehren sie gleich ins Dorf zurück
     const fleet = b.sea && this.state.fleet?.place === b.place ? this.state.fleet : null;
+    // An Land rollen heile Rammböcke gleich zurück ins Dorf (übers Meer kommen sie mit der Flotte)
+    if (!b.sea && b.ramsLeft) this.state.siege.rammbock = Math.min(SIEGE.rammbock.max, this.siegeCount('rammbock') + b.ramsLeft);
     if (fleet) {
       fleet.soldiers = fleet.soldiers.filter((id) => this.state.army.some((a) => a.id === id));
       fleet.back = Math.min(this.now(), b.start + b.dur) + fleet.sail;
@@ -2565,6 +2663,10 @@ export class Game {
     const out = this.state.fleet?.ships ?? [];
     return this.state.ships.filter((sh) => !out.includes(sh.id));
   }
+  /** Plätze an Bord für diese Truppen und dieses Gerät */
+  seatsFor(troops: { kind: TroopKind }[], ladders = 0, rams = 0): number {
+    return troops.reduce((n, t) => n + SHIPYARD.seats[t.kind], 0) + ladders * SIEGE.leiter.seats + rams * SIEGE.rammbock.seats;
+  }
   /** Plätze an Bord aller Schiffe im Hafen */
   seatsHome(): number {
     return this.shipsHome().reduce((n, sh) => n + SHIPS[sh.kind].seats, 0);
@@ -2579,21 +2681,22 @@ export class Game {
     return sailMs(id, ships.map((sh) => sh.kind));
   }
   /**
-   * Schiffe für so viele Plätze: möglichst wenige, die großen zuerst; überflüssige bleiben im Hafen.
-   * null, wenn alle Schiffe im Hafen zusammen nicht reichen.
+   * Schiffe für so viele Plätze (oder Ladungen): möglichst wenige, die großen zuerst; überflüssige
+   * bleiben im Hafen. null, wenn alle Schiffe im Hafen zusammen nicht reichen.
    */
-  pickShips(need: number): ShipData[] | null {
+  pickShips(need: number, by: 'seats' | 'cargo' = 'seats'): ShipData[] | null {
     // Im Hafen liegen nur wenige Schiffe (höchstens so viele wie Liegeplätze): alle Auswahlen durchprobieren
     const home = [...this.shipsHome()].sort((a, c) => a.id - c.id).slice(0, 12);
-    let best: { ships: ShipData[]; seats: number } | null = null;
+    const room = (sh: ShipData) => SHIPS[sh.kind][by];
+    let best: { ships: ShipData[]; room: number } | null = null;
     for (let mask = 1; mask < 1 << home.length; mask++) {
       const ships = home.filter((_, i) => mask & (1 << i));
-      const seats = ships.reduce((n, sh) => n + SHIPS[sh.kind].seats, 0);
-      if (seats < need) continue;
-      // Möglichst wenige Schiffe, dann möglichst wenig leere Plätze
-      if (!best || ships.length < best.ships.length || (ships.length === best.ships.length && seats < best.seats)) best = { ships, seats };
+      const total = ships.reduce((n, sh) => n + room(sh), 0);
+      if (total < need) continue;
+      // Möglichst wenige Schiffe, dann möglichst wenig leerer Platz
+      if (!best || ships.length < best.ships.length || (ships.length === best.ships.length && total < best.room)) best = { ships, room: total };
     }
-    return best ? best.ships.sort((a, c) => SHIPS[c.kind].seats - SHIPS[a.kind].seats || a.id - c.id) : null;
+    return best ? best.ships.sort((a, c) => room(c) - room(a) || a.id - c.id) : null;
   }
   /** Wo die Flotte gerade ist, oder null, wenn sie im Hafen liegt */
   fleetInfo(now = this.now()): { phase: FleetPhase; x: number; z: number; dir: number; leg: number } | null {
@@ -2610,22 +2713,27 @@ export class Game {
     if (now < f.depart + f.sail) return f.depart + f.sail - now;
     return f.back !== undefined ? Math.max(0, f.back - now) : 0;
   }
-  /** Das Schiff, an dem gerade gebaut wird, und wie weit es ist (0 … 1), oder null */
-  shipProgress(now = this.now()): { kind: ShipKind; value: number } | null {
+  /** Das Schiff (oder Gerät), an dem gerade gebaut wird, und wie weit es ist (0 … 1), oder null */
+  shipProgress(now = this.now()): { kind: ShipKind | SiegeKind; value: number } | null {
     const o = this.state.shipyard[0];
     if (!o) return null;
     // Arbeitsgänge, die gerade laufen, zählen anteilig mit
     const running = this.villagers.filter((v) => v.task?.type === 'shipwork' && !v.route.length).reduce((n, v) => n + this.workProgress(v, now), 0);
-    return { kind: o.kind, value: Math.min(1, (o.work + running) / SHIPS[o.kind].steps) };
+    return { kind: o.kind, value: Math.min(1, (o.work + running) / yardDef(o.kind).steps) };
   }
-  /** Warum gerade kein Schiff dieser Art bestellt werden kann, oder null */
-  shipOrderBlocker(k: ShipKind): Blocker | null {
+  /** Name dessen, was der Schiffsbauer baut */
+  yardName(k: ShipKind | SiegeKind): string {
+    return yardDef(k).name;
+  }
+  /** Warum gerade kein Schiff (oder Gerät) dieser Art bestellt werden kann, oder null */
+  shipOrderBlocker(k: ShipKind | SiegeKind): Blocker | null {
     const h = this.harbor();
     if (!h) return { short: 'Braucht Hafen', long: 'Baue zuerst einen Hafen am Fluss.' };
     if (!h.done) return { short: 'Hafen wird gebaut', long: 'Dein Hafen wird noch gebaut.' };
+    if (isSiegeKind(k)) return this.siegeOrderBlocker(k);
     const def = SHIPS[k];
     if (h.level < def.minLevel) return { short: `Ab Hafen Stufe ${def.minLevel}`, long: `${def.plural} baut dein Schiffsbauer erst ab Hafen Stufe ${def.minLevel}. Werte deinen Hafen auf.` };
-    if (this.state.ships.length + this.state.shipyard.length >= this.berths()) {
+    if (this.state.ships.length + this.shipOrders() >= this.berths()) {
       const more = h.level < SHIPYARD.berths.length ? ' Werte den Hafen auf, dann gibt es mehr.' : '';
       return { short: 'Kein Liegeplatz', long: `Alle ${this.berths()} Liegeplätze im Hafen sind belegt.${more}` };
     }
@@ -2639,14 +2747,20 @@ export class Game {
     return yard.length > 1 || !this.villagers.some((v) => v.task?.type === 'shipwork');
   }
 
-  /** Hafen: Ein Schiff bestellen. Es wird gleich bezahlt, der Schiffsbauer baut es Arbeitsgang für Arbeitsgang. */
-  orderShip(k: ShipKind): boolean {
+  /** Bestellte Schiffe (ohne Belagerungsgerät): Nur sie brauchen einen Liegeplatz */
+  shipOrders(): number {
+    return this.state.shipyard.filter((o) => isShipKind(o.kind)).length;
+  }
+
+  /** Hafen: Ein Schiff (oder Gerät) bestellen. Es wird gleich bezahlt, der Schiffsbauer baut es Arbeitsgang für Arbeitsgang. */
+  orderShip(k: ShipKind | SiegeKind): boolean {
     const blocker = this.shipOrderBlocker(k);
     if (blocker) return this.toast(blocker.long);
-    this.pay(SHIPS[k].cost);
+    const def = yardDef(k);
+    this.pay(def.cost);
     this.state.shipyard.push({ kind: k, work: 0 });
     const builders = this.villagers.some((v) => v.job === 'schiffsbauer');
-    this.toast(`${SHIPS[k].name} bestellt.${builders ? '' : ' Mache im Zunfthaus einen Helfer zum Schiffsbauer, sonst baut niemand daran.'}`);
+    this.toast(`${def.name} bestellt.${builders ? '' : ' Mache im Zunfthaus einen Helfer zum Schiffsbauer, sonst baut niemand daran.'}`);
     this.emit({ type: 'shipsChanged' });
     this.save();
     return true;
@@ -2656,9 +2770,9 @@ export class Game {
   cancelShip(): boolean {
     if (!this.canCancelShip()) return this.toast('Es ist kein Schiff bestellt, an dem noch niemand baut.');
     const k = (this.state.shipyard.pop() as ShipOrder).kind;
-    const cost = SHIPS[k].cost;
+    const cost = yardDef(k).cost;
     for (const key of Object.keys(cost) as ResKey[]) this.state.res[key] = Math.min(this.capacity(key), this.state.res[key] + (cost[key] ?? 0));
-    this.toast(`${SHIPS[k].name} abbestellt. Du bekommst ${costText(cost)} zurück.`);
+    this.toast(`${yardDef(k).name} abbestellt. Du bekommst ${costText(cost)} zurück.`);
     this.emit({ type: 'shipsChanged' });
     this.save();
     return true;
@@ -2669,18 +2783,29 @@ export class Game {
     const o = this.state.shipyard[0];
     const at = this.labelAnchor(harbor);
     o.work++;
-    if (o.work < SHIPS[o.kind].steps) {
+    if (o.work < yardDef(o.kind).steps) {
       this.gainXP(SHIPYARD.xpWork, at, 380);
       this.emit({ type: 'shipsChanged' });
       return;
     }
     this.state.shipyard.shift();
-    const ship: ShipData = { id: this.state.nextId++, kind: o.kind, name: this.shipName() };
+    const kind = o.kind;
+    if (isSiegeKind(kind)) {
+      // Belagerungsgerät steht danach am Hafen bereit
+      this.state.siege[kind] = this.siegeCount(kind) + 1;
+      this.state.stats.siege++;
+      this.emit({ type: 'float', text: `+1 ${SIEGE[kind].name}`, at });
+      this.gainXP(SHIPYARD.xpWork * SIEGE[kind].steps, at, 380);
+      this.toast(`${SIEGE[kind].the} ist fertig. Nimm ${kind === 'rammbock' ? 'ihn' : 'sie'} beim nächsten Angriff auf einen Ort mit Mauer mit.`);
+      this.emit({ type: 'shipsChanged' });
+      return;
+    }
+    const ship: ShipData = { id: this.state.nextId++, kind, name: this.shipName() };
     this.state.ships.push(ship);
     this.state.stats.ships++;
-    this.emit({ type: 'float', text: `+1 ${SHIPS[o.kind].name}`, at });
+    this.emit({ type: 'float', text: `+1 ${SHIPS[kind].name}`, at });
     this.gainXP(SHIPYARD.xpShip, at, 380);
-    this.toast(`${SHIPS[o.kind].the} „${ship.name}“ ist fertig und liegt im Hafen. Platz für ${SHIPS[o.kind].seats} Soldaten.`);
+    this.toast(`${SHIPS[kind].the} „${ship.name}“ ist fertig und liegt im Hafen. Platz für ${SHIPS[kind].seats} Soldaten.`);
     this.emit({ type: 'shipsChanged' });
   }
 
@@ -2759,6 +2884,8 @@ export class Game {
     const f = this.state.fleet;
     if (!f) return;
     const key = `${f.place}@${f.depart}`;
+    // Eine Handelsfahrt: Bei der Ankunft wird gehandelt (auch wenn das Spiel so lange zu war)
+    if (f.trade && !f.trade.done && now >= f.depart + f.sail) this.tradeArrived(f, f.trade);
     if (now >= f.depart + f.sail && this.landed !== key) {
       this.landed = key;
       const where = placeById(f.place)?.name ?? 'der Stadt';
@@ -2781,10 +2908,252 @@ export class Game {
       const sol = this.state.army.find((a) => a.id === id);
       if (sol && k) this.homecoming(sol, k, harbor ? this.slipway(harbor) : undefined);
     }
-    const n = f.soldiers.length;
-    this.toast(`Deine Flotte ist zurück im Hafen${n ? ` mit ${n === 1 ? 'einem Soldaten' : `${n} Soldaten`}` : ''}.`);
+    // Heile Rammböcke kommen wieder mit
+    if (f.rams) this.state.siege.rammbock = Math.min(SIEGE.rammbock.max, this.siegeCount('rammbock') + f.rams);
+    if (f.trade) this.tradeHome(f.trade);
+    else {
+      const n = f.soldiers.length;
+      this.toast(`Deine Flotte ist zurück im Hafen${n ? ` mit ${n === 1 ? 'einem Soldaten' : `${n} Soldaten`}` : ''}.`);
+    }
     this.emit({ type: 'fleetChanged', phase: 'home' });
     this.save();
+  }
+
+  /* ---------------- Handelsfahrten und Haltung (seit Version 0.0.22) ---------------- */
+
+  /** Haltung eines Ortes: Ferne Städte werden durch Handel freundlicher und durch Angriffe feindselig */
+  mood(id: string): Mood | undefined {
+    const p = placeById(id);
+    return p ? moodOf(this.state, p) : undefined;
+  }
+  /** Vertrauen einer fernen Stadt */
+  trust(id: string): number {
+    const p = placeById(id);
+    return p ? trustOf(this.state, p) : 0;
+  }
+  /** So viele Handelsfahrten noch, bis die Stadt eine Haltung freundlicher ist; null, wenn sie schon freundlich ist */
+  tradesToNextMood(id: string): number | null {
+    const t = this.trust(id);
+    if (t >= TRADE.trust.freundlich) return null;
+    return (t >= TRADE.trust.misstrauisch ? TRADE.trust.freundlich : TRADE.trust.misstrauisch) - t;
+  }
+  /** Preise einer fernen Stadt bei ihrer jetzigen Haltung, oder null, wenn sie nicht handelt */
+  tradePrices(id: string): { mood: Mood; furs: number; wood: number; goods: Partial<Record<LuxuryKey, number>>; offer: number } | null {
+    const p = placeById(id);
+    if (!p?.trade || !isSeaPlace(p)) return null;
+    const mood = moodOf(this.state, p) ?? 'feindselig';
+    const f = TRADE.factor[mood];
+    const goods: Partial<Record<LuxuryKey, number>> = {};
+    for (const k of LUXURY_KEYS) {
+      const base = p.trade.goods[k];
+      if (base) goods[k] = Math.ceil(base / f - 1e-9);
+    }
+    return { mood, furs: Math.max(1, Math.round(p.trade.furs * f)), wood: Math.max(1, Math.round(p.trade.wood * f)), goods, offer: TRADE.offer[mood] };
+  }
+  /** Ladung der Schiffe im Hafen zusammen */
+  cargoHome(): number {
+    return this.shipsHome().reduce((n, sh) => n + SHIPS[sh.kind].cargo, 0);
+  }
+  /**
+   * Was eine Handelsfahrt bringt und kostet. Die Ladung ist das Größere von Hin- und Rückweg:
+   * hin Felle und Holzbündel, zurück die gekauften Waren.
+   */
+  tradeQuote(id: string, plan: TradePlan): { income: number; cost: number; net: number; load: number; ships: ShipData[] | null; food: number; sail: number } | null {
+    const pr = this.tradePrices(id);
+    if (!pr) return null;
+    const bundles = Math.floor(Math.max(0, plan.wood) / TRADE.woodBundle);
+    const furs = Math.max(0, Math.floor(plan.furs));
+    let cost = 0;
+    let bought = 0;
+    for (const k of LUXURY_KEYS) {
+      const n = Math.max(0, Math.floor(plan.buy[k] ?? 0));
+      cost += n * (pr.goods[k] ?? 0);
+      bought += n;
+    }
+    const income = furs * pr.furs + bundles * pr.wood;
+    const load = Math.max(furs + bundles, bought);
+    const ships = this.pickShips(Math.max(1, load), 'cargo');
+    const kinds = (ships ?? this.shipsHome()).map((sh) => sh.kind);
+    return { income, cost, net: income - cost, load, ships, food: (ships?.length ?? 1) * TRADE.food, sail: kinds.length ? sailMs(id, kinds) : 0 };
+  }
+  /** Warum diese Handelsfahrt gerade nicht geht, oder null */
+  tradeBlocker(id: string, plan: TradePlan): Blocker | null {
+    const p = placeById(id);
+    const pr = this.tradePrices(id);
+    if (!p || !pr || !this.isKnown(id)) return { short: 'Nicht möglich', long: 'Mit diesem Ort kannst du nicht handeln.' };
+    if (!this.harbor()?.done) return { short: 'Braucht Hafen', long: 'Zu fernen Städten kommst du nur mit Schiffen. Baue zuerst einen Hafen.' };
+    const f = this.state.fleet;
+    if (f) return { short: 'Flotte auf See', long: `Deine Schiffe sind gerade unterwegs nach ${placeById(f.place)?.name ?? 'einer fernen Stadt'}. Warte, bis sie zurück sind.` };
+    if (!this.shipsHome().length) return { short: 'Kein Schiff', long: 'Im Hafen liegt noch kein Schiff. Tippe auf den Hafen und bestelle eine Knarr.' };
+    const q = this.tradeQuote(id, plan);
+    if (!q || q.load <= 0) return { short: 'Nichts geladen', long: 'Lade Felle oder Holz zum Verkaufen, oder wähle Waren, die du kaufen möchtest.' };
+    if (plan.wood % TRADE.woodBundle) return { short: 'Holz in Bündeln', long: `Holz verlädst du in Bündeln zu ${TRADE.woodBundle} Stück.` };
+    if (plan.furs > this.state.res.furs) return { short: 'Zu wenig Felle', long: `Du hast nur ${this.state.res.furs} ${resName('furs', this.state.res.furs)}.` };
+    if (plan.wood > this.state.res.wood) return { short: 'Zu wenig Holz', long: `Du hast nur ${Math.floor(this.state.res.wood)} Holz.` };
+    for (const k of LUXURY_KEYS) {
+      const n = plan.buy[k] ?? 0;
+      if (n <= 0) continue;
+      if (!pr.goods[k]) return { short: 'Gibt es dort nicht', long: `${p.name} verkauft ${NONE[k]}.` };
+      if (n > pr.offer) return { short: 'Nicht so viel', long: `${p.name} gibt dir je Fahrt nur ${pr.offer} ${resName(k, pr.offer)}. Wird die Stadt freundlicher, gibt sie mehr.` };
+      const room = Math.max(0, Math.floor(this.capacity(k) - this.state.res[k]));
+      if (n > room) return { short: 'Lager zu klein', long: `In deinem Lager ist nur noch Platz für ${room} ${resName(k, room)}.` };
+    }
+    if (!q.ships) {
+      const cargo = this.cargoHome();
+      return { short: 'Zu viel Ladung', long: `Deine Schiffe im Hafen fassen zusammen ${cargo} Ladungen, du hast ${q.load} geplant.` };
+    }
+    if (q.net < 0 && this.state.res.gold < -q.net) return { short: 'Zu wenig Gold', long: `Für den Einkauf fehlen dir noch ${-q.net - this.state.res.gold} Gold. Verkaufe mehr Felle oder Holz, oder kaufe weniger.` };
+    // Proviant für die Mannschaft
+    if (this.state.res.food < q.food) return { short: 'Zu wenig Nahrung', long: `Proviant für die Fahrt: Dir fehlen noch ${Math.ceil(q.food - this.state.res.food)} Nahrung.` };
+    return null;
+  }
+  /** Handelsfahrt: Schiffe ohne Soldaten segeln los. Fehlt Gold für den Einkauf, wird es gleich bezahlt. */
+  startTrade(id: string, plan: TradePlan): boolean {
+    const blocker = this.tradeBlocker(id, plan);
+    if (blocker) return this.toast(blocker.long);
+    const q = this.tradeQuote(id, plan);
+    if (!q?.ships) return false;
+    const now = this.now();
+    const furs = Math.floor(plan.furs);
+    const wood = Math.floor(plan.wood);
+    const buy: Partial<Record<LuxuryKey, number>> = {};
+    for (const k of LUXURY_KEYS) if ((plan.buy[k] ?? 0) > 0) buy[k] = Math.floor(plan.buy[k] ?? 0);
+    this.state.res.furs -= furs;
+    this.state.res.wood -= wood;
+    this.state.res.food -= q.food;
+    if (q.net < 0) this.state.res.gold -= -q.net;
+    this.state.fleet = {
+      place: id,
+      ships: q.ships.map((sh) => sh.id),
+      soldiers: [],
+      depart: now,
+      sail: q.sail,
+      back: now + 2 * q.sail + TRADE.stayMs,
+      trade: { sell: { furs, wood }, buy, gold: Math.max(0, q.net), value: q.income + q.cost },
+    };
+    this.state.stats.voyages++;
+    this.landed = '';
+    const n = q.ships.length;
+    const where = placeById(id)?.name ?? 'der Stadt';
+    this.toast(`${n === 1 ? 'Dein Schiff legt' : `Deine ${n} Schiffe legen`} zur Handelsfahrt ab. In ${formatDuration(q.sail / 1000)} ${n === 1 ? 'ist es' : 'sind sie'} in ${where}.`);
+    this.emit({ type: 'fleetChanged', phase: 'out' });
+    this.save();
+    return true;
+  }
+  /** Die Handelsschiffe sind in der Stadt: Der Handel gilt, die Stadt wird freundlicher */
+  private tradeArrived(f: FleetData, trip: TradeTrip): void {
+    trip.done = true;
+    const p = placeById(f.place);
+    if (!p) return;
+    this.state.stats.trades++;
+    const before = this.mood(p.id);
+    if (trip.value >= TRADE.minValue) this.state.trust[p.id] = Math.min(TRADE.maxTrust, this.trust(p.id) + 1);
+    const after = this.mood(p.id);
+    const harbor = this.harbor();
+    this.gainXP(TRADE.xp, harbor ? this.labelAnchor(harbor) : undefined, 300);
+    const change = before !== after && after ? ` ${p.name} ist dir jetzt ${MOOD_NAMES[after]}.` : '';
+    const small = trip.value < TRADE.minValue ? ' Für so wenig Ware wird die Stadt nicht freundlicher.' : '';
+    this.toast(`Handel in ${p.name} abgeschlossen. +${TRADE.xp} EP.${change}${small}`);
+    this.save();
+  }
+  /** Die Handelsschiffe sind zurück: Gold und Waren kommen ins Lager (was nicht passt, kauft der Markt) */
+  private tradeHome(trip: TradeTrip): void {
+    const got: string[] = [];
+    let gold = trip.gold;
+    for (const k of LUXURY_KEYS) {
+      const n = trip.buy[k] ?? 0;
+      if (n <= 0) continue;
+      const room = Math.max(0, Math.floor(this.capacity(k) - this.state.res[k]));
+      const stored = Math.min(n, room);
+      this.state.res[k] += stored;
+      gold += (n - stored) * LUXURY.price[k];
+      if (stored) got.push(`${stored} ${resName(k, stored)}`);
+    }
+    if (gold) {
+      this.earnGold(gold);
+      got.unshift(`${gold} Gold`);
+    }
+    const harbor = this.harbor();
+    if (harbor && got.length) this.emit({ type: 'float', text: got.length === 1 ? `+${got[0]}` : '+ Waren', at: this.labelAnchor(harbor) });
+    this.toast(`Deine Handelsschiffe sind zurück${got.length ? ` mit ${listText(got)}` : ''}.`);
+  }
+
+  /* ---------------- Waren und Feste (seit Version 0.0.22) ---------------- */
+
+  /** Waren am Markt verkaufen: teuer, aber weniger, als die Städte dafür verlangen */
+  sellLuxury(k: LuxuryKey, n = 1): boolean {
+    if (!this.marketLevel()) return this.toast('Baue zuerst einen Markt.');
+    const count = Math.min(Math.floor(n), this.state.res[k]);
+    if (count <= 0) return this.toast(`Du hast ${NONE[k]}.`);
+    const gold = count * LUXURY.price[k];
+    this.state.res[k] -= count;
+    this.earnGold(gold);
+    this.toast(`Verkauft: ${count} ${resName(k, count)} für ${gold} Gold.`);
+    this.save();
+    return true;
+  }
+  /** Das laufende Fest, oder null */
+  feast(now = this.now()): FeastData | null {
+    const f = this.state.feast;
+    return f && now < f.until ? f : null;
+  }
+  /** Faktor auf die Dauer jeder Arbeit: Beim Fest geht alles schneller */
+  feastFactor(now = this.now()): number {
+    const f = this.feast(now);
+    return f ? FEASTS[f.kind].factor : 1;
+  }
+  feastRemainingMs(now = this.now()): number {
+    const f = this.feast(now);
+    return f ? f.until - now : 0;
+  }
+  /** Warum dieses Fest gerade nicht geht, oder null */
+  feastBlocker(k: FeastKind): Blocker | null {
+    if (!this.marketLevel()) return { short: 'Braucht Markt', long: 'Feste feierst du im Markt. Baue zuerst einen Markt.' };
+    if (this.feast()) return { short: 'Fest läuft', long: 'Es wird schon gefeiert. Warte, bis das Fest vorbei ist.' };
+    return this.resourceBlocker(FEASTS[k].cost);
+  }
+  /** Im Markt ein Fest feiern: Für eine Weile arbeiten alle schneller, dazu gibt es Erfahrung */
+  holdFeast(k: FeastKind): boolean {
+    const blocker = this.feastBlocker(k);
+    if (blocker) return this.toast(blocker.long);
+    const def = FEASTS[k];
+    const now = this.now();
+    this.pay(def.cost);
+    this.state.feast = { kind: k, start: now, until: now + def.minutes * 60000 };
+    this.state.stats.feasts++;
+    const market = this.state.buildings.find((b) => b.type === 'markt' && b.done);
+    this.gainXP(def.xp, market ? this.labelAnchor(market) : undefined, 300);
+    this.toast(`${def.name} im Markt! ${def.minutes} Minuten lang arbeiten alle ${Math.round((1 / def.factor - 1) * 100)} % schneller.`);
+    this.emit({ type: 'feastChanged', on: true });
+    this.save();
+    return true;
+  }
+  /** Einmal pro Bild: Ist das Fest vorbei? */
+  private updateFeast(now: number): void {
+    const f = this.state.feast;
+    if (!f || now < f.until) return;
+    this.state.feast = null;
+    this.toast('Das Fest ist vorbei. Alle arbeiten wieder wie gewohnt.');
+    this.emit({ type: 'feastChanged', on: false });
+    this.save();
+  }
+
+  /* ---------------- Rammbock und Sturmleitern (seit Version 0.0.22) ---------------- */
+
+  /** Fertige Rammböcke oder Sturmleitern im Dorf */
+  siegeCount(k: SiegeKind): number {
+    return this.state.siege[k] ?? 0;
+  }
+  /** Fertige, bestellte und gerade unterwegs: So viele gehören dem Dorf */
+  siegeOwned(k: SiegeKind): number {
+    const ordered = this.state.shipyard.filter((o) => o.kind === k).length;
+    const away = k === 'rammbock' ? (this.state.fleet?.rams ?? 0) + (this.state.battle && !this.state.battle.sea ? (this.state.battle.rams?.length ?? 0) : 0) : 0;
+    return this.siegeCount(k) + ordered + away;
+  }
+  private siegeOrderBlocker(k: SiegeKind): Blocker | null {
+    const def = SIEGE[k];
+    if (this.siegeOwned(k) >= def.max) return { short: 'Genug', long: `Du hast schon ${def.max} ${def.plural}. Mehr braucht dein Heer nicht.` };
+    return this.resourceBlocker(def.cost);
   }
 
   /**
@@ -3337,6 +3706,7 @@ export class Game {
     }
     if (this.state.battle && now >= this.state.battle.start + this.state.battle.dur) this.finishBattle();
     this.updateFleet(now);
+    this.updateFeast(now);
     this.updateRaid(now);
     this.eat(dt);
     this.migrate(dt);

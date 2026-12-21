@@ -12,8 +12,11 @@
  *   ein Nachbar Alarm schlägt. Dann stürmen sie los.
  * - Wachtürme schießen selbst; ein Bogenschütze oben auf dem Turm schießt weiter und fällt,
  *   wenn der Turm einstürzt.
+ * - Ein Rammbock rollt zur nächsten Mauer und schlägt ein großes Loch hinein, danach rammt er
+ *   Türme. Krieger mit Sturmleitern legen sie an die Mauer; über eine Leiter klettern alle
+ *   Krieger hinüber (Reiter nicht).
  * - Gewonnen ist, wenn kein Verteidiger und kein Turm mehr steht; verloren, wenn alle
- *   Angreifer gefallen sind oder die Zeit abläuft.
+ *   Angreifer gefallen sind oder die Zeit abläuft. Ein Rammbock allein gewinnt nicht.
  */
 import { COMBAT, HORSE_LEVELS, WEAPONS, type DefenderKind, type FighterStats, type TroopKind } from './config';
 import { Heap } from './pathfinding';
@@ -26,7 +29,7 @@ export const STEP = 0.05;
 
 /** a = Angreifer (deine Truppen), d = Verteidiger */
 export type Side = 'a' | 'd';
-export type FighterKind = TroopKind | Exclude<DefenderKind, 'turm'>;
+export type FighterKind = TroopKind | Exclude<DefenderKind, 'turm'> | 'rammbock';
 
 export interface Fighter {
   id: number;
@@ -61,6 +64,12 @@ export interface Fighter {
   patrol: { x: number; z: number } | null;
   leg: number;
   wait: number;
+  /** Nur Krieger: trägt noch eine Sturmleiter */
+  ladder: boolean;
+  /** Legt gerade eine Leiter an: fertig zu diesem Zeitpunkt (−1 = nicht) */
+  busy: number;
+  /** Nur Rammbock: so viele Löcher hat er schon geschlagen */
+  holes: number;
 }
 
 export interface TowerState {
@@ -81,6 +90,10 @@ export interface WallState {
   max: number;
   dead: boolean;
   diedAt: number;
+  /** Angelehnte Sturmleiter: von wo aus sie angelegt wurde und wann */
+  ladder: { x: number; z: number; at: number } | null;
+  /** Ein Feld des geschlossenen Tores */
+  gate?: true;
 }
 
 export interface Arrow {
@@ -105,7 +118,11 @@ export type BattleEvent =
   | { type: 'tower'; i: number }
   | { type: 'hit'; x: number; z: number }
   /** Ein Verteidiger hat ins Horn geblasen: Alle kommen */
-  | { type: 'horn'; x: number; z: number };
+  | { type: 'horn'; x: number; z: number }
+  /** Eine Sturmleiter lehnt jetzt an diesem Mauerfeld */
+  | { type: 'ladder'; i: number }
+  /** Der Rammbock hat zugeschlagen */
+  | { type: 'ram'; id: number; x: number; z: number };
 
 export interface BattleOutcome {
   won: boolean;
@@ -114,6 +131,9 @@ export interface BattleOutcome {
   fallen: number[];
   /** Besiegte Verteidiger */
   slain: number;
+  /** Rammböcke, die heil geblieben sind, und Löcher, die sie geschlagen haben */
+  ramsLeft: number;
+  holes: number;
 }
 
 /** Ziel eines Angriffs: ein Kämpfer oder ein Turm */
@@ -136,6 +156,11 @@ const RANGE_MARGIN = 0.35;
 const ALARM_SPREAD = 3;
 /** Bogenschützen schießen lieber auf Menschen als auf Türme (so viele Felder Unterschied) */
 const TOWER_PENALTY = 2;
+/** … und erst recht lieber als auf einen Rammbock */
+const RAM_PENALTY = 4;
+const ORTHO: [number, number][] = [
+  [1, 0], [-1, 0], [0, 1], [0, -1],
+];
 
 /** Felder, die immer blockiert sind: Gebäude (außer Äckern und Türmen), Wasser, Bäume, Felsen */
 export function blockedCells(layout: SiteLayout): Uint8Array {
@@ -223,18 +248,26 @@ export class BattleSim {
   private readonly wallAt: Int16Array;
   private readonly towerAt: Int16Array;
   private readonly detour: number;
-  /** Entfernungsfelder: Angreifer Nahkampf / Fernkampf, Verteidiger Nahkampf / Fernkampf */
-  private fields: Record<'am' | 'ar' | 'dm' | 'dr', Float32Array>;
+  /** Feld ohne Ziel (alles unerreichbar) */
+  private readonly none: Float32Array;
+  /**
+   * Entfernungsfelder: Angreifer Nahkampf (Krieger, über angelehnte Leitern) / Reiter / Fernkampf,
+   * Rammbock zur Mauer / zum Turm, Verteidiger Nahkampf / Fernkampf / Rückzug in die Mitte
+   */
+  private fields: Record<'am' | 'ah' | 'ar' | 'rw' | 'rt' | 'dm' | 'dr' | 'dc', Float32Array>;
   private planAt = 0;
   private alertAt = 0;
   /** Zeitpunkt, ab dem alle Verteidiger kommen (−1 = noch kein Alarm) */
   hornAt = -1;
+  /** Seit diesem Zeitpunkt kommt kein Angreifer mehr an einen Gegner heran (−1 = es geht noch weiter) */
+  private stuckSince = -1;
   private dirty = true;
 
   constructor(
     readonly layout: SiteLayout,
     troops: TroopData[],
     seed: number,
+    rams: { x: number; z: number }[] = [],
   ) {
     const n = (this.n = layout.size);
     this.rnd = mulberry32(seed);
@@ -244,9 +277,17 @@ export class BattleSim {
     const wall = COMBAT.wall[layout.wall ?? 'holz'];
     this.detour = wall.detour;
     layout.walls.forEach((w, i) => {
-      this.walls.push({ x: w.x, z: w.z, hp: wall.hp, max: wall.hp, dead: false, diedAt: -1 });
+      this.walls.push({ x: w.x, z: w.z, hp: wall.hp, max: wall.hp, dead: false, diedAt: -1, ladder: null });
       this.wallAt[w.x * n + w.z] = i;
     });
+    // Ein geschlossenes Tor zählt wie Mauer (hinter den Mauerstücken, gate = true), nur fester
+    const g = layout.gate;
+    if (g && layout.gateClosed) {
+      for (let x = g.x; x < g.x + g.w; x++) {
+        this.wallAt[x * n + g.z] = this.walls.length;
+        this.walls.push({ x, z: g.z, hp: COMBAT.gate.hp, max: COMBAT.gate.hp, dead: false, diedAt: -1, ladder: null, gate: true });
+      }
+    }
     for (const b of layout.buildings) {
       if (b.kind !== 'turm') continue;
       this.towerAt[b.x * n + b.z] = this.towers.length;
@@ -258,6 +299,12 @@ export class BattleSim {
       f.rank = t.rank;
       f.soldier = t.soldier;
       if (t.horse !== undefined) f.horse = t.horse;
+      // Leitern tragen nur Krieger, und nur gegen Orte mit Mauer
+      f.ladder = !!t.ladder && t.kind === 'krieger' && layout.walls.length > 0;
+      f.alert = true;
+    }
+    for (const r of rams) {
+      const f = this.add('a', 'rammbock', COMBAT.ram, r.x, r.z, Math.PI);
       f.alert = true;
     }
     for (const u of layout.units) {
@@ -268,8 +315,8 @@ export class BattleSim {
       f.tower = tower;
       f.patrol = u.patrol ? { ...u.patrol } : null;
     }
-    const empty = new Float32Array(n * n).fill(Infinity);
-    this.fields = { am: empty, ar: empty, dm: empty, dr: empty };
+    const empty = (this.none = new Float32Array(n * n).fill(Infinity));
+    this.fields = { am: empty, ah: empty, ar: empty, rw: empty, rt: empty, dm: empty, dr: empty, dc: empty };
   }
 
   private add(side: Side, kind: FighterKind, s: FighterStats, x: number, z: number, rot: number): Fighter {
@@ -296,15 +343,18 @@ export class BattleSim {
       patrol: null,
       leg: 0,
       wait: this.rnd() * COMBAT.patrolPause,
+      ladder: false,
+      busy: -1,
+      holes: 0,
     };
     this.fighters.push(f);
     return f;
   }
 
-  /** Lebende Kämpfer einer Seite */
+  /** Lebende Kämpfer einer Seite (ohne Rammböcke) */
   alive(side: Side): number {
     let n = 0;
-    for (const f of this.fighters) if (f.side === side && !f.dead) n++;
+    for (const f of this.fighters) if (f.side === side && !f.dead && f.kind !== 'rammbock') n++;
     return n;
   }
   towersLeft(): number {
@@ -322,8 +372,13 @@ export class BattleSim {
     return {
       won: this.won,
       seconds: this.time,
-      fallen: this.fighters.filter((f) => f.side === 'a' && f.dead).map((f) => f.soldier),
+      fallen: this.fighters.filter((f) => f.side === 'a' && f.dead && f.kind !== 'rammbock').map((f) => f.soldier),
       slain: this.fighters.filter((f) => f.side === 'd' && f.dead).length,
+      // Heim kommt ein Rammbock nur, wenn noch jemand lebt, der ihn zurückschiebt
+      ramsLeft: this.fighters.some((f) => f.side === 'a' && !f.dead && f.kind !== 'rammbock')
+        ? this.fighters.filter((f) => f.kind === 'rammbock' && !f.dead).length
+        : 0,
+      holes: this.fighters.reduce((n, f) => n + (f.kind === 'rammbock' ? f.holes : 0), 0),
     };
   }
 
@@ -334,7 +389,11 @@ export class BattleSim {
     this.time += STEP;
     if (this.dirty || this.time >= this.planAt) this.plan();
     if (this.time >= this.alertAt) this.alarm();
-    for (const f of this.fighters) if (!f.dead) this.act(f);
+    for (const f of this.fighters) {
+      if (f.dead) continue;
+      if (f.kind === 'rammbock') this.actRam(f);
+      else this.act(f);
+    }
     for (const t of this.towers) if (!t.dead) this.towerShoot(t);
     this.separate();
     this.fly();
@@ -359,6 +418,21 @@ export class BattleSim {
     const t = this.towerAt[i];
     if (t >= 0 && !this.towers[t].dead) return false;
     return !this.standingWall(i);
+  }
+  /** Steht an diesem Mauerfeld eine Leiter, die schon sicher steht? (Bis dahin sammeln sich die Krieger davor) */
+  private laddered(i: number): boolean {
+    const w = this.wallAt[i];
+    if (w < 0 || this.walls[w].dead) return false;
+    const l = this.walls[w].ladder;
+    return !!l && this.time >= l.at + COMBAT.ladder.gather;
+  }
+  /** Krieger klettern über Leitern */
+  private canClimb(f: Fighter): boolean {
+    return f.side === 'a' && f.kind === 'krieger';
+  }
+  /** Darf diese Figur hier stehen? Krieger auch auf einer Mauer mit Leiter */
+  private canStand(f: Fighter, i: number): boolean {
+    return this.open(i) || (this.canClimb(f) && this.laddered(i));
   }
 
   /* ---------------- Wege ---------------- */
@@ -391,14 +465,47 @@ export class BattleSim {
       defMelee.set(this.idx(a.x, a.z), 0);
       this.ringCells(defRanged, a.x, a.z, COMBAT.defenders.bogner.range - RANGE_MARGIN, 0);
     }
-    const breaker = (i: number): number => (this.blocked[i] || (this.towerAt[i] >= 0 && !this.towers[this.towerAt[i]].dead) ? Infinity : this.standingWall(i) ? 1 + this.detour : 1);
+    const solid = (i: number): boolean => !!this.blocked[i] || (this.towerAt[i] >= 0 && !this.towers[this.towerAt[i]].dead);
+    const climb = 1 + COMBAT.ladder.climb;
+    const breaker = (i: number): number => (solid(i) ? Infinity : this.standingWall(i) ? 1 + this.detour : 1);
+    // Krieger klettern über angelehnte Leitern. Leiterträger gehen denselben Weg; wo die anderen
+    // eine Mauer einschlagen würden, legen sie stattdessen ihre Leiter an.
+    const climber = (i: number): number => (solid(i) ? Infinity : this.laddered(i) ? climb : this.standingWall(i) ? 1 + this.detour : 1);
     const plain = (i: number): number => (this.open(i) ? 1 : Infinity);
+    const ah = this.dijkstra(meleeSrc, breaker);
+    const ladders = this.walls.some((w) => !w.dead && w.ladder && this.time >= w.ladder.at + COMBAT.ladder.gather);
+    const rams = atk.filter((f) => f.kind === 'rammbock');
+    const empty = this.none;
     this.fields = {
-      am: this.dijkstra(meleeSrc, breaker),
+      am: ladders ? this.dijkstra(meleeSrc, climber) : ah,
+      ah,
       ar: this.dijkstra(rangedSrc, plain),
+      rw: rams.some((f) => !f.holes) ? this.dijkstra(this.targetCells('wall'), plain) : empty,
+      rt: rams.some((f) => f.holes) ? this.dijkstra(this.targetCells('tower'), plain) : empty,
       dm: this.dijkstra(defMelee, plain),
       dr: this.dijkstra(defRanged, plain),
+      dc: this.layout.gateClosed ? this.dijkstra(this.centerCells(), plain) : empty,
     };
+  }
+
+  /** Mitte des Ortes: Dort sammeln sich die Verteidiger, solange Tor und Mauer halten */
+  private centerCells(): Map<number, number> {
+    const src = new Map<number, number>();
+    const c = this.layout.core;
+    const cx = Math.floor((c.x0 + c.x1) / 2);
+    const cz = Math.floor((c.z0 + c.z1) / 2);
+    for (let r = 0; r < 6 && !src.size; r++) {
+      for (let x = cx - r; x <= cx + r + 1; x++) for (let z = cz - r; z <= cz + r + 1; z++) if (this.inside(x, z) && this.open(x * this.n + z)) src.set(x * this.n + z, 0);
+    }
+    return src;
+  }
+
+  /** Ziele für den Rammbock: alle stehenden Mauerfelder oder Türme */
+  private targetCells(kind: 'wall' | 'tower'): Map<number, number> {
+    const src = new Map<number, number>();
+    if (kind === 'wall') this.walls.forEach((w) => !w.dead && src.set(w.x * this.n + w.z, 0));
+    else this.towers.forEach((t) => !t.dead && src.set(t.x * this.n + t.z, 0));
+    return src;
   }
 
   /** Alle freien Felder, deren Mitte höchstens r von (x, z) entfernt ist */
@@ -503,7 +610,7 @@ export class BattleSim {
       const d = Math.hypot(x - f.x, z - f.z);
       const gap = f.s.ranged ? d : d - r - f.s.radius;
       if (gap > f.s.range) return;
-      const sc = d + (tower >= 0 && f.s.ranged ? TOWER_PENALTY : 0);
+      const sc = d + (tower >= 0 && f.s.ranged ? TOWER_PENALTY : 0) + (g?.kind === 'rammbock' && f.s.ranged ? RAM_PENALTY : 0);
       if (sc < score) {
         score = sc;
         best = { f: g, tower, x, z, r, d };
@@ -559,7 +666,7 @@ export class BattleSim {
     const nx = f.x + (dx / d) * s;
     const nz = f.z + (dz / d) * s;
     this.face(f, x, z);
-    if (this.inside(nx, nz) && this.open(this.idx(nx, nz))) {
+    if (this.inside(nx, nz) && this.canStand(f, this.idx(nx, nz))) {
       f.x = nx;
       f.z = nz;
       f.moving = true;
@@ -570,7 +677,19 @@ export class BattleSim {
 
   /** Dem Entfernungsfeld folgen: immer zum Nachbarfeld, das dem Ziel am nächsten ist */
   private followField(f: Fighter): void {
-    const field = f.side === 'a' ? (f.s.ranged ? this.fields.ar : this.fields.am) : f.s.ranged ? this.fields.dr : this.fields.dm;
+    const field =
+      f.side === 'a'
+        ? f.s.ranged
+          ? this.fields.ar
+          : f.kind === 'reiter'
+            ? this.fields.ah
+            : this.fields.am
+        : f.s.ranged
+          ? this.fields.dr
+          : // Hinter geschlossenem Tor: Wer keinen Angreifer erreicht, zieht sich in die Mitte zurück (weg von den Pfeilen)
+            this.layout.gateClosed && this.fields.dm[this.idx(f.x, f.z)] === Infinity
+            ? this.fields.dc
+            : this.fields.dm;
     const n = this.n;
     const c = this.idx(f.x, f.z);
     if (f.next >= 0) {
@@ -605,16 +724,121 @@ export class BattleSim {
     const tx = Math.floor(f.next / n) + 0.5;
     const tz = (f.next % n) + 0.5;
     const w = this.wallAt[f.next];
+    // Auf der Mauer und an der Leiter geht es langsamer
+    const speed = this.standingWall(c) || this.standingWall(f.next) ? f.s.speed * COMBAT.ladder.climbSpeed : f.s.speed;
     if (w >= 0 && !this.walls[w].dead) {
-      // Eine Mauer im Weg: Krieger schlagen sie ein
+      if (this.laddered(f.next) && this.canClimb(f)) {
+        // Über die Leiter hinüber
+        if (!this.stepToward(f, tx, tz, 0, speed)) f.next = -1;
+        return;
+      }
+      // Eine Mauer im Weg: Krieger legen ihre Leiter an oder schlagen sie ein
       if (f.side === 'a' && !f.s.ranged) {
         this.face(f, tx, tz);
-        if (Math.hypot(tx - f.x, tz - f.z) > 1.1) this.stepToward(f, Math.floor(c / n) + 0.5, (c % n) + 0.5, 0, f.s.speed);
+        if (Math.hypot(tx - f.x, tz - f.z) > 1.1) {
+          f.busy = -1;
+          this.stepToward(f, Math.floor(c / n) + 0.5, (c % n) + 0.5, 0, f.s.speed);
+        } else if (this.walls[w].ladder) {
+          // An einer frisch angelehnten Leiter warten, bis sich alle gesammelt haben
+        } else if (f.ladder) this.setLadder(f, w);
         else if (f.cool <= 0) this.hitWall(f, w);
       }
       return;
     }
-    if (!this.stepToward(f, tx, tz, 0, f.s.speed)) f.next = -1;
+    f.busy = -1;
+    if (!this.stepToward(f, tx, tz, 0, speed)) f.next = -1;
+  }
+
+  /** Ein Krieger legt seine Sturmleiter an die Mauer; das dauert einen Moment */
+  private setLadder(f: Fighter, i: number): void {
+    if (f.busy < 0) {
+      f.busy = this.time + COMBAT.ladder.set;
+      f.struck = this.time;
+      return;
+    }
+    if (this.time < f.busy) return;
+    const w = this.walls[i];
+    f.busy = -1;
+    f.ladder = false;
+    w.ladder = { x: f.x, z: f.z, at: this.time };
+    this.events.push({ type: 'ladder', i });
+    // Die Wachen auf der anderen Seite sehen es
+    for (const d of this.fighters) if (d.side === 'd' && !d.dead && Math.hypot(d.x - w.x, d.z - w.z) < 5) d.alert = true;
+    this.dirty = true;
+  }
+
+  /** Der Rammbock rollt zur nächsten Mauer, nach seinem Loch zum nächsten Turm, und rammt */
+  private actRam(f: Fighter): void {
+    f.cool = Math.max(0, f.cool - STEP);
+    f.moving = false;
+    const n = this.n;
+    const field = f.holes ? this.fields.rt : this.fields.rw;
+    const c = this.idx(f.x, f.z);
+    if (f.next >= 0) {
+      const nx = Math.floor(f.next / n) + 0.5;
+      const nz = (f.next % n) + 0.5;
+      // Nur ein Nachbarfeld taugt als nächstes Ziel (sonst ist der Rammbock abgekommen)
+      const far = Math.abs(Math.floor(f.next / n) - ((c / n) | 0)) > 1 || Math.abs((f.next % n) - (c % n)) > 1;
+      if (far || f.next === c || Math.hypot(nx - f.x, nz - f.z) < 0.08 || !(field[f.next] < field[c])) f.next = -1;
+    }
+    if (f.next < 0) {
+      const x = (c / n) | 0;
+      const z = c % n;
+      let best = -1;
+      let bv = field[c];
+      for (const [dx, dz] of DIRS) {
+        const tx = x + dx;
+        const tz = z + dz;
+        if (!this.inside(tx, tz)) continue;
+        const j = tx * n + tz;
+        if (field[j] >= bv - 1e-4) continue;
+        const diag = dx !== 0 && dz !== 0;
+        if (diag && (!this.open(j) || !this.open(tx * n + z) || !this.open(x * n + tz))) continue;
+        bv = field[j];
+        best = j;
+      }
+      if (best < 0) return;
+      f.next = best;
+    }
+    const tx = Math.floor(f.next / n) + 0.5;
+    const tz = (f.next % n) + 0.5;
+    const w = this.wallAt[f.next];
+    const t = this.towerAt[f.next];
+    const target = w >= 0 && !this.walls[w].dead ? 'wall' : t >= 0 && !this.towers[t].dead ? 'tower' : null;
+    if (!target) {
+      if (!this.stepToward(f, tx, tz, 0, f.s.speed)) f.next = -1;
+      return;
+    }
+    this.face(f, tx, tz);
+    // Erst in die Mitte des eigenen Feldes, dann zustoßen
+    if (Math.hypot(tx - f.x, tz - f.z) > 1.1) {
+      this.stepToward(f, Math.floor(c / n) + 0.5, (c % n) + 0.5, 0, f.s.speed);
+      return;
+    }
+    if (f.cool > 0) return;
+    f.cool = f.s.every;
+    f.struck = this.time;
+    const dmg = this.roll(f.s.dmg);
+    this.events.push({ type: 'ram', id: f.id, x: tx, z: tz });
+    if (target === 'tower') {
+      this.hurtTower(t, dmg);
+      return;
+    }
+    const wall = this.walls[w];
+    wall.hp -= dmg;
+    this.events.push({ type: 'hit', x: tx, z: tz });
+    if (wall.hp > 0) return;
+    // Ein großes Loch: Die Nachbarfelder der Mauer stürzen mit ein
+    this.breakWall(w);
+    for (const [dx, dz] of ORTHO) {
+      const x = wall.x + dx;
+      const z = wall.z + dz;
+      if (!this.inside(x, z)) continue;
+      const j = this.wallAt[x * n + z];
+      if (j >= 0 && !this.walls[j].dead) this.breakWall(j);
+    }
+    f.holes++;
+    f.next = -1;
   }
 
   /** Nächstes Ziel überhaupt (auch Türme), für das letzte Stück */
@@ -667,6 +891,12 @@ export class BattleSim {
     w.hp -= this.roll(f.s.dmg);
     this.events.push({ type: 'hit', x: w.x + 0.5, z: w.z + 0.5 });
     if (w.hp > 0) return;
+    this.breakWall(i);
+  }
+
+  /** Ein Mauerfeld stürzt ein */
+  private breakWall(i: number): void {
+    const w = this.walls[i];
     w.hp = 0;
     w.dead = true;
     w.diedAt = this.time;
@@ -710,10 +940,14 @@ export class BattleSim {
     const z = t.z + 0.5;
     let best: Fighter | null = null;
     let bd = COMBAT.tower.range;
+    let score = Infinity;
     for (const a of this.fighters) {
       if (a.side !== 'a' || a.dead) continue;
       const d = Math.hypot(a.x - x, a.z - z);
-      if (d <= bd) {
+      // Lieber auf Menschen als auf einen Rammbock
+      const sc = d + (a.kind === 'rammbock' ? RAM_PENALTY * 2 : 0);
+      if (d <= COMBAT.tower.range && sc < score) {
+        score = sc;
         bd = d;
         best = a;
       }
@@ -733,7 +967,11 @@ export class BattleSim {
         continue;
       }
       if (a.tower) this.hurtTower(a.target, a.dmg);
-      else this.hurt(this.fighters[a.target], a.dmg);
+      else {
+        const f = this.fighters[a.target];
+        // Unter dem Dach des Rammbocks prallen die meisten Pfeile ab
+        this.hurt(f, f.kind === 'rammbock' ? a.dmg * COMBAT.ramArrow : a.dmg);
+      }
       this.events.push({ type: 'hit', x: a.x1, z: a.z1 });
     }
     this.arrows.length = k;
@@ -753,9 +991,13 @@ export class BattleSim {
         const ang = (a.id * 2.399 + b.id) % (Math.PI * 2);
         const ux = d > 1e-6 ? (b.x - a.x) / d : Math.cos(ang);
         const uz = d > 1e-6 ? (b.z - a.z) / d : Math.sin(ang);
-        const push = (min - d) / 2;
-        this.nudge(a, -ux * push, -uz * push);
-        this.nudge(b, ux * push, uz * push);
+        // Den schweren Rammbock schiebt keiner weg: Die anderen weichen ihm ganz aus
+        const heavyA = a.kind === 'rammbock';
+        const heavyB = b.kind === 'rammbock';
+        const share = heavyA === heavyB ? 0.5 : 1;
+        const push = (min - d) * share;
+        if (!heavyA || heavyB) this.nudge(a, -ux * push, -uz * push);
+        if (!heavyB || heavyA) this.nudge(b, ux * push, uz * push);
       }
     }
   }
@@ -763,7 +1005,7 @@ export class BattleSim {
   private nudge(f: Fighter, dx: number, dz: number): void {
     const x = f.x + dx;
     const z = f.z + dz;
-    if (this.inside(x, z) && this.open(this.idx(x, z))) {
+    if (this.inside(x, z) && this.canStand(f, this.idx(x, z))) {
       f.x = x;
       f.z = z;
     }
@@ -774,10 +1016,29 @@ export class BattleSim {
     if (!defenders) {
       this.done = true;
       this.won = true;
-    } else if (!this.fighters.some((f) => f.side === 'a' && !f.dead) || this.time >= COMBAT.maxSeconds) {
+    } else if (!this.fighters.some((f) => f.side === 'a' && !f.dead && f.kind !== 'rammbock') || this.time >= COMBAT.maxSeconds || this.stuck()) {
       this.done = true;
       this.won = false;
     }
+  }
+
+  /**
+   * Hinter geschlossenem Tor: Bleiben nur Bogenschützen übrig, die niemanden mehr treffen und
+   * keinen Platz zum Schießen erreichen (und keiner kommt heraus), ziehen sie bald ab.
+   */
+  private stuck(): boolean {
+    if (!this.layout.gateClosed) return false;
+    const atk = this.fighters.filter((f) => f.side === 'a' && !f.dead);
+    const busy = atk.some(
+      (f) => !f.s.ranged || this.arrows.length > 0 || this.foeInReach(f) !== null || this.fields.ar[this.idx(f.x, f.z)] < Infinity,
+    );
+    const coming = this.fighters.some((d) => d.side === 'd' && !d.dead && d.tower < 0 && this.fields.dm[this.idx(d.x, d.z)] < Infinity);
+    if (busy || coming) {
+      this.stuckSince = -1;
+      return false;
+    }
+    if (this.stuckSince < 0) this.stuckSince = this.time;
+    return this.time - this.stuckSince >= COMBAT.stuckSeconds;
   }
 }
 

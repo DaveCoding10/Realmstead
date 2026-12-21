@@ -1,7 +1,12 @@
-import type { JobKind, RaiderKind, ShipKind, TroopKind } from './config';
+import type { FeastKind, JobKind, RaiderKind, ShipKind, SiegeKind, TroopKind } from './config';
 
-/** Rohstoffe, die der Spieler sammelt (Eisen und Kohle seit Version 0.0.18, aus der Mine; Felle seit 0.0.20, vom Jäger) */
-export type ResKey = 'wood' | 'food' | 'stone' | 'gold' | 'iron' | 'coal' | 'furs';
+/**
+ * Rohstoffe, die der Spieler sammelt (Eisen und Kohle seit Version 0.0.18, aus der Mine; Felle seit 0.0.20,
+ * vom Jäger; Wein, Salz und Gewürze seit 0.0.22, aus fernen Städten)
+ */
+export type ResKey = 'wood' | 'food' | 'stone' | 'gold' | 'iron' | 'coal' | 'furs' | 'wine' | 'salt' | 'spice';
+/** Waren aus fernen Städten: für Feste und zum teuren Verkauf am Markt */
+export type LuxuryKey = 'wine' | 'salt' | 'spice';
 export type Resources = Record<ResKey, number>;
 export type Cost = Partial<Resources>;
 /** Waren, die man am Markt gegen Gold handeln kann (Felle nur verkaufen) */
@@ -134,6 +139,8 @@ export interface TroopData {
   horse?: number;
   /** Mit Eisenwaffe aus der Schmiede */
   weapon?: boolean;
+  /** Nur Krieger: trägt eine Sturmleiter (seit Version 0.0.22) */
+  ladder?: boolean;
   /** Platz auf dem Plan des Ortes (Rasterfelder, Kommazahlen) */
   x: number;
   z: number;
@@ -156,6 +163,10 @@ export interface BattleData {
   slain: number;
   /** Kampf um eine ferne Stadt (seit Version 0.0.21): Die Truppen kamen mit Schiffen, start ist die Ankunft */
   sea?: true;
+  /** Rammböcke vor Ort (seit Version 0.0.22), wie viele davon heil geblieben sind und wie viele Löcher sie schlugen */
+  rams?: { x: number; z: number }[];
+  ramsLeft?: number;
+  holes?: number;
 }
 
 /** Ein Schiff aus dem Hafen (seit Version 0.0.21) */
@@ -166,9 +177,9 @@ export interface ShipData {
   name: string;
 }
 
-/** Ein bestelltes Schiff: Der Schiffsbauer baut es Arbeitsgang für Arbeitsgang */
+/** Ein bestelltes Schiff (oder seit Version 0.0.22 Belagerungsgerät): Der Schiffsbauer baut es Arbeitsgang für Arbeitsgang */
 export interface ShipOrder {
-  kind: ShipKind;
+  kind: ShipKind | SiegeKind;
   /** Erledigte Arbeitsgänge */
   work: number;
 }
@@ -186,8 +197,43 @@ export interface FleetData {
   depart: number;
   /** Dauer einer Fahrt (hin oder zurück) in Millisekunden */
   sail: number;
-  /** Ankunft zu Hause; steht erst fest, wenn der Kampf vorbei ist */
+  /** Ankunft zu Hause; steht erst fest, wenn der Kampf vorbei ist (bei einer Handelsfahrt gleich beim Ablegen) */
   back?: number;
+  /** Handelsfahrt (seit Version 0.0.22) statt Angriff */
+  trade?: TradeTrip;
+  /** Rammböcke an Bord, die heil heimkommen */
+  rams?: number;
+}
+
+/**
+ * Eine Handelsfahrt: Was verkauft und gekauft wird, steht beim Ablegen fest (zu den Preisen von
+ * dann). Fehlt Gold für den Einkauf, wird es gleich bezahlt; Waren und übriges Gold kommen mit heim.
+ */
+export interface TradeTrip {
+  /** Verkauf: Felle und Holz (Holz in Bündeln zu TRADE.woodBundle) */
+  sell: { furs: number; wood: number };
+  /** Einkauf: Waren der Stadt */
+  buy: Partial<Record<LuxuryKey, number>>;
+  /** Gold, das mit heimkommt */
+  gold: number;
+  /** Wert des ganzen Handels in Gold (Verkauf und Einkauf): Ab TRADE.minValue wird die Stadt freundlicher */
+  value: number;
+  /** Ist der Handel in der Stadt schon abgeschlossen (die Haltung gestiegen)? */
+  done?: boolean;
+}
+
+/** Was der Spieler für eine Handelsfahrt einplant: Holz in Stück (ein Vielfaches von TRADE.woodBundle) */
+export interface TradePlan {
+  furs: number;
+  wood: number;
+  buy: Partial<Record<LuxuryKey, number>>;
+}
+
+/** Ein Fest im Markt (seit Version 0.0.22): Bis until arbeiten alle schneller */
+export interface FeastData {
+  kind: FeastKind;
+  start: number;
+  until: number;
 }
 
 /** Zustand eines Felsens, nur gespeichert, wenn schon an ihm gearbeitet wurde */
@@ -268,6 +314,11 @@ export interface Stats {
   ships: number;
   voyages: number;
   cities: number;
+  /** Handelsfahrten, Feste, gebautes Belagerungsgerät und Mauerlöcher (seit Version 0.0.22) */
+  trades: number;
+  feasts: number;
+  siege: number;
+  breaches: number;
   built: Partial<Record<BuildingType, number>>;
 }
 
@@ -406,6 +457,12 @@ export interface GameState {
   ships: ShipData[];
   shipyard: ShipOrder[];
   fleet: FleetData | null;
+  /** Vertrauen der fernen Städte (seit Version 0.0.22); fehlt eine Stadt, gilt ihre Haltung aus der Liste */
+  trust: Record<string, number>;
+  /** Rammböcke und Sturmleitern im Dorf (seit Version 0.0.22) */
+  siege: Partial<Record<SiegeKind, number>>;
+  /** Das laufende Fest, oder null */
+  feast: FeastData | null;
 }
 
 /** Ein Überfall von Räubern auf das eigene Dorf */
@@ -554,8 +611,10 @@ export type GameEvent =
   | { type: 'battleEnded'; battle: BattleData; loot: Cost; xp: number }
   /** Die Flotte ist ausgelaufen, an der fernen Stadt angekommen oder wieder im Hafen */
   | { type: 'fleetChanged'; phase: 'out' | 'landed' | 'home' }
-  /** Ein Schiff ist fertig, wurde bestellt oder abbestellt, oder der Schiffsbauer kam voran */
+  /** Ein Schiff ist fertig, wurde bestellt oder abbestellt, oder der Schiffsbauer kam voran (auch Belagerungsgerät) */
   | { type: 'shipsChanged' }
+  /** Ein Fest im Markt hat begonnen oder ist vorbei */
+  | { type: 'feastChanged'; on: boolean }
   /** Räuber sind im Anmarsch (warn), im Dorf (fight) oder fort (end, mit Ergebnis) */
   | { type: 'raidChanged'; phase: 'warn' | 'fight' | 'end'; result?: RaidResult }
   /** Ein Haufen Beute am Kampfort wurde (ganz oder zum Teil) eingesammelt */

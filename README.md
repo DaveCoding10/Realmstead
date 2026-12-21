@@ -190,6 +190,38 @@ von oben auf das Dorf.
   Langschiff entsprechend kürzer). Auf der Seekarte sieht man die Flotte rudern; erst wenn sie
   anlegt, beginnt der Kampf. Danach segeln die Überlebenden heim, erst dann sind Schiffe und
   Soldaten wieder im Dorf. Ferne Städte bleiben wie alle Orte nach einem Sieg für immer besiegt.
+- **Handelsfahrten:** Im Fenster einer fernen Stadt wählt man oben „Handeln“ statt „Angreifen“.
+  Mit Pfeilen stellt man ein, was die Schiffe hinbringen (Felle in Fünfern, Holz in Bündeln zu 10)
+  und was sie zurückbringen: **Wein**, **Salz** oder **Gewürze**, je nach Stadt (Dublin Salz,
+  London Wein und Salz, Paris Wein, Sevilla Gewürze und Salz, Rom Gewürze und Wein). Soldaten
+  fahren nicht mit. Eine Knarr lädt 40 Waren, ein Langschiff 15; die Ladung ist das Größere von
+  Hin- und Rückweg. Jedes Schiff braucht 10 Nahrung Proviant. Die Schiffe liegen 15 Sekunden in
+  der Stadt, dann segeln sie heim. Fehlt Gold für den Einkauf, wird es beim Ablegen bezahlt,
+  übriges Gold bringen sie mit. Jede Fahrt bringt 20 EP. Ist sie mindestens 10 Gold wert, wächst das
+  **Vertrauen** der Stadt um 1: ab 2 ist sie „misstrauisch“, ab 4 „freundlich“. Dublin und London sind
+  anfangs misstrauisch, Paris, Sevilla und Rom feindselig. Feindselig zahlt
+  sie die Hälfte und verlangt das Doppelte und gibt 6 Stück je Ware her, misstrauisch ¾ und 12
+  Stück, freundlich den vollen Preis und 20 Stück. Wer eine Stadt angreift, macht sie wieder
+  feindselig.
+- **Waren und Feste:** Wein, Salz und Gewürze haben eigenen Platz im Lager (20 ohne Lager, 30 bis
+  160 je nach Stufe). Was bei der Heimkehr nicht mehr passt, wird gleich zum Marktpreis zu Gold. Im Markt
+  feiert man ein **Fest**: Das kleine (4 Wein, 4 Salz) lässt 10 Minuten lang jede Arbeit der
+  Bewohner 25 % schneller gehen und bringt 40 EP, das große (8 Wein, 6 Salz, 4 Gewürze) 20 Minuten
+  lang 43 % schneller und 120 EP. Oben in der Kopfleiste läuft dann die Restzeit. Einzelne Waren
+  verkauft der Markt für 3 Gold (Wein), 2 (Salz) und 5 (Gewürze).
+- **Rammbock und Sturmleitern:** Im Hafen-Fenster unter „Belagerungsgerät“ bestellt man einen
+  **Rammbock** (160 Holz, 20 Eisen, 5 Arbeitsgänge, höchstens 2) oder **Sturmleitern** (40 Holz,
+  2 Eisen, 2 Arbeitsgänge, höchstens 8). Der Schiffsbauer baut sie auf der Helling, einen
+  Liegeplatz brauchen sie nicht. Beim Aufstellen vor einem Ort mit Mauer oder Palisade erscheinen
+  sie als eigene Knöpfe: Ein **Rammbock** rollt zur nächsten Mauer, stößt alle 2 Sekunden zu und
+  reißt beim Durchbruch auch die Nachbarstücke ein, danach rammt er Türme. Er hält viel aus, Pfeile
+  schaden ihm wenig, und die eigenen Leute weichen ihm aus, statt ihn wegzuschieben. Bleibt er heil
+  und überlebt jemand, der ihn heimschiebt, kommt er wieder mit. **Leitern** tragen Krieger: Sie lehnen
+  sie an die Mauer, warten kurz, bis die anderen da sind, und klettern dann hinüber. Leitern
+  bleiben an der Mauer. Städte halten ihr **Tor geschlossen**, es zählt wie ein festes Mauerstück;
+  Wachen, die nicht hinauskommen, sammeln sich in der Mitte. An Bord braucht ein Rammbock 3 Plätze,
+  eine Leiter 1. Beim Aufstellen rechnet die Siegchance das Gerät mit ein (Rammbock +4, Leiter +0,5 gegen
+  Mauern).
 - **Dorf-Übersicht:** Tippe oben auf die Zahl der Bewohner (oder im Menü auf „Dorf-Übersicht“).
   Das Fenster zeigt alle Bewohner mit Beruf, Stufe und was sie gerade tun, dazu alle Soldaten und
   Pferde. Wer aufsteigen kann, steht ganz oben unter „Bereit zum Aufstieg“ und lässt sich gleich
@@ -330,7 +362,7 @@ von oben auf das Dorf.
   die Taste R) dreht ein Gebäude um eine Vierteldrehung. Die Tür zeigt dann in eine andere
   Richtung, und die Bewohner stehen vor der neuen Tür.
 - **Markierung:** Was unter der Maus liegt, wird hell umrandet; was man antippt, golden.
-- **Level und Aufgaben:** 92 Aufgaben führen bis Level 14: zur Mine, zu den Waffen, zur Verteidigung gegen Räuber und zum Hafen mit Fahrten zu fernen Städten (Level 13 ab 8200 EP, Level 14 ab 10200 EP). Erfahrung gibt es vor allem für
+- **Level und Aufgaben:** 97 Aufgaben führen bis Level 14: zur Mine, zu den Waffen, zur Verteidigung gegen Räuber, zum Hafen mit Fahrten zu fernen Städten und zu Handel, Festen und Belagerungsgerät (Level 13 ab 8200 EP, Level 14 ab 10200 EP). Erfahrung gibt es vor allem für
   Aufgaben, Bauen und Aufwerten; Holzhacken und Ernten bringen nur wenig.
 
 Ziel ist eine App für iPhone (und Android). Bis dahin läuft das Spiel im Browser.
@@ -447,7 +479,7 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Verteidiger und ihre Kampfkraft (Jarl, Krieger, Bär …) | `DEFENDERS` |
 | Namen der Schwierigkeitsstufen | `DIFFICULTY_NAMES` |
 | Siegchance, Plünderzeit, EP für Sieg, Dorf und besiegte Verteidiger, Nachzügler für Gefallene | `BATTLE` |
-| Kampfwerte: Lebenspunkte, Schaden, Reichweite, Mauern, Türme | `COMBAT` |
+| Kampfwerte: Lebenspunkte, Schaden, Reichweite, Mauern, Türme, Rammbock, Tor, Leitern | `COMBAT` |
 | Beute nach einem Sieg: Menge je Haufen, Haufen je Rohstoff | `SPOILS` |
 | Überfälle: ab welchem Level, wie oft, Warnung, Plündern, Diebstahl, Kopfgeld | `RAID` |
 | Räuber bei Überfällen und wer wann kommt | `RAIDERS`, `raidBand` |
@@ -457,7 +489,11 @@ Alle Zahlen stehen in [`src/game/config.ts`](src/game/config.ts):
 | Namen der Schiffe | `SHIP_NAMES` |
 | Hafen: Liegeplätze, Dauer eines Arbeitsgangs, EP, Plätze je Truppenart | `SHIPYARD` |
 | Seefahrt: Mindestdauer, Dauer je Einheit Seeweg, Proviant je Soldat | `SEA` |
-| Ferne Städte: Lage auf der Seekarte, Verteidiger, Beute | `SEA_PLACES` |
+| Ferne Städte: Lage auf der Seekarte, Verteidiger, Beute, Haltung, Preise und Waren | `SEA_PLACES` |
+| Handelsfahrten: Holzbündel, Proviant, Liegezeit, Vertrauen, Preise und Mengen je Haltung, EP | `TRADE` |
+| Wein, Salz und Gewürze: Platz im Lager, Preis am Markt | `LUXURY` |
+| Feste im Markt: Kosten, Dauer, wie viel schneller, EP | `FEASTS` |
+| Rammbock und Sturmleitern: Kosten, Arbeitsgänge, Plätze an Bord, Höchstzahl, Kampfkraft | `SIEGE` |
 | Aufgaben (mit `build` öffnet sich das Baumenü beim passenden Gebäude) | `QUESTS` |
 | Reiter im Baumenü und welche Gebäude darin stehen | `BUILD_CATEGORIES` |
 
@@ -505,7 +541,14 @@ Bestellungen im Hafen in `state.shipyard` (mit erledigten Arbeitsgängen) und di
 `state.fleet` (Ziel, Schiffe, Soldaten, Abfahrt, Dauer einer Fahrt und Heimkehr). Ein Kampf in
 einer fernen Stadt ist mit `battle.sea` markiert. Neu sind die Zähler `stats.ships`,
 `stats.voyages` und `stats.cities`. Ältere Stände bekommen leere Werte; eine Flotte, deren Schiffe
-fehlen, wird beim Laden aufgelöst.
+fehlen, wird beim Laden aufgelöst. Seit Version 0.0.22 gibt es `res.wine`, `res.salt` und
+`res.spice`, das Vertrauen der fernen Städte (`state.trust`), fertiges Belagerungsgerät
+(`state.siege`), das laufende Fest (`state.feast`) und die Zähler `stats.trades`, `stats.feasts`,
+`stats.siege` und `stats.breaches`. Bestellungen im Hafen können auch `rammbock` oder `leiter`
+sein, eine Flotte kann eine Handelsfahrt sein (`fleet.trade`) und Rammböcke mitnehmen
+(`fleet.rams`), ein Kampf merkt sich Rammböcke, Löcher und Leiterträger (`battle.rams`,
+`battle.holes`, `troops[].ladder`). Ältere Stände bekommen leere Werte; die Städte starten mit
+der Haltung, die sie vorher hatten.
 
 Gespeichert wird nur die Nummer der aktuellen Aufgabe. Wer neue Aufgaben mitten in die Liste
 einfügt, trägt sie in `QUEST_INSERTS` (`config.ts`) ein, damit alte Spielstände weiter auf die
@@ -536,6 +579,7 @@ richtige Aufgabe zeigen.
 - [x] Räuber-Überfälle, Bogenschützenturm und Katapult, Beute selbst einsammeln, Späherpferd
 - [x] Besiegte Orte bleiben besiegt, Beute bei vollem Lager wird zu Gold, Jägerhütte, Jäger und Felle
 - [x] Hafen und Schiffsbauer, Knarr und Langschiff, Seekarte und ferne Städte mit Seefahrt
+- [x] Handelsfahrten mit Wein, Salz und Gewürzen, Haltung der Städte, Feste; Rammbock und Sturmleitern
 - [ ] Kleidung aus Fellen
 - [ ] Weitere Erze tief im Berg (zum Beispiel Silber und Gold)
 - [ ] Befehle im Kampf und weitere Truppenarten

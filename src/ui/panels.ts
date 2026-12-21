@@ -22,7 +22,14 @@ import {
   RES_NAMES,
   SHIP_ORDER,
   SHIPS,
+  FEASTS,
+  FEAST_ORDER,
+  LUXURY,
+  LUXURY_KEYS,
+  SIEGE,
+  SIEGE_ORDER,
   TRADE_GOODS,
+  yardDef,
   resName,
   TROOPS,
   TROOP_ORDER,
@@ -39,11 +46,13 @@ import {
   type BuildEntry,
   type JobKind,
   type ShipKind,
+  type SiegeKind,
+  type FeastKind,
   type TroopKind,
 } from '../game/config';
 import { formatClock, formatDuration } from '../game/format';
 import type { Game } from '../game/game';
-import type { BuildingType, Cost, HorseData, PersonData, ResKey, SoldierData, TradeKey } from '../game/types';
+import type { BuildingType, Cost, HorseData, LuxuryKey, PersonData, ResKey, SoldierData, TradeKey } from '../game/types';
 import { byId, morph } from './dom';
 import { buildingIcon, fenceIcon, icon, type IconName } from './icons';
 import { InfoTips, buildingInfo } from './info';
@@ -293,6 +302,8 @@ export class BuildSheet {
 
 const progressBar = (p: number) => `<div class="pbar"><i style="width:${Math.round(p * 100)}%"></i></div>`;
 /** Schmaler Balken in einer Liste: wie weit bis zur nächsten Stufe */
+/** Symbole für Rammbock und Sturmleiter */
+export const SIEGE_ICONS: Record<SiegeKind, IconName> = { rammbock: 'ram', leiter: 'ladder' };
 const miniBar = (p: number) => `<i class="mbar"><i style="width:${Math.round(p * 100)}%"></i></i>`;
 /** Kosten als kleine Symbole; was fehlt, ist rot */
 const costIcons = (res: Record<ResKey, number>, c: Cost) =>
@@ -402,8 +413,14 @@ export class InfoPanel {
       } else if (target.closest('#cancelOrder')) {
         this.game.cancelWeapon();
         this.render();
+      } else if (target.closest('[data-lux]')) {
+        this.game.sellLuxury(target.closest<HTMLElement>('[data-lux]')?.dataset.lux as LuxuryKey, 1);
+        this.render();
+      } else if (target.closest('[data-feast]')) {
+        this.game.holdFeast(target.closest<HTMLElement>('[data-feast]')?.dataset.feast as FeastKind);
+        this.render();
       } else if (target.closest('[data-ship]')) {
-        this.game.orderShip(target.closest<HTMLElement>('[data-ship]')?.dataset.ship as ShipKind);
+        this.game.orderShip(target.closest<HTMLElement>('[data-ship]')?.dataset.ship as ShipKind | SiegeKind);
         this.render();
       } else if (target.closest('#cancelShip')) {
         this.game.cancelShip();
@@ -624,10 +641,51 @@ export class InfoPanel {
           : `<span class="tnone" title="${name} bringt nur der Jäger">nur vom Jäger</span>`)
       );
     }).join('');
+    // Wein, Salz und Gewürze aus fernen Städten: Der Markt kauft sie teuer, aber nur Stück für Stück
+    const lux = LUXURY_KEYS.filter((k) => s.res[k] > 0)
+      .map((k) => {
+        const ware = icon(k, 'currentColor', undefined, 16);
+        const name = RES_NAMES[k];
+        return (
+          `<span class="tname">${ware}<span><b>${name}</b><small>${s.res[k]} / ${g.capacity(k)}</small></span></span>` +
+          `<button type="button" class="btn tbtn" data-lux="${k}" aria-label="${name} verkaufen: 1 für ${LUXURY.price[k]} Gold">1${ware}→ ${LUXURY.price[k]}${coin}</button>` +
+          `<span class="tnone" title="${name} bringen deine Handelsschiffe">nur per Schiff</span>`
+        );
+      })
+      .join('');
     return (
-      `<div class="trade"><small>Ware</small><small>Verkaufen</small><small>Kaufen</small>${rows}</div>` +
-      `<p class="note">Tippe auf einen Preis. Du hast ${s.res.gold} Gold.</p>`
+      `<div class="trade"><small>Ware</small><small>Verkaufen</small><small>Kaufen</small>${rows}${lux}</div>` +
+      `<p class="note">Tippe auf einen Preis. Du hast ${s.res.gold} Gold.</p>` +
+      this.feastHtml()
     );
+  }
+
+  /** Fest im Markt: Wein, Salz und Gewürze, dafür arbeiten alle eine Weile schneller */
+  private feastHtml(): string {
+    const g = this.game;
+    const s = g.state;
+    const now = g.now();
+    const out: string[] = [`<div class="sh"><b>Fest feiern</b><small>alle arbeiten schneller</small></div>`];
+    const f = g.feast(now);
+    if (f) {
+      const def = FEASTS[f.kind];
+      const left = g.feastRemainingMs(now);
+      const total = f.until - f.start;
+      out.push(`<div class="stat">${icon('wine', INK)} ${def.name}! Alle arbeiten ${Math.round((1 / def.factor - 1) * 100)} % schneller · noch ${formatClock(left)}</div>${progressBar(total ? 1 - left / total : 1)}`);
+    }
+    const buttons = FEAST_ORDER.map((k) => {
+      const def = FEASTS[k];
+      const bl = g.feastBlocker(k);
+      const sub = bl && !bl.short.startsWith('Fehlt') ? `<small class="why">${bl.short}</small>` : `<span class="cost">${costIcons(s.res, def.cost)}</span>`;
+      const faster = Math.round((1 / def.factor - 1) * 100);
+      return (
+        `<button type="button" class="tb" data-feast="${k}" ${bl ? `disabled title="${bl.long}"` : ''} aria-label="${def.name} feiern: ${def.minutes} Minuten ${faster} % schneller, ${def.xp} EP">` +
+        `${icon('wine', 'currentColor', undefined, 22)}<b>${def.name}</b><small class="for">${def.minutes} Min · ${faster} % schneller · +${def.xp} EP</small>${sub}</button>`
+      );
+    }).join('');
+    out.push(`<div class="tbs two">${buttons}</div>`);
+    if (!f && LUXURY_KEYS.every((k) => s.res[k] < 1)) out.push('<p class="note">Wein, Salz und Gewürze bringen deine Handelsschiffe aus fernen Städten.</p>');
+    return out.join('');
   }
 
   /** Gewählter Handel: Pfeile für die Menge, dann bestätigen */
@@ -912,7 +970,7 @@ export class InfoPanel {
     const now = g.now();
     const fleet = s.fleet;
     const out: string[] = [
-      `<div class="sum">${kv('anchor', `${s.ships.length + s.shipyard.length}/${g.berths()}`, 'Liegeplätze')}${kv('people', g.seatsHome(), 'Plätze an Bord')}${fleet ? kv('ship', fleet.ships.length, 'auf See') : ''}</div>`,
+      `<div class="sum">${kv('anchor', `${s.ships.length + g.shipOrders()}/${g.berths()}`, 'Liegeplätze')}${kv('people', g.seatsHome(), 'Plätze an Bord')}${fleet ? kv('ship', fleet.ships.length, 'auf See') : ''}</div>`,
     ];
     // Die Flotte auf See
     if (fleet) {
@@ -920,24 +978,26 @@ export class InfoPanel {
       const phase = g.fleetPhase(now);
       const left = g.fleetRemainingMs(now);
       const done = fleet.sail > 0 ? 1 - left / fleet.sail : 1;
-      if (phase === 'out') out.push(`<div class="stat">${icon('ship', INK)} Die Flotte segelt nach ${name} · noch ${formatClock(left)}</div>${progressBar(done)}`);
+      const who = fleet.trade ? 'Die Handelsschiffe segeln' : 'Die Flotte segelt';
+      if (phase === 'out') out.push(`<div class="stat">${icon('ship', INK)} ${who} nach ${name} · noch ${formatClock(left)}</div>${progressBar(done)}`);
+      else if (phase === 'there' && fleet.trade) out.push(`<div class="stat">${icon('gold', INK)} Deine Händler handeln in ${name}.</div>`);
       else if (phase === 'there') out.push(`<div class="stat">${icon('sword', INK)} Die Flotte liegt vor ${name}, deine Soldaten kämpfen.</div>`);
-      else if (phase === 'back') out.push(`<div class="stat">${icon('ship', INK)} Die Flotte segelt heim · noch ${formatClock(left)}</div>${progressBar(done)}`);
+      else if (phase === 'back') out.push(`<div class="stat">${icon('ship', INK)} ${who} heim · noch ${formatClock(left)}</div>${progressBar(done)}`);
     }
     // Das Schiff auf der Helling: wer daran baut und wie weit es ist
     const order = s.shipyard[0];
     const prog = g.shipProgress(now);
     if (order && prog) {
-      const def = SHIPS[order.kind];
+      const def = yardDef(order.kind);
       const who = g.villagers
         .filter((v) => v.task?.type === 'shipwork' && !v.route.length)
         .map((v) => g.personOf(v)?.name)
         .filter((n): n is string => !!n);
-      const text = who.length ? `${who.join(' und ')} ${who.length > 1 ? 'bauen' : 'baut'} ${def.a}` : `Auf der Helling: ${def.a}`;
+      const text = who.length ? `${who.join(' und ')} ${who.length > 1 ? 'bauen' : 'baut'} ${def.a}` : `Auf der Helling: ${def.name}`;
       out.push(`<div class="stat">${icon('build', INK)} ${text} · ${Math.round(prog.value * 100)} %</div>${progressBar(prog.value)}`);
     }
     if (s.shipyard.length > 1 || (order && g.canCancelShip())) {
-      const next = s.shipyard.slice(1).map((o) => SHIPS[o.kind].name);
+      const next = s.shipyard.slice(1).map((o) => yardDef(o.kind).name);
       out.push(
         `<div class="orders"><span>${next.length ? `Danach: ${next.join(', ')}` : 'Noch hat niemand angefangen.'}</span>` +
           (g.canCancelShip() ? `<button type="button" class="btn quiet" id="cancelShip">${icon('close', '#2B1D12', undefined, 16)}Abbestellen</button>` : '') +
@@ -966,6 +1026,18 @@ export class InfoPanel {
     out.push(`<div class="sh"><b>Schiff bestellen</b></div><div class="tbs two">${buttons}</div>`);
     const full = g.shipOrderBlocker('knarr');
     if (full?.short === 'Kein Liegeplatz') out.push(`<p class="note">${full.long}</p>`);
+    // Belagerungsgerät: baut auch der Schiffsbauer, braucht aber keinen Liegeplatz
+    const gear = SIEGE_ORDER.map((k) => {
+      const def = SIEGE[k];
+      const bl = g.shipOrderBlocker(k);
+      const sub = bl && !bl.short.startsWith('Fehlt') ? `<small class="why">${bl.short}</small>` : `<span class="cost">${costIcons(s.res, def.cost)}</span>`;
+      const have = g.siegeCount(k);
+      return (
+        `<button type="button" class="tb" data-ship="${k}" ${bl ? `disabled title="${bl.long}"` : `title="${def.text}"`} aria-label="${def.name} bestellen, ${def.seats} ${def.seats === 1 ? 'Platz' : 'Plätze'} an Bord">` +
+        `${icon(SIEGE_ICONS[k], 'currentColor', undefined, 22)}<b>${def.name}</b><small class="for">${have ? `${have} fertig · ` : ''}${def.seats} ${def.seats === 1 ? 'Platz' : 'Plätze'}</small>${sub}</button>`
+      );
+    }).join('');
+    out.push(`<div class="sh"><b>Belagerungsgerät</b><small>gegen Mauern</small></div><div class="tbs two">${gear}</div>`);
     out.push(`<button type="button" class="btn" id="seaOpen">${icon('map', '#2B1D12')}Zur Seekarte</button>`);
     return out.join('');
   }
@@ -1123,7 +1195,7 @@ export class InfoPanel {
     const d = BUILDINGS[b.type];
     const s = g.state;
     const sec = (ms: number) => Math.ceil(ms / 1000);
-    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), JSON.stringify(s.army), JSON.stringify(s.horses), b.training?.horse, s.map.catch?.start, g.catchPhase(now), sec(g.catchRemainingMs(now)), s.map.scout?.start, g.scoutPhase(now), sec(g.scoutRemainingMs(now)), g.villagers.length, g.leavers.length, this.armedRelease, this.tips.key, s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : '', JSON.stringify(s.people), g.learnFactor(), g.unpaidWorkers(now).length, s.res.iron, s.res.coal, s.res.furs, s.forge.join('.'), JSON.stringify(s.armory), g.forging(now).map((f) => sec(g.workDurationMs(f.v.task!, f.v) * (1 - f.progress))).join('.'), g.forgingCount(), g.diggers().length, JSON.stringify(s.ships), JSON.stringify(s.shipyard), Math.round((g.shipProgress(now)?.value ?? 0) * 100), g.villagers.filter((v) => v.task?.type === 'shipwork' && !v.route.length).length, g.canCancelShip(), s.fleet?.depart, g.fleetPhase(now), sec(g.fleetRemainingMs(now))].join();
+    const key = [b.id, b.level, b.done, b.up?.start, sec(g.buildRemainingMs(b, now)), sec(g.upgradeRemainingMs(b, now)), sec(g.fieldRemainingMs(b, now)), g.isFieldBusy(b.id), b.baking, g.breadReady(b, now), sec(g.bakeRemainingMs(b, now)), b.away, g.toolFactor(), g.insideCount(b.id), this.armed, this.armedDismiss, b.training?.start, sec(g.trainRemainingMs(b, now)), JSON.stringify(s.army), JSON.stringify(s.horses), b.training?.horse, s.map.catch?.start, g.catchPhase(now), sec(g.catchRemainingMs(now)), s.map.scout?.start, g.scoutPhase(now), sec(g.scoutRemainingMs(now)), g.villagers.length, g.leavers.length, this.armedRelease, this.tips.key, s.battle?.start, g.drillersAt(b.id), g.villagers.filter((v) => !v.task).length, g.isHungry(), s.buildings.length, s.res.wood, s.res.food, s.res.stone, s.res.gold, s.level, g.activeBuilds(), g.capacity('wood'), g.marketLevel(), this.deal ? `${this.deal.side}${this.deal.k}${this.dealLots()}` : '', JSON.stringify(s.people), g.learnFactor(), g.unpaidWorkers(now).length, s.res.iron, s.res.coal, s.res.furs, s.forge.join('.'), JSON.stringify(s.armory), g.forging(now).map((f) => sec(g.workDurationMs(f.v.task!, f.v) * (1 - f.progress))).join('.'), g.forgingCount(), g.diggers().length, JSON.stringify(s.ships), JSON.stringify(s.shipyard), Math.round((g.shipProgress(now)?.value ?? 0) * 100), g.villagers.filter((v) => v.task?.type === 'shipwork' && !v.route.length).length, g.canCancelShip(), s.fleet?.depart, g.fleetPhase(now), sec(g.fleetRemainingMs(now)), s.res.wine, s.res.salt, s.res.spice, s.feast?.until, sec(g.feastRemainingMs(now)), JSON.stringify(s.siege)].join();
     if (key === this.key) return;
     this.key = key;
 
@@ -1182,7 +1254,9 @@ export class InfoPanel {
       // Eisen und Kohle erst, wenn es eine Mine gibt, Felle erst mit einer Jägerhütte
       const ore = g.mine() || s.res.iron > 0 || s.res.coal > 0 ? ORE_KEYS : [];
       const furs: ResKey[] = s.buildings.some((q) => q.type === 'jaegerhuette') || s.res.furs > 0 ? ['furs'] : [];
-      parts.push(`<div class="sum">${(['wood', 'food', 'stone', ...ore, ...furs] as ResKey[]).map((k) => kv(k, `${s.res[k]}/${g.capacity(k)}`, RES_NAMES[k])).join('')}</div>`);
+      // Wein, Salz und Gewürze, sobald es einen Hafen gibt
+      const lux = LUXURY_KEYS.filter((k) => s.res[k] > 0 || g.harbor()?.done);
+      parts.push(`<div class="sum">${(['wood', 'food', 'stone', ...ore, ...furs, ...lux] as ResKey[]).map((k) => kv(k, `${s.res[k]}/${g.capacity(k)}`, RES_NAMES[k])).join('')}</div>`);
     }
 
     const next = g.nextUpgrade(b);
